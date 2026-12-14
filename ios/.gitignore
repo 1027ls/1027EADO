@@ -1,0 +1,17 @@
+# Xcode local settings and private schemes
+xcuserdata/
+*.xcuserstate
+*.xcscheme
+*.local.xcconfig
+.env
+.env.*
+.build/
+DerivedData/
+构建缓存/
+真机构建/
+修复验证/
+*.mobileprovision
+*.p12
+*.p8
+*.ipa
+*.xcarchive/

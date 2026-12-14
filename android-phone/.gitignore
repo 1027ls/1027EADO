@@ -1,0 +1,16 @@
+/build/
+/config/local/
+**/node_modules/
+**/__pycache__/
+*.pyc
+*.enc
+*.pass
+*.jks
+*.p12
+*.keystore
+*.apk
+*.gpx
+*.dex
+*.class
+.env*
+.DS_Store

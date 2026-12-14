@@ -1,0 +1,616 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		CAEAD0700000000000000001 /* ParkingRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAEAD0700000000000000011 /* ParkingRecord.swift */; };
+		CAEAD0700000000000000002 /* ParkingAssistantView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAEAD0700000000000000012 /* ParkingAssistantView.swift */; };
+		CAEAD0700000000000000003 /* FuelLedger.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAEAD0700000000000000013 /* FuelLedger.swift */; };
+		CAEAD0700000000000000004 /* FuelLedgerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAEAD0700000000000000014 /* FuelLedgerView.swift */; };
+		CAEAD0700000000000000005 /* PhoneTripTrack.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAEAD0700000000000000015 /* PhoneTripTrack.swift */; };
+		CAEAD0700000000000000006 /* PhoneTrackRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAEAD0700000000000000016 /* PhoneTrackRecorder.swift */; };
+		78BEA081A7374835A63ED108 /* PhoneSpeedometer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78BEA081A7374835A63ED109 /* PhoneSpeedometer.swift */; };
+		CAEAD0700000000000000007 /* PhoneTrackViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAEAD0700000000000000017 /* PhoneTrackViews.swift */; };
+		CAEAD0700000000000000008 /* AutoPhoneTrackPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAEAD0700000000000000018 /* AutoPhoneTrackPolicy.swift */; };
+		CAEAD0700000000000000009 /* DashcamOnlineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAEAD0700000000000000019 /* DashcamOnlineView.swift */; };
+		CAEAD070000000000000000A /* CarStatusShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAEAD070000000000000001A /* CarStatusShortcuts.swift */; };
+		CAEAD070000000000000000B /* MaintenanceReminderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAEAD070000000000000001B /* MaintenanceReminderView.swift */; };
+		CAEAD070000000000000000C /* VehicleBackdropStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAEAD070000000000000001C /* VehicleBackdropStore.swift */; };
+		CAEAD070000000000000000D /* PhoneTrackDisplayCoordinates.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAEAD070000000000000001D /* PhoneTrackDisplayCoordinates.swift */; };
+		CAEAD070000000000000000E /* CarHotspotClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAEAD070000000000000001E /* CarHotspotClient.swift */; };
+		CAEAD070000000000000000F /* CarHotspotGPX.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAEAD070000000000000001F /* CarHotspotGPX.swift */; };
+		CAEAD0700000000000000040 /* CarHotspotQRCodeScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAEAD0700000000000000041 /* CarHotspotQRCodeScanner.swift */; };
+		CAEAD0700000000000000050 /* TripIslandAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAEAD0700000000000000054 /* TripIslandAttributes.swift */; };
+		CAEAD0700000000000000051 /* TripIslandAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAEAD0700000000000000054 /* TripIslandAttributes.swift */; };
+		CAEAD0700000000000000052 /* TripIslandController.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAEAD0700000000000000055 /* TripIslandController.swift */; };
+		CAEAD0700000000000000053 /* TripIslandWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAEAD0700000000000000056 /* TripIslandWidget.swift */; };
+		CAEAD0700000000000000060 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = CAEAD0700000000000000061 /* Assets.xcassets */; };
+		171D15D922C6C938941910B0 /* SuisuiChanganApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = D45C2ECBB0550487C9103BE6 /* SuisuiChanganApp.swift */; };
+		34A640D4CB6712BF35D41AEE /* VehicleModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 277163B347CC9981B0D60A20 /* VehicleModels.swift */; };
+		3A5DE7BC04EE28D960C2DABF /* 1027EADOWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = CD15EE7E70A2A0564052B81D /* 1027EADOWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		3D18B4BA979644208CDB738E /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E9CBB142E073E53BAD94127 /* RootView.swift */; };
+		46860FD80CB07C7A4FD436A1 /* SharedStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33F21646BADFB8C8DAEA9419 /* SharedStore.swift */; };
+		4DE80650C263327C5B989087 /* AppSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CBBB7CFAF0234228CB621D8 /* AppSession.swift */; };
+		5692186A6A09916F8187DB22 /* SuisuiChanganWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AD2AF595A980DD49A0BDD8F /* SuisuiChanganWidget.swift */; };
+		731D4089552A66AEFF124C5B /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6BF9517162FFA04029642A6 /* KeychainStore.swift */; };
+		A66A6A1E902FE84CE34067BB /* APIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AF73039DCC187BAE449A445 /* APIClient.swift */; };
+		CAEAD07000000000A0 /* CloudAirProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAEAD07000000000A1 /* CloudAirProtocol.swift */; };
+		AC8342BE11994452998500A1 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AC8342BE11994452998500A2 /* Assets.xcassets */; };
+		B5A4FA6EB9760881B41175F9 /* SharedStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33F21646BADFB8C8DAEA9419 /* SharedStore.swift */; };
+		EB424002B1E2CEAEFAA8C51E /* VehicleModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 277163B347CC9981B0D60A20 /* VehicleModels.swift */; };
+		CAEAD0700000000000000080 /* CarHotspotSyncQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAEAD0700000000000000090 /* CarHotspotSyncQueue.swift */; };
+		CAEAD0700000000000000081 /* CarHotspotSyncCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAEAD0700000000000000091 /* CarHotspotSyncCoordinator.swift */; };
+		CAEAD0700000000000000082 /* RecentParkingLocation.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAEAD0700000000000000092 /* RecentParkingLocation.swift */; };
+		CAEAD0700000000000000083 /* RecentParkingLocationCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAEAD0700000000000000093 /* RecentParkingLocationCard.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		02C84569183E6610109B1C6C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 8E8772AD3050F5350DF84B5D /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 7DA31B28C8587BD23A3254D1;
+			remoteInfo = SuisuiChanganWidget;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		63E237D854BB0D8D60B0E4EC /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				3A5DE7BC04EE28D960C2DABF /* 1027EADOWidget.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		CAEAD0700000000000000011 /* ParkingRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParkingRecord.swift; sourceTree = "<group>"; };
+		CAEAD0700000000000000012 /* ParkingAssistantView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParkingAssistantView.swift; sourceTree = "<group>"; };
+		CAEAD0700000000000000013 /* FuelLedger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FuelLedger.swift; sourceTree = "<group>"; };
+		CAEAD0700000000000000014 /* FuelLedgerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FuelLedgerView.swift; sourceTree = "<group>"; };
+		CAEAD0700000000000000015 /* PhoneTripTrack.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneTripTrack.swift; sourceTree = "<group>"; };
+		CAEAD0700000000000000016 /* PhoneTrackRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneTrackRecorder.swift; sourceTree = "<group>"; };
+		78BEA081A7374835A63ED109 /* PhoneSpeedometer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneSpeedometer.swift; sourceTree = "<group>"; };
+		CAEAD0700000000000000017 /* PhoneTrackViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneTrackViews.swift; sourceTree = "<group>"; };
+		CAEAD0700000000000000018 /* AutoPhoneTrackPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoPhoneTrackPolicy.swift; sourceTree = "<group>"; };
+		CAEAD0700000000000000019 /* DashcamOnlineView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashcamOnlineView.swift; sourceTree = "<group>"; };
+		CAEAD070000000000000001A /* CarStatusShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarStatusShortcuts.swift; sourceTree = "<group>"; };
+		CAEAD070000000000000001B /* MaintenanceReminderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MaintenanceReminderView.swift; sourceTree = "<group>"; };
+		CAEAD070000000000000001C /* VehicleBackdropStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VehicleBackdropStore.swift; sourceTree = "<group>"; };
+		CAEAD070000000000000001D /* PhoneTrackDisplayCoordinates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneTrackDisplayCoordinates.swift; sourceTree = "<group>"; };
+		CAEAD070000000000000001E /* CarHotspotClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarHotspotClient.swift; sourceTree = "<group>"; };
+		CAEAD070000000000000001F /* CarHotspotGPX.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarHotspotGPX.swift; sourceTree = "<group>"; };
+		CAEAD0700000000000000041 /* CarHotspotQRCodeScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarHotspotQRCodeScanner.swift; sourceTree = "<group>"; };
+		CAEAD0700000000000000054 /* TripIslandAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripIslandAttributes.swift; sourceTree = "<group>"; };
+		CAEAD0700000000000000055 /* TripIslandController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripIslandController.swift; sourceTree = "<group>"; };
+		CAEAD0700000000000000056 /* TripIslandWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripIslandWidget.swift; sourceTree = "<group>"; };
+		CAEAD0700000000000000061 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		0CBBB7CFAF0234228CB621D8 /* AppSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSession.swift; sourceTree = "<group>"; };
+		169BC38B25F15F55B531FEBD /* 1027EADO.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = 1027EADO.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		277163B347CC9981B0D60A20 /* VehicleModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VehicleModels.swift; sourceTree = "<group>"; };
+		33F21646BADFB8C8DAEA9419 /* SharedStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedStore.swift; sourceTree = "<group>"; };
+		5AF73039DCC187BAE449A445 /* APIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIClient.swift; sourceTree = "<group>"; };
+		CAEAD07000000000A1 /* CloudAirProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudAirProtocol.swift; sourceTree = "<group>"; };
+		6E9CBB142E073E53BAD94127 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		7AD2AF595A980DD49A0BDD8F /* SuisuiChanganWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SuisuiChanganWidget.swift; sourceTree = "<group>"; };
+		AC8342BE11994452998500A2 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		CD15EE7E70A2A0564052B81D /* 1027EADOWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = 1027EADOWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		D45C2ECBB0550487C9103BE6 /* SuisuiChanganApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SuisuiChanganApp.swift; sourceTree = "<group>"; };
+		F6BF9517162FFA04029642A6 /* KeychainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainStore.swift; sourceTree = "<group>"; };
+		CAEAD0700000000000000090 /* CarHotspotSyncQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarHotspotSyncQueue.swift; sourceTree = "<group>"; };
+		CAEAD0700000000000000091 /* CarHotspotSyncCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarHotspotSyncCoordinator.swift; sourceTree = "<group>"; };
+		CAEAD0700000000000000092 /* RecentParkingLocation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecentParkingLocation.swift; sourceTree = "<group>"; };
+		CAEAD0700000000000000093 /* RecentParkingLocationCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecentParkingLocationCard.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		16ED7BF5A27DE4D922F32CF8 = {
+			isa = PBXGroup;
+			children = (
+				79416194A3401BBE9C1179F5 /* SuisuiChangan */,
+				4FD804305255BFBC69BFCE53 /* SuisuiChanganWidget */,
+				C1EBCECADD9B9EBEC8BB6647 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		2C94414366DEA9C953CBFE3D /* Core */ = {
+			isa = PBXGroup;
+			children = (
+				CAEAD0700000000000000092 /* RecentParkingLocation.swift */,
+				CAEAD0700000000000000090 /* CarHotspotSyncQueue.swift */,
+				5AF73039DCC187BAE449A445 /* APIClient.swift */,
+				CAEAD07000000000A1 /* CloudAirProtocol.swift */,
+				CAEAD0700000000000000018 /* AutoPhoneTrackPolicy.swift */,
+				CAEAD070000000000000001E /* CarHotspotClient.swift */,
+				CAEAD070000000000000001F /* CarHotspotGPX.swift */,
+				CAEAD0700000000000000013 /* FuelLedger.swift */,
+				F6BF9517162FFA04029642A6 /* KeychainStore.swift */,
+				CAEAD0700000000000000011 /* ParkingRecord.swift */,
+				CAEAD0700000000000000015 /* PhoneTripTrack.swift */,
+				CAEAD070000000000000001D /* PhoneTrackDisplayCoordinates.swift */,
+				33F21646BADFB8C8DAEA9419 /* SharedStore.swift */,
+				CAEAD0700000000000000054 /* TripIslandAttributes.swift */,
+				CAEAD070000000000000001C /* VehicleBackdropStore.swift */,
+				277163B347CC9981B0D60A20 /* VehicleModels.swift */,
+			);
+			path = Core;
+			sourceTree = "<group>";
+		};
+		4FD804305255BFBC69BFCE53 /* SuisuiChanganWidget */ = {
+			isa = PBXGroup;
+			children = (
+				7AD2AF595A980DD49A0BDD8F /* SuisuiChanganWidget.swift */,
+				CAEAD0700000000000000056 /* TripIslandWidget.swift */,
+				CAEAD0700000000000000061 /* Assets.xcassets */,
+			);
+			path = SuisuiChanganWidget;
+			sourceTree = "<group>";
+		};
+		79416194A3401BBE9C1179F5 /* SuisuiChangan */ = {
+			isa = PBXGroup;
+			children = (
+				BB041C42F45779EE5CE75A53 /* App */,
+				2C94414366DEA9C953CBFE3D /* Core */,
+				E8E65F641B3893B5033D4973 /* Features */,
+				AC8342BE11994452998500A2 /* Assets.xcassets */,
+			);
+			path = SuisuiChangan;
+			sourceTree = "<group>";
+		};
+		BB041C42F45779EE5CE75A53 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				CAEAD0700000000000000091 /* CarHotspotSyncCoordinator.swift */,
+				0CBBB7CFAF0234228CB621D8 /* AppSession.swift */,
+				CAEAD070000000000000001A /* CarStatusShortcuts.swift */,
+				CAEAD0700000000000000016 /* PhoneTrackRecorder.swift */,
+				78BEA081A7374835A63ED109 /* PhoneSpeedometer.swift */,
+				D45C2ECBB0550487C9103BE6 /* SuisuiChanganApp.swift */,
+				CAEAD0700000000000000055 /* TripIslandController.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		C1EBCECADD9B9EBEC8BB6647 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				169BC38B25F15F55B531FEBD /* 1027EADO.app */,
+				CD15EE7E70A2A0564052B81D /* 1027EADOWidget.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		E8E65F641B3893B5033D4973 /* Features */ = {
+			isa = PBXGroup;
+			children = (
+				CAEAD0700000000000000093 /* RecentParkingLocationCard.swift */,
+				CAEAD0700000000000000041 /* CarHotspotQRCodeScanner.swift */,
+				CAEAD0700000000000000019 /* DashcamOnlineView.swift */,
+				CAEAD0700000000000000014 /* FuelLedgerView.swift */,
+				CAEAD070000000000000001B /* MaintenanceReminderView.swift */,
+				CAEAD0700000000000000012 /* ParkingAssistantView.swift */,
+				CAEAD0700000000000000017 /* PhoneTrackViews.swift */,
+				6E9CBB142E073E53BAD94127 /* RootView.swift */,
+			);
+			path = Features;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		417202C6E250AD4B607A2396 /* SuisuiChangan */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 475130EBCAA2DB4EEF1E3F5E /* Build configuration list for PBXNativeTarget "SuisuiChangan" */;
+			buildPhases = (
+				538966810E6B3B71505F9207 /* Sources */,
+				AC8342BE11994452998500A3 /* Resources */,
+				63E237D854BB0D8D60B0E4EC /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				BCE2A548CF1091F8CC2C23B3 /* PBXTargetDependency */,
+			);
+			name = SuisuiChangan;
+			packageProductDependencies = (
+			);
+			productName = SuisuiChangan;
+			productReference = 169BC38B25F15F55B531FEBD /* 1027EADO.app */;
+			productType = "com.apple.product-type.application";
+		};
+		7DA31B28C8587BD23A3254D1 /* SuisuiChanganWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 6E65EED400A549CF93F88612 /* Build configuration list for PBXNativeTarget "SuisuiChanganWidget" */;
+			buildPhases = (
+				D71144F77BEE2AB958F60DD8 /* Sources */,
+				CAEAD0700000000000000062 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = SuisuiChanganWidget;
+			packageProductDependencies = (
+			);
+			productName = SuisuiChanganWidget;
+			productReference = CD15EE7E70A2A0564052B81D /* 1027EADOWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		8E8772AD3050F5350DF84B5D /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 2720;
+				TargetAttributes = {
+					417202C6E250AD4B607A2396 = {
+						ProvisioningStyle = Automatic;
+					};
+					7DA31B28C8587BD23A3254D1 = {
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = B08E49B81093DD1A3873F7C9 /* Build configuration list for PBXProject "SuisuiChangan" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 16ED7BF5A27DE4D922F32CF8;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = C1EBCECADD9B9EBEC8BB6647 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				417202C6E250AD4B607A2396 /* SuisuiChangan */,
+				7DA31B28C8587BD23A3254D1 /* SuisuiChanganWidget */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		CAEAD0700000000000000062 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				CAEAD0700000000000000060 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AC8342BE11994452998500A3 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AC8342BE11994452998500A1 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		538966810E6B3B71505F9207 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				CAEAD0700000000000000083 /* RecentParkingLocationCard.swift in Sources */,
+				CAEAD0700000000000000082 /* RecentParkingLocation.swift in Sources */,
+				CAEAD0700000000000000081 /* CarHotspotSyncCoordinator.swift in Sources */,
+				CAEAD0700000000000000080 /* CarHotspotSyncQueue.swift in Sources */,
+				A66A6A1E902FE84CE34067BB /* APIClient.swift in Sources */,
+				CAEAD07000000000A0 /* CloudAirProtocol.swift in Sources */,
+				4DE80650C263327C5B989087 /* AppSession.swift in Sources */,
+				CAEAD0700000000000000008 /* AutoPhoneTrackPolicy.swift in Sources */,
+				CAEAD070000000000000000E /* CarHotspotClient.swift in Sources */,
+				CAEAD070000000000000000F /* CarHotspotGPX.swift in Sources */,
+				CAEAD0700000000000000040 /* CarHotspotQRCodeScanner.swift in Sources */,
+				CAEAD0700000000000000003 /* FuelLedger.swift in Sources */,
+				CAEAD0700000000000000004 /* FuelLedgerView.swift in Sources */,
+				731D4089552A66AEFF124C5B /* KeychainStore.swift in Sources */,
+				CAEAD0700000000000000002 /* ParkingAssistantView.swift in Sources */,
+				CAEAD0700000000000000001 /* ParkingRecord.swift in Sources */,
+				CAEAD0700000000000000005 /* PhoneTripTrack.swift in Sources */,
+				CAEAD070000000000000000D /* PhoneTrackDisplayCoordinates.swift in Sources */,
+				CAEAD0700000000000000006 /* PhoneTrackRecorder.swift in Sources */,
+				78BEA081A7374835A63ED108 /* PhoneSpeedometer.swift in Sources */,
+				CAEAD0700000000000000007 /* PhoneTrackViews.swift in Sources */,
+				CAEAD0700000000000000009 /* DashcamOnlineView.swift in Sources */,
+				CAEAD070000000000000000A /* CarStatusShortcuts.swift in Sources */,
+				CAEAD070000000000000000B /* MaintenanceReminderView.swift in Sources */,
+				3D18B4BA979644208CDB738E /* RootView.swift in Sources */,
+				B5A4FA6EB9760881B41175F9 /* SharedStore.swift in Sources */,
+				171D15D922C6C938941910B0 /* SuisuiChanganApp.swift in Sources */,
+				CAEAD0700000000000000050 /* TripIslandAttributes.swift in Sources */,
+				CAEAD0700000000000000052 /* TripIslandController.swift in Sources */,
+				CAEAD070000000000000000C /* VehicleBackdropStore.swift in Sources */,
+				34A640D4CB6712BF35D41AEE /* VehicleModels.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D71144F77BEE2AB958F60DD8 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				46860FD80CB07C7A4FD436A1 /* SharedStore.swift in Sources */,
+				5692186A6A09916F8187DB22 /* SuisuiChanganWidget.swift in Sources */,
+				CAEAD0700000000000000051 /* TripIslandAttributes.swift in Sources */,
+				CAEAD0700000000000000053 /* TripIslandWidget.swift in Sources */,
+				EB424002B1E2CEAEFAA8C51E /* VehicleModels.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		BCE2A548CF1091F8CC2C23B3 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 7DA31B28C8587BD23A3254D1 /* SuisuiChanganWidget */;
+			targetProxy = 02C84569183E6610109B1C6C /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		008D52714EE74CEAA50BD93B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 365;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = "";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 7.0.79;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.9;
+			};
+			name = Release;
+		};
+		2B7DD741EEF1E9A5CD0983CD /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Config/App.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = "Config/App-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = 1027EADO;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.icar.core;
+				PRODUCT_NAME = 1027EADO;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		4D8281AF360F4AAC4AF9F2F7 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Config/Widget.entitlements;
+				INFOPLIST_FILE = "Config/Widget-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = 1027EADO;
+				INFOPLIST_KEY_NSExtension_NSExtensionPointIdentifier = "com.apple.widgetkit-extension";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.icar.core.widget;
+				PRODUCT_NAME = 1027EADOWidget;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		4ED72BBD290D799D38052C65 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Config/Widget.entitlements;
+				INFOPLIST_FILE = "Config/Widget-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = 1027EADO;
+				INFOPLIST_KEY_NSExtension_NSExtensionPointIdentifier = "com.apple.widgetkit-extension";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.icar.core.widget;
+				PRODUCT_NAME = 1027EADOWidget;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		CE6A2B6280B12001D08459D5 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Config/App.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = "Config/App-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = 1027EADO;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.icar.core;
+				PRODUCT_NAME = 1027EADO;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		FFAB7606F24FE88916207193 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 365;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 7.0.79;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.9;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		475130EBCAA2DB4EEF1E3F5E /* Build configuration list for PBXNativeTarget "SuisuiChangan" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				CE6A2B6280B12001D08459D5 /* Debug */,
+				2B7DD741EEF1E9A5CD0983CD /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		6E65EED400A549CF93F88612 /* Build configuration list for PBXNativeTarget "SuisuiChanganWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4ED72BBD290D799D38052C65 /* Debug */,
+				4D8281AF360F4AAC4AF9F2F7 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		B08E49B81093DD1A3873F7C9 /* Build configuration list for PBXProject "SuisuiChangan" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FFAB7606F24FE88916207193 /* Debug */,
+				008D52714EE74CEAA50BD93B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 8E8772AD3050F5350DF84B5D /* Project object */;
+}

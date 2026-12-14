@@ -1,0 +1,177 @@
+import Foundation
+
+// swiftc SuisuiChangan/Core/VehicleModels.swift Tests/VehicleStowChecks.swift -o <output>
+@main
+enum VehicleStowChecks {
+    private struct Rejected: LocalizedError {
+        var errorDescription: String? { "测试拒绝" }
+    }
+
+    @MainActor
+    static func main() async {
+        let expected: [VehicleCommand] = [.closeWindow, .closeSunroof, .lock]
+        precondition(VehicleStowSequence.commands == expected)
+
+        var sent: [VehicleCommand] = []
+        let complete = await VehicleStowSequence.run(canContinue: { true }) { command in
+            sent.append(command)
+            await Task.yield()
+            return .completed
+        }
+        precondition(sent == expected)
+        precondition(complete == VehicleStowResult(completed: expected, stoppedAt: nil, reason: nil))
+
+        for unknown in [VehicleControlOutcome.accepted, .unconfirmed] {
+            sent = []
+            let stopped = await VehicleStowSequence.run(canContinue: { true }) { command in
+                sent.append(command)
+                return command == .closeWindow ? .completed : unknown
+            }
+            precondition(sent == [.closeWindow, .closeSunroof])
+            precondition(stopped == VehicleStowResult(completed: [.closeWindow], stoppedAt: .closeSunroof, reason: .notConfirmed(unknown)))
+        }
+
+        sent = []
+        let rejected = await VehicleStowSequence.run(canContinue: { true }) { command in
+            sent.append(command)
+            throw Rejected()
+        }
+        precondition(sent == [.closeWindow])
+        precondition(rejected == VehicleStowResult(completed: [], stoppedAt: .closeWindow, reason: .failed("测试拒绝")))
+
+        sent = []
+        let interrupted = await VehicleStowSequence.run(canContinue: { sent.isEmpty }) { command in
+            sent.append(command)
+            return .completed
+        }
+        precondition(sent == [.closeWindow])
+        precondition(interrupted == VehicleStowResult(completed: [.closeWindow], stoppedAt: .closeSunroof, reason: .interrupted))
+
+        let cancelled = await Task { @MainActor in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await VehicleStowSequence.run(canContinue: { true }) { _ in
+                preconditionFailure("A previously cancelled task must not dispatch a command")
+            }
+        }.value
+        precondition(cancelled == VehicleStowResult(completed: [], stoppedAt: .closeWindow, reason: .interrupted))
+
+        sent = []
+        let sendCancelled = await VehicleStowSequence.run(canContinue: { true }) { command in
+            sent.append(command)
+            throw CancellationError()
+        }
+        precondition(sent == [.closeWindow])
+        precondition(sendCancelled == VehicleStowResult(completed: [], stoppedAt: .closeWindow, reason: .notConfirmed(.unconfirmed)))
+
+        verifyReceiptParsing()
+        verifyAlreadyClosedReplies()
+        sent = []
+        let alreadyClosed = await VehicleStowSequence.run(canContinue: { true }) { command in
+            sent.append(command)
+            return command == .lock ? .completed : .alreadyClosed
+        }
+        precondition(sent == expected)
+        precondition(alreadyClosed == VehicleStowResult(completed: expected, stoppedAt: nil, reason: nil,
+                                                         alreadyClosed: [.closeWindow, .closeSunroof]))
+
+        let lockNotConfirmed = await VehicleStowSequence.run(canContinue: { true }) { _ in .alreadyClosed }
+        precondition(lockNotConfirmed == VehicleStowResult(completed: [.closeWindow, .closeSunroof], stoppedAt: .lock,
+                                                           reason: .notConfirmed(.alreadyClosed),
+                                                           alreadyClosed: [.closeWindow, .closeSunroof]))
+        sent = []
+        let interruptedAfterSkip = await VehicleStowSequence.run(canContinue: { sent.isEmpty }) { command in
+            sent.append(command)
+            return .alreadyClosed
+        }
+        precondition(sent == [.closeWindow])
+        precondition(interruptedAfterSkip.stoppedAt == .closeSunroof)
+        precondition(interruptedAfterSkip.reason == .interrupted)
+
+        for (roofReceipt, shouldLock) in [
+            (["taskID": "roof-7", "handleStatus": " completed "], true),
+            (["taskID": "roof-previous", "handleStatus": "Completed"], false),
+            (["taskID": "roof-7", "handleStatus": "Runing"], false),
+            (["taskID": "roof-7", "handleStatus": "Timeout"], false)
+        ] {
+            var actual: [VehicleCommand] = []
+            let result = await VehicleStowSequence.run(canContinue: { true }) { command in
+                actual.append(command)
+                guard command == .closeSunroof else { return .completed }
+                let state = readReceipt(roofReceipt)
+                if case .failed(let description) = state { throw NSError(domain: description, code: 1) }
+                return state == .completed ? .completed : .unconfirmed
+            }
+            precondition(actual == (shouldLock ? expected : [.closeWindow, .closeSunroof]))
+            precondition(result.stoppedAt == (shouldLock ? nil : .closeSunroof))
+        }
+        print("Vehicle stow order, already-closed handling, task correlation, rejection and interruption checks passed")
+    }
+
+    static func readReceipt(_ data: [String: Any], code: Any = 0) -> VehicleControlReceipt.State {
+        VehicleControlReceipt.state(["code": code, "data": data], taskID: "roof-7",
+                                    carID: "car-1", command: VehicleCommand.closeSunroof.rawValue)
+    }
+
+    static func verifyReceiptParsing() {
+        let id = VehicleControlReceipt.dispatchedTaskID
+        precondition(id(["code": 0, "data": ["taskId": "roof-7"]]) == "roof-7")
+        precondition(id(["code": 0, "data": ["taskID": "  roof-7  "]]) == "roof-7")
+        precondition(id(["code": "0", "TaskId": "roof-7"]) == "roof-7")
+        precondition(id(["code": 0, "data": ["taskId": Int64(9_007_199_254_740_993)]]) == "9007199254740993")
+        precondition(id(["code": 0, "data": ["id": "unrelated"]]) == nil)
+        precondition(id(["code": 0, "taskId": "roof-8", "data": ["taskID": "roof-7"]]) == nil)
+        precondition(id(["code": false, "data": ["taskId": "roof-7"]]) == nil)
+        precondition(id(["code": 0.11, "data": ["taskId": "roof-7"]]) == nil)
+        for malformed: Any in [true, 12.4, " ", "0", NSNull()] {
+            precondition(id(["code": 0, "data": ["taskId": malformed]]) == nil)
+        }
+
+        precondition(readReceipt(["handleStatus": "Completed"]) == .completed) // request itself is task-scoped
+        precondition(readReceipt(["handleStatus": " completed ", "taskID": "roof-7",
+                                  "carId": "car-1", "cmd": "CloseDormer"]) == .completed)
+        precondition(readReceipt(["handleStatus": "Completed", "taskId": "roof-8"]) == .incompatible)
+        precondition(readReceipt(["handleStatus": "Completed", "carId": "car-2"]) == .incompatible)
+        precondition(readReceipt(["handleStatus": "Completed", "cmd": "CloseWindow"]) == .incompatible)
+        precondition(readReceipt(["handleStatus": "Completed", "taskID": true]) == .incompatible)
+        precondition(readReceipt(["handleStatus": "Completed"], code: false) == .incompatible)
+        precondition(readReceipt(["handleCode": 0]) == .incompatible)
+        precondition(readReceipt(["handleStatus": "Success"]) == .incompatible)
+        precondition(readReceipt(["handleStatus": "Initialized"]) == .pending)
+        precondition(readReceipt(["handleStatus": "Runing"]) == .pending)
+        precondition(readReceipt(["handleStatus": "Timeout", "handleStatusDesc": "控制器响应超时"])
+                     == .failed("控制器响应超时"))
+        precondition(readReceipt(["handleStatus": "RunFailure"]) == .failed("车辆返回执行失败"))
+        precondition(readReceipt(["handleStatus": "Failed", "handleCode": 0]) == .failed("车辆返回执行失败"))
+    }
+
+    static func verifyAlreadyClosedReplies() {
+        let window = "车辆当前已处于关闭车窗状态"
+        let roof = "车辆当前已处于关闭天窗状态"
+        func dispatch(_ reply: [String: Any], for command: VehicleCommand) -> Bool {
+            VehicleControlReceipt.dispatchConfirmsAlreadyClosed(reply, carID: "car-1", command: command.rawValue)
+        }
+        // Nonzero example code is only a fixture, not a guessed vehicle code.
+        precondition(dispatch(["code": 10, "msg": window], for: .closeWindow))
+        precondition(dispatch(["code": "10", "msg": " \(roof)。 "], for: .closeSunroof))
+        precondition(!dispatch(["code": 0, "msg": window], for: .closeWindow))
+        precondition(!dispatch(["msg": window], for: .closeWindow))
+        precondition(!dispatch(["code": true, "msg": window], for: .closeWindow))
+        precondition(!dispatch(["code": 10, "msg": window], for: .closeSunroof))
+        precondition(!dispatch(["code": 10, "msg": window], for: .lock))
+        precondition(!dispatch(["code": 10, "msg": "无法确认\(window)"], for: .closeWindow))
+        precondition(!dispatch(["code": 10, "msg": window + "，请稍后再试"], for: .closeWindow))
+        precondition(!dispatch(["code": 10, "msg": window, "carId": "car-2"], for: .closeWindow))
+        precondition(!dispatch(["code": 10, "msg": window, "data": ["cmd": "OpenWindow"]], for: .closeWindow))
+
+        precondition(readReceipt(["taskId": "roof-7", "handleStatus": "Failed", "handleStatusDesc": roof])
+                     == .alreadyClosed(roof))
+        precondition(readReceipt(["taskId": "roof-7", "handleStatus": "RunFailure", "resultDesc": roof])
+                     == .alreadyClosed(roof))
+        precondition(readReceipt(["taskId": "roof-8", "handleStatus": "Failed", "handleStatusDesc": roof])
+                     == .incompatible)
+        precondition(readReceipt(["handleStatus": "Timeout", "handleStatusDesc": roof]) == .failed(roof))
+        precondition(readReceipt(["handleStatus": "Runing", "handleStatusDesc": roof]) == .pending)
+        precondition(readReceipt(["handleStatus": "Failed", "handleStatusDesc": roof, "resultDesc": "控制器响应超时"])
+                     == .failed(roof))
+    }
+}

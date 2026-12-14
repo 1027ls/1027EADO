@@ -1,0 +1,620 @@
+import CoreFoundation
+import Foundation
+
+struct VehicleStatus: Codable, Equatable {
+    var carName = "我的长安"
+    var fuel = 0
+    var range = 0
+    var odometer = 0.0
+    var outsideTemperature = 0
+    var insideTemperature = 0
+    var voltage = 0.0
+    var locked = false
+    var airConditioningOn = false
+    var airTemperature = "26"
+    var online = false
+    var speed = 0.0
+    var latitude = 0.0
+    var longitude = 0.0
+    var updatedAt = Date.distantPast
+    var seriesCode: String?
+    var averageFuelConsumption: Double?
+    var terminalTime: Date?
+    var reportedOnline: Bool?
+    var modelPose: VehicleModelPose?
+    var engineStatusRaw: Int?
+    var engineStatusReportedAt: Date?
+    var tirePressures: TirePressures?
+
+    // In the archived official app, 2 means running. Missing/stale data and
+    // all other numeric values are not proof of ignition OFF.
+    func hasFreshEngineRunningEvidence(now: Date = Date()) -> Bool {
+        guard engineStatusRaw == 2, reportedOnline != false,
+              let sample = engineStatusReportedAt ?? terminalTime else { return false }
+        return (-30...180).contains(now.timeIntervalSince(sample))
+    }
+
+    var connectionState: Bool? {
+        if let terminalTime {
+            let age = Date().timeIntervalSince(terminalTime)
+            if age >= -60 { return age < 180 }
+        }
+        return reportedOnline
+    }
+}
+
+/// Account/vehicle-scoped update taken directly from a successful terminal
+/// response. A missing flag, checkTime, or request time is not ignition.
+struct DrivingIgnitionObservation: Equatable {
+    let scope: String
+    let observedAt: Date
+
+    init?(scope: String, status: VehicleStatus, now: Date) {
+        guard status.engineStatusRaw == 2, status.reportedOnline != false,
+              let time = status.terminalTime,
+              status.engineStatusReportedAt.map({ $0 == time }) ?? true else { return nil }
+        self.scope = scope
+        self.observedAt = time
+        guard isFresh(at: now) else { return nil }
+    }
+
+    func isFresh(at now: Date) -> Bool {
+        (-5..<IgnitionMonitoringPolicy.runningEvidenceLifetime).contains(now.timeIntervalSince(observedAt))
+    }
+}
+
+/// End time of a saved car recording for the currently bound vehicle.
+struct DrivingTripEndObservation: Equatable {
+    let scope: String
+    let observedAt: Date
+}
+
+/// Scheduling evidence for the separate, foreground ignition monitor. A
+/// repeated response may use its original lease, but receipt time never
+/// refreshes that lease or establishes a new one.
+struct IgnitionMonitoringPolicy {
+    static let idleInterval: TimeInterval = 300
+    static let runningInterval: TimeInterval = 25
+    static let runningEvidenceLifetime: TimeInterval = 60
+
+    private var newestObservation: Date?
+    private(set) var runningUntil: Date?
+
+    func isRunning(at now: Date) -> Bool {
+        runningUntil.map { now < $0 } ?? false
+    }
+
+    mutating func loseRunningEvidence() {
+        runningUntil = nil
+    }
+
+    @discardableResult
+    mutating func observe(_ status: VehicleStatus, now: Date) -> Bool {
+        guard status.reportedOnline != false, let observedAt = status.terminalTime,
+              status.engineStatusReportedAt.map({ $0 == observedAt }) ?? true,
+              (-5..<Self.runningEvidenceLifetime).contains(now.timeIntervalSince(observedAt)) else {
+            loseRunningEvidence()
+            return false
+        }
+        if let newestObservation, observedAt < newestObservation {
+            loseRunningEvidence()
+            return false
+        }
+        let isNew = newestObservation != observedAt
+        newestObservation = observedAt
+        guard status.engineStatusRaw == 2 else {
+            // This cannot prove OFF; it only ends the fast-polling lease.
+            loseRunningEvidence()
+            return false
+        }
+        if isNew { runningUntil = observedAt.addingTimeInterval(Self.runningEvidenceLifetime) }
+        return isRunning(at: now)
+    }
+
+    static func shouldPause(voltage: Double?, below threshold: Double) -> Bool {
+        guard let voltage, (6...16).contains(voltage) else { return false }
+        return voltage < threshold
+    }
+}
+
+struct TirePressures: Codable, Equatable {
+    let leftFront: Double?
+    let rightFront: Double?
+    let leftRear: Double?
+    let rightRear: Double?
+
+    /// These fields are kPa. Do not manufacture values from a general TPMS
+    /// status flag, assume a unit conversion, or display a missing zero as data.
+    init?(vehicleData: [String: Any]) {
+        func pressure(_ short: String, _ long: String) -> Double? {
+            for key in [short, long] {
+                let raw = vehicleData[key]
+                let value: Double?
+                if let text = raw as? String {
+                    value = Double(text.trimmingCharacters(in: .whitespacesAndNewlines))
+                } else {
+                    value = (raw as? NSNumber)?.doubleValue
+                }
+                if let value, value.isFinite, (10...600).contains(value) { return value }
+            }
+            return nil
+        }
+        leftFront = pressure("lfTyrePressure", "leftFrontTyrePressure")
+        rightFront = pressure("rfTyrePressure", "rightFrontTyrePressure")
+        leftRear = pressure("lrTyrePressure", "leftRearTyrePressure")
+        rightRear = pressure("rrTyrePressure", "rightRearTyrePressure")
+        if [leftFront, rightFront, leftRear, rightRear].allSatisfy({ $0 == nil }) { return nil }
+    }
+}
+
+struct VehicleModelPose: Codable, Equatable {
+    let parts: [String: Bool]
+
+    init(vehicleData: [String: Any]) {
+        let keys = ["leftFrontDoor", "rightFrontDoor", "leftRearDoor", "rightRearDoor",
+                    "diverWindow", "passengerWindow", "leftRearWindow", "rightRearWindow",
+                    "sunroof", "trunk"]
+        var values: [String: Bool] = [:]
+        for key in keys {
+            if let number = vehicleData[key] as? NSNumber, [0, 1].contains(number.doubleValue) {
+                values[key] = number.intValue == 1
+            } else if let raw = vehicleData[key] as? String {
+                switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+                case "1", "true": values[key] = true
+                case "0", "false": values[key] = false
+                default: break
+                }
+            }
+        }
+        parts = values
+    }
+}
+
+struct Vehicle: Identifiable, Codable, Equatable {
+    let id: String
+    let name: String
+    let seriesName: String
+}
+
+struct RemotePhoto: Identifiable, Equatable {
+    let id: String
+    let url: URL?
+    let createdAt: String
+    let direction: String
+}
+
+/// A single server-side remote-control history row.
+/// The list is deliberately capped by APIClient at twenty rows so this model
+/// stays small and is safe to render in the settings sheet.
+struct VehicleOperationRecord: Identifiable, Codable, Equatable {
+    let id: String
+    let command: String
+    let title: String
+    let occurredAt: String
+    let status: String
+    let detail: String?
+
+    var symbol: String {
+        VehicleCommand(rawValue: command)?.symbol ?? "clock.arrow.circlepath"
+    }
+
+    var isSuccess: Bool {
+        let value = status.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return value == "1" || value.contains("成功") || value.contains("完成")
+            || value.contains("success") || value.contains("succeed") || value.contains("completed")
+    }
+}
+
+struct TripRecord: Identifiable, Equatable, Codable {
+    let id: String
+    let historyID: String?
+    let startedAt: Date?
+    let endedAt: Date?
+    let distance: Double
+    let reportedMinutes: Double?
+    let reportedAverageFuel: Double?
+    let fuelUsedLiters: Double?
+    let startAddress: String?
+    let endAddress: String?
+    let averageSpeedKmh: Double?
+    let confirmedFlameoutAt: Date?
+
+    init(id: String, historyID: String?, startedAt: Date?, endedAt: Date?,
+         distance: Double, reportedMinutes: Double?, reportedAverageFuel: Double?,
+         fuelUsedLiters: Double?, startAddress: String?, endAddress: String?,
+         averageSpeedKmh: Double?, confirmedFlameoutAt: Date? = nil) {
+        self.id = id
+        self.historyID = historyID
+        self.startedAt = startedAt
+        self.endedAt = endedAt
+        self.distance = distance
+        self.reportedMinutes = reportedMinutes
+        self.reportedAverageFuel = reportedAverageFuel
+        self.fuelUsedLiters = fuelUsedLiters
+        self.startAddress = startAddress
+        self.endAddress = endAddress
+        self.averageSpeedKmh = averageSpeedKmh
+        self.confirmedFlameoutAt = confirmedFlameoutAt
+    }
+
+    var durationSeconds: Int? {
+        if let reportedMinutes, (0.0...10_080.0).contains(reportedMinutes), reportedMinutes > 0 {
+            return Int((reportedMinutes * 60).rounded())
+        }
+        guard let startedAt, let endedAt else { return nil }
+        let elapsed = endedAt.timeIntervalSince(startedAt)
+        guard elapsed > 0 else { return nil }
+        return Int(elapsed)
+    }
+
+    var durationText: String {
+        guard let seconds = durationSeconds else { return "时长未知" }
+        if seconds < 60 { return "不到 1 分钟" }
+        let minutes = seconds / 60
+        if minutes < 60 { return "\(minutes) 分钟" }
+        return minutes % 60 == 0 ? "\(minutes / 60) 小时" : "\(minutes / 60) 小时 \(minutes % 60) 分钟"
+    }
+
+    var timeRangeText: String {
+        (startedAt.map(TripDateCodec.timestamp) ?? "--") + "  →  " +
+            (endedAt.map(TripDateCodec.timestamp) ?? "--")
+    }
+
+    var averageFuelText: String {
+        if let reportedAverageFuel, reportedAverageFuel.isFinite, reportedAverageFuel > 0 {
+            return String(format: "%.1f L/100 km", reportedAverageFuel)
+        }
+        guard distance.isFinite, distance > 0, let fuelUsedLiters,
+              fuelUsedLiters.isFinite, fuelUsedLiters > 0 else { return "未提供" }
+        let estimate = fuelUsedLiters / distance * 100
+        guard estimate.isFinite else { return "未提供" }
+        return String(format: "约 %.1f L/100 km", estimate)
+    }
+
+    var averageSpeedText: String {
+        guard let averageSpeedKmh, averageSpeedKmh.isFinite, averageSpeedKmh >= 0 else { return "未提供" }
+        return String(format: "%.1f km/h", averageSpeedKmh)
+    }
+
+    static func cleanAddress(_ address: String?) -> String? {
+        guard let value = address?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !value.isEmpty, !["null", "<null>", "--", "-"].contains(value.lowercased()) else { return nil }
+        return value
+    }
+}
+
+// The server's timezone-less timestamps are China local time, regardless of phone settings.
+struct TripDateCodec {
+    static let timeZone = TimeZone(identifier: "Asia/Shanghai")!
+    private static let fullTime = makeFormatter("yyyy-MM-dd HH:mm:ss")
+    private let localFormats = ["yyyy-MM-dd HH:mm:ss.SSS", "yyyy-MM-dd HH:mm", "yyyy/MM/dd HH:mm:ss"].map(makeFormatter)
+    private let zoned = ISO8601DateFormatter()
+    private let zonedFractional: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+
+    func parse(_ raw: String) -> Date? {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Do not treat a date without a clock time as the start/end of a drive.
+        if let number = Double(value), number.isFinite {
+            let seconds = number >= 1_000_000_000_000 ? number / 1000 : number
+            if (946_684_800..<4_102_444_800).contains(seconds) {
+                return Date(timeIntervalSince1970: seconds)
+            }
+        }
+        guard value.count >= 16 else { return nil }
+        if let date = zoned.date(from: value) ?? zonedFractional.date(from: value) { return date }
+        let local = value.replacingOccurrences(of: "T", with: " ")
+        return Self.fullTime.date(from: local) ?? localFormats.lazy.compactMap { $0.date(from: local) }.first
+    }
+
+    // Call only for the archived row's explicit flameoutTime field.
+    func parseFlameout(_ raw: String, after start: Date?, now: Date = Date()) -> Date? {
+        guard let start, let sample = parse(raw), sample > start,
+              sample <= now.addingTimeInterval(60) else { return nil }
+        return sample
+    }
+
+    static func timestamp(_ date: Date) -> String { fullTime.string(from: date) }
+
+    private static func makeFormatter(_ format: String) -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = timeZone
+        formatter.dateFormat = format
+        return formatter
+    }
+}
+
+struct TrackPoint: Equatable {
+    let latitude: Double
+    let longitude: Double
+
+    static func decode(_ value: Any?) throws -> [TrackPoint] {
+        guard let value, !(value is NSNull) else { return [] }
+        let json: Any
+        if let encoded = value as? String {
+            let trimmed = encoded.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, trimmed != "null" else { return [] }
+            json = try JSONSerialization.jsonObject(with: Data(trimmed.utf8))
+        } else {
+            json = value
+        }
+        guard let rows = json as? [Any] else { throw CocoaError(.fileReadCorruptFile) }
+        func number(_ value: Any) -> Double? {
+            if let string = value as? String { return Double(string.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            return (value as? NSNumber)?.doubleValue
+        }
+        var points: [TrackPoint] = []
+        for case let pair as [Any] in rows {
+            guard pair.count >= 2, let longitude = number(pair[0]), let latitude = number(pair[1]),
+                  (-180...180).contains(longitude), (-90...90).contains(latitude),
+                  longitude != 0 || latitude != 0 else { continue }
+            let point = TrackPoint(latitude: latitude, longitude: longitude)
+            if point != points.last { points.append(point) }
+        }
+        guard rows.isEmpty || !points.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+        return points
+    }
+}
+
+enum VehicleCommand: String, CaseIterable, Identifiable {
+    case unlock = "UnLockDoor"
+    case lock = "LockDoor"
+    case openWindow = "OpenWindow"
+    case windowSlit = "WindowSlit"
+    case closeWindow = "CloseWindow"
+    case liftSunroof = "SkyWindowLiftUp"
+    case openSunroof = "OpenDormer"
+    case closeSunroof = "CloseDormer"
+    case startEngine = "OpenEngine"
+    case stopEngine = "CloseEngine"
+    case flash = "FlashLight"
+    case findCar = "RemoteSearchCar"
+    case openAir = "openAir"
+    case closeAir = "closeAir"
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .unlock: "解锁"; case .lock: "锁车"
+        case .openWindow: "开窗"; case .windowSlit: "车窗留缝"; case .closeWindow: "关窗"
+        case .liftSunroof: "天窗翘起"; case .openSunroof: "开天窗"; case .closeSunroof: "关天窗"
+        case .startEngine: "启动"; case .stopEngine: "熄火"
+        case .flash: "闪灯"; case .findCar: "寻车"
+        case .openAir: "开启空调"; case .closeAir: "关闭空调"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .unlock: "lock.open.fill"; case .lock: "lock.fill"
+        case .startEngine, .stopEngine: "power"
+        case .flash: "light.beacon.max.fill"; case .findCar: "car.side.fill"
+        case .openAir, .closeAir: "fanblades.fill"
+        case .openWindow, .windowSlit, .closeWindow: "rectangle.split.3x1"
+        default: "sunroof"
+        }
+    }
+    var requiresAuthentication: Bool { true }
+	var requiresControlPIN: Bool { self != .openAir && self != .closeAir }
+
+    fileprivate var alreadyClosedMessage: String? {
+        switch self {
+        case .closeWindow: "车辆当前已处于关闭车窗状态"
+        case .closeSunroof: "车辆当前已处于关闭天窗状态"
+        default: nil
+        }
+    }
+}
+
+enum VehicleControlOutcome: Equatable {
+    case completed
+    case alreadyClosed
+    case accepted
+    case unconfirmed
+
+    var message: String {
+        switch self {
+        case .completed: "指令执行成功"
+        case .alreadyClosed: "车辆确认此前已关闭"
+        case .accepted: "指令已下发，服务端未返回可用的任务编号"
+        case .unconfirmed: "未取得该指令的最终执行回执"
+        }
+    }
+
+    func modelFeedback(for command: VehicleCommand, refreshWarning: String? = nil) -> VehicleModelFeedback? {
+        self == .completed ? VehicleModelFeedback(command: command, refreshWarning: refreshWarning) : nil
+    }
+}
+
+/// A request acknowledgement is not an action receipt. Stow may also advance
+/// after the server explicitly confirms that this close action is redundant.
+enum VehicleControlReceipt {
+    enum State: Equatable {
+        case completed
+        case alreadyClosed(String)
+        case failed(String)
+        case pending
+        case incompatible
+    }
+
+    private enum TaskReference {
+        case missing
+        case identified(String)
+        case malformed
+    }
+
+    static func requestSucceeded(_ envelope: [String: Any]) -> Bool {
+        responseCode(envelope) == 0
+    }
+
+    private static func responseCode(_ envelope: [String: Any]) -> Int? {
+        if let text = envelope["code"] as? String {
+            return Int(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        guard let number = envelope["code"] as? NSNumber,
+              CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        return Int(exactly: number.doubleValue)
+    }
+
+    static func dispatchConfirmsAlreadyClosed(_ envelope: [String: Any], carID: String, command: String) -> Bool {
+        // Called only on the direct response to this authenticated close command,
+        // never on a transport error, cached state, or another operation.
+        guard let code = responseCode(envelope), code != 0,
+              let message = envelope["msg"] as? String, matchesAlreadyClosed(message, command: command) else { return false }
+        let objects = [envelope, envelope["data"] as? [String: Any] ?? [:]]
+        return objects.allSatisfy { matchesScope($0, carID: carID, command: command) }
+    }
+
+    static func dispatchedTaskID(_ envelope: [String: Any]) -> String? {
+        guard requestSucceeded(envelope) else { return nil }
+        // Native clients use taskId/taskID. Accept either location, not a generic id
+        // (which could be the operation-history row or another object identifier).
+        var taskIDs = Set<String>()
+        for object in [envelope, envelope["data"] as? [String: Any] ?? [:]] {
+            switch taskReference(in: object) {
+            case .identified(let id): taskIDs.insert(id)
+            case .missing: break
+            case .malformed: return nil
+            }
+        }
+        return taskIDs.count == 1 ? taskIDs.first : nil
+    }
+
+    static func state(_ envelope: [String: Any], taskID: String, carID: String, command: String) -> State {
+        guard requestSucceeded(envelope), let data = envelope["data"] as? [String: Any] else {
+            return .incompatible
+        }
+        for object in [envelope, data] {
+            switch taskReference(in: object) {
+            case .identified(let id) where id == taskID: break
+            case .missing: break // getControlInfo itself is scoped to this task.
+            default: return .incompatible
+            }
+            guard matchesScope(object, carID: carID, command: command) else { return .incompatible }
+        }
+        guard let status = (data["handleStatus"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !status.isEmpty else {
+            return .incompatible
+        }
+        switch status {
+        case "completed":
+            return .completed
+        case "failed", "runfailure", "timeout":
+            let descriptions = ["handleStatusDesc", "resultDesc"]
+                .compactMap { (data[$0] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            if status != "timeout", let message = descriptions.first,
+               descriptions.allSatisfy({ matchesAlreadyClosed($0, command: command) }) {
+                return .alreadyClosed(message)
+            }
+            let fallback = status == "timeout" ? "车辆返回执行超时" : "车辆返回执行失败"
+            return .failed(descriptions.first ?? fallback)
+        case "initialized", "runing", "running":
+            return .pending
+        default:
+            return .incompatible
+        }
+    }
+
+    private static func matchesScope(_ object: [String: Any], carID: String, command: String) -> Bool {
+        if let value = object["carId"], identifier(value) != carID { return false }
+        if let value = object["cmd"], (value as? String) != command { return false }
+        return true
+    }
+
+    private static func matchesAlreadyClosed(_ message: String, command: String) -> Bool {
+        guard let expected = VehicleCommand(rawValue: command)?.alreadyClosedMessage else { return false }
+        let value = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Do not search for a substring: a denial/contradictory message may
+        // quote the same phrase, but it is not confirmation of a closed part.
+        return value == expected || value == expected + "。" || value == expected + "."
+    }
+
+    private static func taskReference(in object: [String: Any]) -> TaskReference {
+        let values = object.filter { $0.key.lowercased() == "taskid" }.map(\.value)
+        guard !values.isEmpty else { return .missing }
+        let ids = values.compactMap { identifier($0) }
+        guard ids.count == values.count, Set(ids).count == 1, let id = ids.first else { return .malformed }
+        return .identified(id)
+    }
+
+    private static func identifier(_ value: Any) -> String? {
+        let text: String
+        if let string = value as? String {
+            text = string.trimmingCharacters(in: .whitespacesAndNewlines)
+        } else if let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
+            text = number.stringValue
+            guard text.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+        } else {
+            return nil
+        }
+        guard !text.isEmpty, text != "0", text.count <= 128,
+              text.utf8.allSatisfy({
+                  (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0)
+                      || $0 == 45 || $0 == 95 || $0 == 46
+              }) else { return nil }
+        return text
+    }
+}
+
+enum VehicleStowStop: Equatable {
+    case interrupted
+    case notConfirmed(VehicleControlOutcome)
+    case failed(String)
+}
+
+struct VehicleStowResult: Equatable {
+    let completed: [VehicleCommand]
+    let stoppedAt: VehicleCommand?
+    let reason: VehicleStowStop?
+    var alreadyClosed: [VehicleCommand] = []
+}
+
+enum VehicleStowSequence {
+    static let commands: [VehicleCommand] = [.closeWindow, .closeSunroof, .lock]
+
+    @MainActor
+    static func run(
+        canContinue: () -> Bool,
+        send: (VehicleCommand) async throws -> VehicleControlOutcome
+    ) async -> VehicleStowResult {
+        var completed: [VehicleCommand] = []
+        var alreadyClosed: [VehicleCommand] = []
+        func result(at command: VehicleCommand? = nil, reason: VehicleStowStop? = nil) -> VehicleStowResult {
+            VehicleStowResult(completed: completed, stoppedAt: command, reason: reason, alreadyClosed: alreadyClosed)
+        }
+        for command in commands {
+            guard !Task.isCancelled, canContinue() else {
+                return result(at: command, reason: .interrupted)
+            }
+            do {
+                let receipt = try await send(command)
+                if receipt == .alreadyClosed, command.alreadyClosedMessage != nil {
+                    alreadyClosed.append(command)
+                } else if receipt != .completed {
+                    return result(at: command, reason: .notConfirmed(receipt))
+                }
+                completed.append(command)
+            } catch is CancellationError {
+                // Cancellation during a send doesn't prove the vehicle never received it.
+                return result(at: command, reason: .notConfirmed(.unconfirmed))
+            } catch let error as URLError where error.code == .cancelled {
+                return result(at: command, reason: .notConfirmed(.unconfirmed))
+            } catch {
+                return result(at: command, reason: .failed(error.localizedDescription))
+            }
+        }
+        return result()
+    }
+}
+
+struct VehicleModelFeedback: Identifiable, Equatable {
+    let id = UUID()
+    let command: VehicleCommand
+    let refreshWarning: String?
+}
+

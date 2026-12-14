@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>车辆外观示意</title>
+<style>
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#f0f6f2;color:#60776f;font-family:system-ui,sans-serif}
+body{background:radial-gradient(ellipse at 55% 25%,#fff 0%,#edf5f0 65%,#dfece5 100%)}
+body.night{background:radial-gradient(ellipse at 55% 25%,#253c40 0%,#172b30 65%,#102025 100%);color:#b5c9c5}
+html.custom-backdrop,html.custom-backdrop body{background:transparent!important}
+canvas{display:block;width:100%;height:100%;touch-action:none;outline:none;opacity:0} body.ready canvas{opacity:1}
+body.entering canvas,body.entering #tire-pressure{animation:vehicle-enter .8s cubic-bezier(.2,.7,.25,1) both}
+@keyframes vehicle-enter{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
+#hint{position:absolute;left:16px;bottom:11px;font-size:11px;letter-spacing:.05em;opacity:.7;pointer-events:none}
+#vehicle-status{position:absolute;left:8px;right:8px;top:7px;display:flex;align-items:center;pointer-events:none;font-size:10px;line-height:1.3}
+#vehicle-status span{padding:4px 7px;border-radius:12px;background:rgba(245,249,252,.84);color:#354956;border:1px solid rgba(55,77,92,.1);white-space:nowrap}
+#vehicle-status span:not([hidden])~span:not([hidden]){margin-left:5px}
+#vehicle-status #state-note{color:#60717d;font-size:9px;background:rgba(245,249,252,.68)}
+#tire-pressure{position:absolute;top:0;right:0;bottom:0;left:0;pointer-events:none}
+.tire-label{position:absolute;min-width:67px;box-sizing:border-box;padding:5px 7px;border-radius:11px;background:rgba(249,252,255,.92);border:1px solid rgba(50,74,94,.14);color:#253e50;line-height:1.1;text-align:center;box-shadow:0 2px 8px #172b4010}
+.tire-label .direction{display:block;font-size:9px;color:#607583;margin-bottom:3px}.tire-label strong{font-size:13px;font-weight:650;font-variant-numeric:tabular-nums}.tire-label .unit{font-size:9px;margin-left:3px;color:#607583}
+.tire-label.unknown strong{color:#72838e}body.night #vehicle-status span,body.night .tire-label{background:rgba(24,39,53,.92);border-color:#ffffff20;color:#e3edf5}body.night #vehicle-status #state-note,body.night .tire-label .direction,body.night .tire-label .unit{color:#b0c3d1}
+[hidden]{display:none!important}
+#loading,#error{position:absolute;top:0;right:0;bottom:0;left:0;align-items:center;justify-content:center;text-align:center;font-size:13px;padding:24px;box-sizing:border-box;flex-direction:column} #loading>*+*,#error>*+*{margin-top:12px} #loading{display:flex;pointer-events:none} #error{display:none} #loading i{width:22px;height:22px;border:2px solid #c3ced2;border-top-color:#66858b;border-radius:50%;animation:turn .8s linear infinite} #retry{border:0;border-radius:14px;padding:8px 18px;color:inherit;background:#cbdce366;font-size:13px}@keyframes turn{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){body.entering canvas,body.entering #tire-pressure{animation:none}#loading i{animation:none}}
+</style>
+<script src="three.min.js" defer></script>
+<script src="sedan.js" defer></script>
+<script src="viewer.js" defer></script>
+</head>
+<body data-state="loading"><div id="hint">车辆外观示意 · 拖动旋转</div><div id="vehicle-status" role="status" aria-live="polite" hidden><span id="lock-state" hidden></span><span id="engine-state" hidden></span><span id="state-note">车况未上报</span></div><div id="tire-pressure" aria-label="胎压，车辆前方朝上" hidden><div id="tire-fl" class="tire-label unknown"><span class="direction">左前</span><strong>--</strong><span class="unit">kPa</span></div><div id="tire-fr" class="tire-label unknown"><span class="direction">右前</span><strong>--</strong><span class="unit">kPa</span></div><div id="tire-rl" class="tire-label unknown"><span class="direction">左后</span><strong>--</strong><span class="unit">kPa</span></div><div id="tire-rr" class="tire-label unknown"><span class="direction">右后</span><strong>--</strong><span class="unit">kPa</span></div></div><div id="loading" role="status"><i></i><span>正在加载车辆</span></div><div id="error" role="status"><span>车辆暂时无法加载</span><button id="retry" type="button">重新加载</button></div></body>
+</html>

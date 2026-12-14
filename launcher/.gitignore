@@ -1,0 +1,17 @@
+.build.*
+.release-retention.*
+验证记录/
+修订备份/
+*.apk
+*.idsig
+*.gpx
+*.journal
+*.class
+*.jks
+*.p12
+*.keystore
+*.pass
+.env
+.env.*
+local.properties
+.DS_Store

@@ -1,0 +1,6 @@
+{
+  "name": "1027eado-release-tools",
+  "private": true,
+  "version": "1.0.0",
+  "dependencies": { "terser": "5.43.1" }
+}

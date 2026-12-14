@@ -1,0 +1,583 @@
+import CoreFoundation
+import Foundation
+import OSLog
+import Security
+
+struct APIError: LocalizedError {
+    let message: String
+    var isAuthenticationFailure = false
+    var httpStatus: Int? = nil
+    var errorDescription: String? { message }
+}
+
+struct VehicleStatusRead {
+    let status: VehicleStatus
+    let siriScope: String?
+    let fuel: Int?
+    let range: Int?
+    let voltage: Double?
+
+    func save(_ snapshot: VehicleStatus) {
+        SharedStore.save(snapshot)
+        if let siriScope {
+            CarStatusSiriCache.save(snapshot, scope: siriScope, fuel: fuel, range: range, voltage: voltage)
+        }
+    }
+}
+
+actor APIClient {
+    static let shared = APIClient()
+    private let base = URL(string: "https://incallapi.changan.com.cn")!
+    private let session: URLSession
+    private var commandsInFlight = Set<String>()
+    private let stowReceiptLog = Logger(subsystem: "com.icar.core", category: "StowReceipt")
+
+    private init() {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 20
+        config.timeoutIntervalForResource = 30
+        session = URLSession(configuration: config)
+    }
+
+    func sendCode(phone: String) async throws {
+        let json = try await request(path: "/api/sms/sendAuthcode", method: "POST", form: ["phone": phone], authenticated: false)
+        let code = int(json["code"], 0)
+        guard code == 0 || code == 200 else {
+            throw APIError(message: "验证码发送失败")
+        }
+    }
+
+    func login(phone: String, code: String) async throws -> Vehicle {
+        let json = try await request(path: "/app2/api/oauth2login/token/stageOne", method: "POST",
+                                     form: ["mobile": phone, "vercode": code], authenticated: false)
+        guard int(json["code"]) == 0, let data = json["data"] as? [String: Any],
+              let token = data["access_token"] as? String else { throw APIError(message: "登录失败，请检查手机号和验证码") }
+        try KeychainStore.set(token, for: "token")
+        try KeychainStore.set(text(data["refresh_token"], ""), for: "refresh")
+        let expires = Date().addingTimeInterval(TimeInterval(int(data["expires_in"], 7200))).timeIntervalSince1970
+        try KeychainStore.set(String(expires), for: "expiresAt")
+        try KeychainStore.set(phone, for: "phone")
+        return try await firstVehicle()
+    }
+
+    func firstVehicle() async throws -> Vehicle {
+        let json = try await request(path: "/app2/api/user/cars", method: "GET", query: ["type": "0"])
+        guard int(json["code"]) == 0 else {
+            throw APIError(message: "获取车辆列表失败")
+        }
+        guard let list = json["data"] as? [[String: Any]] else {
+            throw APIError(message: "车辆列表格式错误")
+        }
+        guard let item = list.first,
+              !text(item["carId"], "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw APIError(message: "当前账号未返回已绑定车辆")
+        }
+        let vehicle = Vehicle(id: text(item["carId"], ""), name: text(item["carName"], text(item["seriesName"], "我的车")), seriesName: text(item["seriesName"], ""))
+        try KeychainStore.set(vehicle.id, for: "carId")
+        try KeychainStore.set(vehicle.name, for: "carName")
+        try KeychainStore.set(text(item["seriesCode"], ""), for: "seriesCode")
+        return vehicle
+    }
+
+    func status() async throws -> VehicleStatus {
+        let reading = try await readStatus()
+        reading.save(reading.status)
+        return reading.status
+    }
+
+    /// The caller must revalidate opt-in and vehicle scope on the main actor
+    /// before publishing this single request to the dashboard or its caches.
+    func hourlyStatus(vehicleID: String, account: String) async throws -> VehicleStatusRead {
+        try await readStatus(automaticScope: (vehicleID, account))
+    }
+
+    private func readStatus(automaticScope: (vehicleID: String, account: String)? = nil) async throws -> VehicleStatusRead {
+        let carId: String
+        if let automaticScope {
+            try checkVehicleScope(vehicleID: automaticScope.vehicleID, account: automaticScope.account)
+            carId = automaticScope.vehicleID
+        } else if let storedID = KeychainStore.get("carId"), !storedID.isEmpty {
+            carId = storedID
+        } else {
+            carId = try await firstVehicle().id
+        }
+        let siriScope = CarStatusSiriCache.scope(account: automaticScope?.account ?? KeychainStore.get("phone"), carID: carId)
+        let scope = automaticScope.map { (vehicleID: $0.vehicleID, account: Optional($0.account)) }
+        let json = try await request(path: "/app2/api/car/data", method: "POST",
+                                     query: ["carId": carId, "keys": "*", "isNev": "0", "senderType": "app",
+                                             "toast": "false", "ErrorAutoProjectile": "false"],
+                                     timeout: scope == nil ? nil : 12, allowAuthenticationRetry: scope == nil,
+                                     vehicleScope: scope, isHourlyStatus: scope != nil)
+        let responseCode = int(json["code"], 0)
+        guard responseCode == 0, let d = json["data"] as? [String: Any], !d.isEmpty else {
+            throw APIError(message: "获取车况失败，服务未返回有效车况")
+        }
+        var status = VehicleStatus()
+        status.carName = KeychainStore.get("carName") ?? "我的长安"
+        status.seriesCode = KeychainStore.get("seriesCode")
+        status.fuel = firstInt(d, ["remainingFuel", "fuel", "fuelPercentage", "oilPercentage"])
+        status.range = firstInt(d, ["remainedOilMile", "range", "remainMileage", "enduranceMileage"])
+        status.odometer = firstDouble(d, ["totalOdometer", "odo", "totalMileage", "mileage"])
+        status.averageFuelConsumption = Double(text(d["fuelConsumption100km"], ""))
+        status.outsideTemperature = Int(text(d["environmentalTemp"], "")) ?? firstInt(d, ["tempOut", "outsideTemperature"])
+        status.insideTemperature = Int(text(d["vehicleTemperature"], "")) ?? firstInt(d, ["tempIn", "insideTemperature"])
+        status.voltage = firstDouble(d, ["voltage", "batteryVoltage"])
+        status.locked = firstBool(d, ["locked", "doorLockStatus"])
+        let locks = ["driverDoorLock", "passengerDoorLock", "leftRearDoorLock", "rightRearDoorLock"]
+        if locks.allSatisfy({ d[$0] != nil }) {
+            status.locked = locks.allSatisfy { int(d[$0]) == 0 }
+        }
+        let air = d["air"] as? [String: Any]
+        status.airConditioningOn = air.map { text($0["status"], "") == "1" } ?? firstBool(d, ["acOn", "airConditionStatus"])
+        status.airTemperature = text(air?["temperature"], String(firstInt(d, ["acTemp", "airConditionTemperature"], 26)))
+        if let terminalTime = d["terminalTime"] as? String {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+            formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+            status.terminalTime = formatter.date(from: terminalTime)
+                ?? ISO8601DateFormatter().date(from: terminalTime)
+        }
+        status.reportedOnline = boolean(d["online"]) ?? boolean(d["isOnline"])
+        status.online = status.connectionState ?? false
+        status.engineStatusRaw = explicitInteger(d["engineStatus"])
+        if status.engineStatusRaw != nil {
+            // Prefer the vehicle/terminal timestamp and never the local fetch time.
+            status.engineStatusReportedAt = status.terminalTime ?? TripDateCodec().parse(text(d["checkTime"], ""))
+        }
+        status.speed = firstDouble(d, ["speed", "vehicleSpeed"])
+        status.modelPose = VehicleModelPose(vehicleData: d)
+        status.tirePressures = TirePressures(vehicleData: d)
+        status.updatedAt = Date()
+        let fuel = ["remainingFuel", "fuel", "fuelPercentage", "oilPercentage"]
+            .lazy.compactMap { explicitInteger(d[$0]) }.first { (0...100).contains($0) }
+        let range = ["remainedOilMile", "range", "remainMileage", "enduranceMileage"]
+            .lazy.compactMap { explicitInteger(d[$0]) }.first { $0 >= 0 }
+        let voltage = ["voltage", "batteryVoltage"].lazy.compactMap { key -> Double? in
+            if let number = d[key] as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() { return nil }
+            return optionalDouble(d, [key])
+        }.first { $0 > 0 && $0 <= 30 }
+        return VehicleStatusRead(status: status, siriScope: siriScope, fuel: fuel, range: range, voltage: voltage)
+    }
+
+    func location() async throws -> (Double, Double) {
+        let carId = try required("carId")
+        let json = try await request(path: "/appserver/api/cardata/getCarLocation", method: "POST",
+                                     query: ["carId": carId, "mapType": "AMap", "loading": "false"])
+        guard let d = json["data"] as? [String: Any] else { throw APIError(message: "定位失败") }
+        return (firstDouble(d, ["latitude", "lat", "gcj02Lat"]), firstDouble(d, ["longitude", "lng", "gcj02Lng"]))
+    }
+
+    /// Reads the latest remote-control history. This is deliberately separate
+    /// from trip history: it records commands, not journeys or route points.
+    /// The server may return more rows than requested, so the client enforces
+    /// the product limit of twenty before publishing them to the UI.
+    func operationRecords(limit requestedLimit: Int = 20) async throws -> [VehicleOperationRecord] {
+        let carId = try required("carId")
+        let limit = min(max(requestedLimit, 1), 20)
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        let end = Date()
+        let start = Calendar.current.date(byAdding: .month, value: -6, to: end) ?? end
+        let json = try await request(
+            path: "/appserver/api/car/getControlActionHistory",
+            method: "POST",
+            query: [
+                "carId": carId,
+                "pageSize": String(limit),
+                "page": "1",
+                "startTime": formatter.string(from: start),
+                "endTime": formatter.string(from: end),
+                "toast": "false",
+                "isNev": "0"
+            ])
+        guard int(json["code"], 0) == 0 else {
+            throw APIError(message: "操作记录读取失败")
+        }
+
+        let rows: [[String: Any]]
+        if let data = json["data"] as? [String: Any] {
+            rows = (data["data"] as? [[String: Any]])
+                ?? (data["list"] as? [[String: Any]])
+                ?? (data["records"] as? [[String: Any]])
+                ?? []
+        } else {
+            rows = json["data"] as? [[String: Any]] ?? []
+        }
+        return rows.prefix(limit).enumerated().map { index, row in
+            let rawCommand = firstText(row, ["tboxCmd", "cmd", "command", "action", "actionName"], "")
+            let fallbackTitle = firstText(row, ["actionName", "action", "command", "cmd"], "未命名操作")
+            let title = vehicleOperationTitle(rawCommand, fallback: fallbackTitle)
+            let status = operationStatus(row)
+            let detail = firstText(row, ["resultDesc", "message", "msg", "remark", "handleRemark"], "")
+            return VehicleOperationRecord(
+                id: firstText(row, ["id", "recordId", "taskId"], "row-\(index)-\(UUID().uuidString)"),
+                command: rawCommand,
+                title: title,
+                occurredAt: firstText(row, ["cmdSendTime", "createTime", "time", "handleTime", "operateTime"], "时间未知"),
+                status: status,
+                detail: detail.isEmpty ? nil : detail
+            )
+        }
+    }
+
+    func photos() async throws -> [RemotePhoto] {
+        guard let deviceID = VehicleCloudProfile.setting("EADO_MEDIA_DEVICE_ID") else {
+            throw APIError(message: "当前环境未配置相册设备标识")
+        }
+        let carId = try required("carId")
+        let json = try await request(path: "/appserver/api/file/getMediaFilesByUserIdAndCarId", method: "POST",
+                                     query: ["pageIndex": "0", "pageSize": "40", "carId": carId,
+                                             "fileType": "1", "isNev": "0",
+                                             "deviceId": deviceID])
+        guard int(json["code"], 0) == 0 else { throw APIError(message: "照片读取失败") }
+        let list = json["data"] as? [[String: Any]] ?? []
+        return list.enumerated().map { index, item in
+            let id = firstText(item, ["recordId", "id", "fileId"], String(index))
+            let rawURL = firstText(item, ["thumbnail", "url", "fileUrl", "downloadUrl", "filePath", "path"], "")
+            let name = firstText(item, ["name", "fileName"], "")
+            let parts = name.split(separator: "_")
+            let code = parts.count > 3 ? String(parts[3]).uppercased() : ""
+            let direction = ["F": "前方", "D": "左侧", "R": "后方", "P": "右侧"][code] ?? "车外"
+            return RemotePhoto(id: id, url: mediaURL(rawURL),
+                               createdAt: firstText(item, ["time", "createTime", "createdTime", "shootTime", "uploadTime"], ""),
+                               direction: direction)
+        }
+    }
+
+    func capturePhoto(pin: String) async throws -> String {
+        let token = try required("token"), carID = try required("carId")
+        return try await executeRaw(command: "photograph", pin: pin, expectedCarID: carID,
+                                    expectedToken: token, mayDispatch: nil).message
+    }
+
+    /// Factory air control uses the OpenOAuth path from the Android 1027EADO
+    /// client. It is intentionally separate from the PIN-encrypted controls:
+    /// no PIN, wind or retry is added to the request. Temperature is optional
+    /// and is sent only when opening the air conditioning.
+    func executeAir(_ on: Bool, targetTemperature: Int? = nil,
+                    expectedCarID: String, expectedToken: String) async throws -> String {
+        let token = try required("token"), carID = try required("carId")
+        guard token == expectedToken, carID == expectedCarID else { throw CancellationError() }
+        if let targetTemperature {
+            guard on, (16...32).contains(targetTemperature) else {
+                throw APIError(message: "空调设定温度须为16–32℃整数，且只能在开启空调时设置")
+            }
+        }
+        let credentials = CloudAirProtocol.Credentials(
+            accessToken: KeychainStore.get("openToken") ?? "",
+            refreshToken: KeychainStore.get("openRefresh") ?? "",
+            expiresAt: TimeInterval(KeychainStore.get("openExpiresAt") ?? "") ?? 0
+        )
+        let result = try await CloudAirProtocol.execute(on: on, temperature: targetTemperature,
+                                                         inCallToken: token, carID: carID,
+                                                         credentials: credentials, session: session)
+        guard KeychainStore.get("token") == token, KeychainStore.get("carId") == carID else {
+            throw CancellationError()
+        }
+        try KeychainStore.set(result.credentials.accessToken, for: "openToken")
+        try KeychainStore.set(result.credentials.refreshToken, for: "openRefresh")
+        try KeychainStore.set(String(result.credentials.expiresAt), for: "openExpiresAt")
+        return result.message
+    }
+
+    /// A partial response must never replace the last good history by itself.
+    func execute(_ command: VehicleCommand, pin: String, expectedCarID: String, expectedToken: String,
+                 mayDispatch: (@MainActor @Sendable () -> Bool)? = nil) async throws -> VehicleControlOutcome {
+        try await executeRaw(command: command.rawValue, pin: pin, expectedCarID: expectedCarID,
+                             expectedToken: expectedToken, mayDispatch: mayDispatch)
+    }
+
+    private func executeRaw(command: String, pin: String, expectedCarID: String, expectedToken: String,
+                            mayDispatch: (@MainActor @Sendable () -> Bool)?) async throws -> VehicleControlOutcome {
+        guard commandsInFlight.insert(command).inserted else {
+            throw APIError(message: "该指令正在执行，请勿重复点击")
+        }
+        defer { commandsInFlight.remove(command) }
+        let token = try required("token"), carId = try required("carId")
+        guard token == expectedToken, carId == expectedCarID else { throw CancellationError() }
+        let verify = try await request(path: "/app2/api/control/createPinVerifyCode", method: "POST", form: ["token": token], authenticated: false)
+        guard int(verify["code"]) == 0 else {
+            throw APIError(message: "PIN 验证码获取失败")
+        }
+        let challenge = (verify["data"] as? String) ?? (verify["data"] as? NSNumber)?.stringValue
+        guard let challenge, !challenge.isEmpty else {
+            throw APIError(message: "服务端未返回 PIN 验证码")
+        }
+        let key = try await request(path: "/app2/api/v2/security/key", method: "GET",
+                                    query: ["carId": carId, "moblie": "", "token": token], authenticated: false)
+        guard int(key["code"]) == 0, let publicKey = key["data"] as? String else { throw APIError(message: "车辆公钥获取失败") }
+        let payload: [String: Any] = ["pinVerifyCode": challenge, "cmd": command,
+                                      "type": command, "pin": pin, "wifiPassword": ""]
+        let encrypted = try encrypt(JSONSerialization.data(withJSONObject: payload), publicKey: publicKey)
+        if let mayDispatch, !(await mayDispatch()) { throw CancellationError() }
+        try Task.checkCancellation()
+        guard KeychainStore.get("token") == token, KeychainStore.get("carId") == carId else { throw CancellationError() }
+        let result = try await request(path: "/app2/api/v3/control/execute", method: "POST",
+                                       form: ["carId": carId, "token": token, "isNev": "0", "s": encrypted], authenticated: false)
+        let isStow = mayDispatch != nil
+        guard VehicleControlReceipt.requestSucceeded(result) else {
+            if isStow, VehicleControlReceipt.dispatchConfirmsAlreadyClosed(result, carID: carId, command: command) {
+                guard await canReadReceipt(carID: carId, token: token, mayContinue: mayDispatch) else { return .unconfirmed }
+                stowReceiptLog.notice("\(command, privacy: .public) dispatch confirmed target already closed")
+                return .alreadyClosed
+            }
+            if isStow { stowReceiptLog.notice("\(command, privacy: .public) dispatch rejected") }
+            throw APIError(message: "指令发送失败")
+        }
+        guard let taskID = VehicleControlReceipt.dispatchedTaskID(result) else {
+            if isStow { stowReceiptLog.notice("\(command, privacy: .public) accepted without usable task identifier") }
+            return .accepted
+        }
+        if isStow { stowReceiptLog.notice("\(command, privacy: .public) accepted; polling the same task") }
+
+        // Let the slow roof receipt catch up, but make fewer requests than the
+        // old half-second loop. This only reads the existing cloud task.
+        let isStowRoof = isStow && command == VehicleCommand.closeSunroof.rawValue
+        let started = ContinuousClock.now
+        let deadline = started + .seconds(isStowRoof ? 30 : 20)
+        var attempts = 0, pending = 0, incompatible = 0, unavailable = 0
+        while ContinuousClock.now < deadline {
+            let delay = attempts == 0 ? Duration.milliseconds(500) : .milliseconds(isStowRoof ? 3000 : 1000)
+            let remaining = deadline - ContinuousClock.now
+            do {
+                try await Task.sleep(for: min(delay, remaining))
+            } catch {
+                return .unconfirmed
+            }
+            guard await canReadReceipt(carID: carId, token: token, mayContinue: mayDispatch) else {
+                if isStow { stowReceiptLog.notice("\(command, privacy: .public) receipt check interrupted") }
+                return .unconfirmed
+            }
+            let waitTime = (deadline - ContinuousClock.now).timeInterval
+            guard waitTime >= 0.1 else { break }
+            attempts += 1
+            let response: [String: Any]
+            do {
+                response = try await request(path: "/api/car/getControlInfo", method: "POST",
+                                             form: ["token": token, "carId": carId, "id": taskID, "isNev": "0"],
+                                             authenticated: false, timeout: min(waitTime, 5))
+            } catch {
+                if Task.isCancelled { return .unconfirmed }
+                unavailable += 1
+                continue
+            }
+            guard await canReadReceipt(carID: carId, token: token, mayContinue: mayDispatch) else { return .unconfirmed }
+            switch VehicleControlReceipt.state(response, taskID: taskID, carID: carId, command: command) {
+            case .completed:
+                if isStow {
+                    let elapsed = (ContinuousClock.now - started).timeInterval
+                    stowReceiptLog.notice("\(command, privacy: .public) success after \(attempts, privacy: .public) checks, \(elapsed, privacy: .public) seconds")
+                }
+                return .completed
+            case .alreadyClosed:
+                if isStow {
+                    stowReceiptLog.notice("\(command, privacy: .public) task confirmed target already closed")
+                    return .alreadyClosed
+                }
+                throw APIError(message: "车辆确认此前已关闭")
+            case .failed:
+                if isStow { stowReceiptLog.notice("\(command, privacy: .public) terminal failure") }
+                throw APIError(message: "车辆未能完成本次指令")
+            case .pending: pending += 1
+            case .incompatible: incompatible += 1
+            }
+        }
+        if isStow {
+            stowReceiptLog.notice("\(command, privacy: .public) no terminal receipt; pending=\(pending, privacy: .public), incompatible=\(incompatible, privacy: .public), unavailable=\(unavailable, privacy: .public)")
+        }
+        return .unconfirmed
+    }
+
+    private func canReadReceipt(carID: String, token: String,
+                                mayContinue: (@MainActor @Sendable () -> Bool)?) async -> Bool {
+        if let mayContinue, !(await mayContinue()) { return false }
+        return !Task.isCancelled && KeychainStore.get("token") == token && KeychainStore.get("carId") == carID
+    }
+
+    private func checkVehicleScope(vehicleID: String, account: String?) throws {
+        try Task.checkCancellation()
+        guard KeychainStore.get("carId") == vehicleID, KeychainStore.get("phone") == account,
+              let token = KeychainStore.get("token"), !token.isEmpty else { throw CancellationError() }
+    }
+
+    private func request(path: String, method: String, query: [String: String] = [:], form: [String: String]? = nil,
+                         authenticated: Bool = true, timeout: TimeInterval? = nil, allowAuthenticationRetry: Bool = true,
+                         vehicleScope: (vehicleID: String, account: String?)? = nil,
+                         isHourlyStatus: Bool = false) async throws -> [String: Any] {
+        guard let profile = VehicleCloudProfile.current else {
+            throw APIError(message: "当前环境未配置车辆云服务授权")
+        }
+        var values = query
+        if let vehicleScope { try checkVehicleScope(vehicleID: vehicleScope.vehicleID, account: vehicleScope.account) }
+        if authenticated {
+            try await refreshTokenIfNeeded(hourlyScope: isHourlyStatus ? vehicleScope : nil)
+            if let vehicleScope { try checkVehicleScope(vehicleID: vehicleScope.vehicleID, account: vehicleScope.account) }
+            values["token"] = try required("token")
+        }
+        var parts = URLComponents(url: base.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
+        if !values.isEmpty { parts.queryItems = values.map(URLQueryItem.init) }
+        var urlRequest = URLRequest(url: parts.url!)
+        urlRequest.httpMethod = method
+        if let timeout { urlRequest.timeoutInterval = max(0.1, timeout) }
+        urlRequest.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
+        urlRequest.setValue(profile.appID, forHTTPHeaderField: "vcs-app-id")
+        urlRequest.setValue(profile.clientPackage, forHTTPHeaderField: "X-Requested-With")
+        urlRequest.setValue(profile.userAgent, forHTTPHeaderField: "User-Agent")
+        if let form {
+            urlRequest.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            urlRequest.httpBody = form.map { "\($0.key.urlEncoded)=\($0.value.urlEncoded)" }.joined(separator: "&").data(using: .utf8)
+        }
+        if isHourlyStatus && !UserDefaults.standard.bool(forKey: AppSession.hourlyVehicleWakeEnabledKey) {
+            throw CancellationError()
+        }
+        let (data, response) = try await VehicleCloudProfile.data(for: urlRequest, session: session)
+        if let vehicleScope { try checkVehicleScope(vehicleID: vehicleScope.vehicleID, account: vehicleScope.account) }
+        guard let http = response as? HTTPURLResponse, 200..<300 ~= http.statusCode else {
+            let statusCode = (response as? HTTPURLResponse)?.statusCode
+            let message = statusCode.map { "车辆云服务请求失败（HTTP \($0)）" } ?? "车辆云服务响应无效"
+            throw APIError(message: message,
+                           isAuthenticationFailure: vehicleScope != nil && (statusCode == 401 || statusCode == 403),
+                           httpStatus: statusCode)
+        }
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw APIError(message: "服务器返回格式错误") }
+        if authenticated, allowAuthenticationRetry, int(json["code"]) == 2 {
+            try KeychainStore.set("0", for: "expiresAt")
+            try await refreshTokenIfNeeded(force: true)
+            return try await request(path: path, method: method, query: query, form: form,
+                                     authenticated: true, timeout: timeout, allowAuthenticationRetry: false,
+                                     vehicleScope: vehicleScope, isHourlyStatus: isHourlyStatus)
+        }
+        return json
+    }
+
+    private func refreshTokenIfNeeded(force: Bool = false,
+                                      hourlyScope: (vehicleID: String, account: String?)? = nil) async throws {
+        let expiresAt = TimeInterval(KeychainStore.get("expiresAt") ?? "0") ?? 0
+        guard force || Date().timeIntervalSince1970 >= expiresAt - 60 else { return }
+        guard let refresh = KeychainStore.get("refresh"), !refresh.isEmpty else {
+            if KeychainStore.get("token") != nil { return }
+            throw APIError(message: "登录已失效", isAuthenticationFailure: true)
+        }
+        guard let profile = VehicleCloudProfile.current,
+              let clientID = VehicleCloudProfile.setting("EADO_REFRESH_CLIENT_ID") else {
+            throw APIError(message: "当前环境未配置登录续期授权")
+        }
+        var components = URLComponents(string: "https://m.iov.changan.com.cn/cac/api/v1/oauth2/refresh_token")!
+        components.queryItems = [URLQueryItem(name: "client_id", value: clientID),
+                                 URLQueryItem(name: "refresh_token", value: refresh)]
+        var refreshRequest = URLRequest(url: components.url!)
+        refreshRequest.httpMethod = "GET"
+        refreshRequest.setValue("application/json", forHTTPHeaderField: "Accept")
+        refreshRequest.setValue(profile.userAgent, forHTTPHeaderField: "User-Agent")
+        refreshRequest.timeoutInterval = hourlyScope == nil ? 20 : 8
+        let (data, response) = try await VehicleCloudProfile.data(for: refreshRequest, session: session)
+        guard let http = response as? HTTPURLResponse, 200..<300 ~= http.statusCode,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              text(json["status_code"], "") == "0",
+              let token = json["access_token"] as? String, !token.isEmpty else {
+            throw APIError(message: "登录已失效，请重新登录", isAuthenticationFailure: true)
+        }
+        if let hourlyScope {
+            try checkVehicleScope(vehicleID: hourlyScope.vehicleID, account: hourlyScope.account)
+            guard UserDefaults.standard.bool(forKey: AppSession.hourlyVehicleWakeEnabledKey),
+                  KeychainStore.get("refresh") == refresh else { throw CancellationError() }
+        }
+        try KeychainStore.set(token, for: "token")
+        if let newRefresh = json["refresh_token"] as? String, !newRefresh.isEmpty {
+            try KeychainStore.set(newRefresh, for: "refresh")
+        }
+        let seconds = int(json["expires_in"], 7200)
+        try KeychainStore.set(String(Date().addingTimeInterval(TimeInterval(seconds)).timeIntervalSince1970), for: "expiresAt")
+    }
+
+    private func encrypt(_ data: Data, publicKey: String) throws -> String {
+        guard let der = Data(base64Encoded: publicKey) else { throw APIError(message: "车辆公钥无效") }
+        let attrs: [String: Any] = [kSecAttrKeyType as String: kSecAttrKeyTypeRSA,
+                                    kSecAttrKeyClass as String: kSecAttrKeyClassPublic]
+        var error: Unmanaged<CFError>?
+        guard let key = SecKeyCreateWithData(der as CFData, attrs as CFDictionary, &error),
+              let output = SecKeyCreateEncryptedData(key, .rsaEncryptionOAEPSHA256, data as CFData, &error) else {
+            if let error { throw error.takeRetainedValue() }
+            throw APIError(message: "指令加密失败")
+        }
+        return (output as Data).base64EncodedString()
+    }
+
+    private func required(_ key: String) throws -> String {
+        guard let value = KeychainStore.get(key), !value.isEmpty else { throw APIError(message: key == "token" ? "请先登录" : "未绑定车辆") }
+        return value
+    }
+
+    private func mediaURL(_ value: String) -> URL? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.hasPrefix("//") { return URL(string: "https:" + trimmed) }
+        if let url = URL(string: trimmed), url.scheme != nil { return url }
+        return URL(string: trimmed, relativeTo: base)?.absoluteURL
+    }
+}
+
+private extension Duration {
+    var timeInterval: TimeInterval {
+        let parts = components
+        return Double(parts.seconds) + Double(parts.attoseconds) / 1e18
+    }
+}
+
+private extension String {
+    var urlEncoded: String {
+        let unescaped = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._*")
+        return addingPercentEncoding(withAllowedCharacters: unescaped) ?? self
+    }
+}
+private func text(_ value: Any?, _ fallback: String) -> String { (value as? String) ?? value.map(String.init(describing:)) ?? fallback }
+private func vehicleOperationTitle(_ raw: String, fallback: String) -> String {
+    let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if let command = VehicleCommand.allCases.first(where: { $0.rawValue.lowercased() == normalized }) {
+        return command.title
+    }
+    switch normalized {
+    case "openair", "openaircondition", "openac": return "开启空调"
+    case "closeair", "closeaircondition", "closeac": return "关闭空调"
+    case "photograph": return "车外拍照"
+    default: return fallback
+    }
+}
+
+private func operationStatus(_ row: [String: Any]) -> String {
+    let description = firstText(row, ["handleStatusDesc", "statusDesc"], "")
+    if !description.isEmpty { return description }
+    let raw = firstText(row, ["handleStatus", "status", "result"], "未知")
+    switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+    case "1", "success", "succeed", "succeeded", "completed", "complete", "成功", "完成": return "成功"
+    case "0", "fail", "failed", "failure", "error", "失败": return "失败"
+    case "2", "pending", "processing", "执行中": return "执行中"
+    default: return raw
+    }
+}
+private func int(_ value: Any?, _ fallback: Int = -1) -> Int { (value as? NSNumber)?.intValue ?? Int(value as? String ?? "") ?? fallback }
+private func explicitInteger(_ value: Any?) -> Int? {
+    if let string = value as? String { return Int(string.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+    return Int(exactly: number.doubleValue)
+}
+private func firstInt(_ d: [String: Any], _ keys: [String], _ fallback: Int = 0) -> Int { keys.lazy.map { int(d[$0]) }.first { $0 >= 0 } ?? fallback }
+private func firstDouble(_ d: [String: Any], _ keys: [String]) -> Double { keys.lazy.compactMap { (d[$0] as? NSNumber)?.doubleValue ?? Double(d[$0] as? String ?? "") }.first ?? 0 }
+private func optionalDouble(_ d: [String: Any], _ keys: [String]) -> Double? { keys.lazy.compactMap { (d[$0] as? NSNumber)?.doubleValue ?? Double(d[$0] as? String ?? "") }.first }
+private func firstText(_ d: [String: Any], _ keys: [String], _ fallback: String) -> String { keys.lazy.map { text(d[$0], "") }.first { !$0.isEmpty } ?? fallback }
+private func firstBool(_ d: [String: Any], _ keys: [String]) -> Bool {
+    keys.lazy.compactMap { boolean(d[$0]) }.first ?? false
+}
+
+private func boolean(_ value: Any?) -> Bool? {
+    if let number = value as? NSNumber { return number.boolValue }
+    switch (value as? String)?.lowercased() {
+    case "true", "1": return true
+    case "false", "0": return false
+    default: return nil
+    }
+}

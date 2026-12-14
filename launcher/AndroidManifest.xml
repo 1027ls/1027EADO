@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="cn.eado1027.track" android:versionCode="308" android:versionName="2.5.58">
+    <uses-sdk android:minSdkVersion="17" android:targetSdkVersion="32" />
+    <supports-screens android:smallScreens="true" android:normalScreens="true"
+        android:largeScreens="true" android:xlargeScreens="true" android:anyDensity="true" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.INJECT_EVENTS" />
+    <!-- Vehicle events and optional steering-wheel logs. -->
+    <uses-permission android:name="android.permission.READ_LOGS" />
+    <uses-permission android:name="android.permission.ACTIVITY_EMBEDDING" />
+    <uses-permission android:name="android.permission.BIND_APPWIDGET" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+    <application android:name=".DesktopApplication" android:allowBackup="false" android:label="1027EADO 车机桌面"
+        android:icon="@mipmap/ic_eado_launcher" android:roundIcon="@mipmap/ic_eado_launcher" android:theme="@style/AppTheme"
+        android:resizeableActivity="true" android:hardwareAccelerated="true">
+        <activity android:name=".LauncherActivity" android:exported="true" android:launchMode="singleTask"
+            android:screenOrientation="sensorLandscape" android:configChanges="keyboardHidden|orientation|screenSize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".BootAppsActivity" android:exported="false"
+            android:screenOrientation="sensorLandscape" />
+        <activity android:name=".MainActivity" android:exported="false" android:screenOrientation="sensorLandscape" />
+        <activity android:name=".HotspotActivity" android:exported="false" android:screenOrientation="sensorLandscape"
+            android:theme="@style/HotspotOverlayTheme"
+            android:configChanges="keyboardHidden|orientation|screenSize" />
+        <service android:name=".TrackService" android:exported="false"
+            android:foregroundServiceType="location" />
+        <service android:name=".DesktopReturnBallService" android:exported="false" />
+        <service android:name=".LauncherMediaListenerService" android:exported="true"
+            android:label="1027EADO 音乐信息与控制" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter><action android:name="android.service.notification.NotificationListenerService" /></intent-filter>
+        </service>
+        <service android:name=".AccessibilitySvc" android:exported="true"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:label="1027EADO 导航与方向盘辅助">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/accessibility_service_config" />
+        </service>
+        <provider android:name=".NavigationBridgeProvider" android:authorities="cn.eado1027.track.navbridge"
+            android:exported="true" android:permission="android.permission.DUMP" />
+        <receiver android:name=".BootReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="com.fyt.boot.ACCON" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

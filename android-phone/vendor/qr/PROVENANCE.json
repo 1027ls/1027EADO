@@ -1,0 +1,39 @@
+{
+  "version": "3.5.3",
+  "license": "Apache-2.0",
+  "artifacts": [
+    {
+      "file": "core-3.5.3.jar",
+      "source": "https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar",
+      "publishedSha1Verified": true,
+      "sha256": "8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82",
+      "bytes": 607650
+    },
+    {
+      "file": "core-3.5.3-sources.jar",
+      "source": "https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3-sources.jar",
+      "publishedSha1Verified": true,
+      "sha256": "f983454400d73652ad5236413ba7eba48072e042982a84b10e1468506f4b28ae",
+      "bytes": 507643
+    },
+    {
+      "file": "core-3.5.3.pom",
+      "source": "https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.pom",
+      "publishedSha1Verified": true,
+      "sha256": "d8a12e8bf69054e2add23d7953414eaefddacec930140a8d144d1fac9e62b7df",
+      "bytes": 2806
+    },
+    {
+      "file": "LICENSE",
+      "source": "https://raw.githubusercontent.com/zxing/zxing/zxing-3.5.3/LICENSE",
+      "sha256": "3f62881f0566227a24b12e5a754cc79f39aaa94883038e95c94812e1f50af42f",
+      "bytes": 13320
+    },
+    {
+      "file": "NOTICE",
+      "source": "https://raw.githubusercontent.com/zxing/zxing/zxing-3.5.3/NOTICE",
+      "sha256": "4db4b60aace29ec6c5c4f13ca9cac1930d3c0c54bcc67dceead0c10771120e66",
+      "bytes": 664
+    }
+  ]
+}

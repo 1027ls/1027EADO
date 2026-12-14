@@ -1,0 +1,371 @@
+package cn.eado1027.track;
+
+import java.util.Locale;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Defensive parser for the vehicle lines exposed by the head-unit log.
+ *
+ * Different FYT builds use slightly different labels.  The parser therefore
+ * accepts verified vehicle fields such as Current_PowerStatus, the stock
+ * Current_Gear report, and HVAC property IDs.
+ * It never retains the raw log line.
+ */
+public final class CarState {
+    private static final Pattern POWER = Pattern.compile(
+            "\\b(?:Current_PowerStatus|ignitionState)\\s*[:=]\\s*\\[?([A-Za-z0-9_+-]+)",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern POWER_MUX = Pattern.compile(
+            "mux_save_can_power_status\\s*,\\s*status\\s*[:=]\\s*[(\\[]?(\\d+)",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern STOCK_GEAR = Pattern.compile(
+            "(?<![A-Za-z0-9_.#-])DefHal#2\\.4\\.0801(?:\\s*\\(\\s*\\d+\\s*\\))?"
+                    + "\\s*:\\s*R:\\s*Current_Gear\\s*:\\s*([PRND]|UNAVAILABLE)\\s*$");
+    private static final Pattern EXPLICIT_GEAR = Pattern.compile(
+            "\\s*(?:gear|挡位)\\s*[:=]\\s*([PRND])\\s*", Pattern.CASE_INSENSITIVE);
+    private static final Pattern AC_TEMP = Pattern.compile(
+            "(?:ac_temp|actemp|air_temp|air_temperature|ac_temperature|inside_temp|temperature|temp|空调温度)\\s*[:=]\\s*(-?\\d+(?:\\.\\d+)?)",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern AC_FAN = Pattern.compile(
+            "(?:wind_level|windlevel|fan_level|fanlevel|blow_level|air_level|wind_speed|fan_speed|wind|fan|风速)\\s*[:=]\\s*(\\d+)",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern AC_MODE = Pattern.compile(
+            "(?:ac_mode|acmode|air_mode|aircondition_mode|air_condition_mode|climate|空调模式)\\s*[:=]\\s*([A-Za-z0-9_+-]+)",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern PROP = Pattern.compile(
+            "PropId\\s*=\\s*(0x[0-9a-fA-F]+|\\d+)[^}]*Value\\s*=\\s*([-+]?\\d+(?:\\.\\d+)?)",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern KEY_VALUE = Pattern.compile(
+            "(headlight|head_light|大灯|近光|远光)\\s*[:=]\\s*([A-Za-z0-9_+-]+)",
+            Pattern.CASE_INSENSITIVE);
+    static final String HAZARD_CHANGE_PREFIX = "[Pp]rop:\\s*0[xX]2940341[bB]\\s*,";
+    private static final Pattern HAZARD_CHANGE = Pattern.compile(HAZARD_CHANGE_PREFIX
+            + "\\s*Value new:\\s*0x[0-9a-f]+\\(([01])\\)\\s*,\\s*old:\\s*0x[0-9a-f]+\\(\\d+\\)"
+            + "\\s*,\\s*are[ad]Id:\\s*0x0\\(0\\)", Pattern.CASE_INSENSITIVE);
+
+    // Stable Android-car property IDs used by the original vehicle parser.
+    private static final long HVAC_POWER = 0x15400505L;
+    private static final long HVAC_FAN = 0x15400514L;
+    private static final long HVAC_TEMP = 0x15600503L;
+    private static final long HVAC_FAN_DIR = 0x15400501L;
+    private static final long HVAC_AUTO = 0x1540050AL;
+    private static final long TURN_LEFT = 0x21400A36L;
+    private static final long TURN_RIGHT = 0x21400A38L;
+    private static final long HEADLIGHT_SWITCH = 0x11400E10L;
+
+    private Boolean engineOn;
+    private String gear;
+    private String lastConfirmedGear;
+    private Boolean headlightOn;
+    private boolean headlightSwitchKnown;
+    private Boolean turnLeftOn;
+    private Boolean turnRightOn;
+    private Boolean hazardOn;
+    private Boolean acOn;
+    private boolean acSwitchKnown;
+    private Boolean acAuto;
+    private String acMode;
+    private Float acTemperature;
+    private Integer acFan;
+    private long updatedAt;
+    private final VehicleClosureState closures = new VehicleClosureState();
+
+    public static final class Snapshot {
+        public final Boolean engineOn;
+        public final String gear;
+        public final Boolean headlightOn;
+        public final Boolean turnLeftOn;
+        public final Boolean turnRightOn;
+        public final Boolean hazardOn;
+        public final Boolean acOn;
+        public final Boolean acAuto;
+        public final String acMode;
+        public final Float acTemperature;
+        public final Integer acFan;
+        public final long updatedAt;
+
+        Snapshot(Boolean engineOn, String gear, Boolean headlightOn,
+                Boolean turnLeftOn, Boolean turnRightOn, Boolean hazardOn,
+                Boolean acOn, Boolean acAuto, String acMode, Float acTemperature,
+                Integer acFan, long updatedAt) {
+            this.engineOn = engineOn;
+            this.gear = gear;
+            this.headlightOn = headlightOn;
+            this.turnLeftOn = turnLeftOn;
+            this.turnRightOn = turnRightOn;
+            this.hazardOn = hazardOn;
+            this.acOn = acOn;
+            this.acAuto = acAuto;
+            this.acMode = acMode;
+            this.acTemperature = acTemperature;
+            this.acFan = acFan;
+            this.updatedAt = updatedAt;
+        }
+
+        public String summary() {
+            StringBuilder value = new StringBuilder();
+            if (engineOn != null) value.append(engineOn ? "点火" : "熄火");
+            if (gear != null) append(value, gear + "挡");
+            if (headlightOn != null) append(value, headlightOn ? "大灯开" : "大灯关");
+            if (acOn != null) append(value, acOn ? "空调开" : "空调关");
+            if (acTemperature != null) append(value, format(acTemperature) + "℃");
+            if (acFan != null) append(value, "风量" + acFan);
+            return value.length() == 0 ? "车辆状态待获取" : value.toString();
+        }
+
+        private static void append(StringBuilder value, String text) {
+            if (value.length() > 0) value.append(" · ");
+            value.append(text);
+        }
+        private static String format(float value) {
+            return value == Math.round(value) ? Integer.toString(Math.round(value)) : String.format(Locale.CHINA, "%.1f", value);
+        }
+    }
+
+    public static final class Update {
+        public final Snapshot before;
+        public final Snapshot after;
+        /** All user-visible events caused by one source line, in priority order. */
+        public final List<Events.Event> events;
+        /** Compatibility accessor for callers that only need the first event. */
+        public final Events.Event event;
+
+        Update(Snapshot before, Snapshot after, Events.Event event) {
+            this(before, after, event == null ? Collections.<Events.Event>emptyList()
+                    : Collections.singletonList(event));
+        }
+
+        Update(Snapshot before, Snapshot after, List<Events.Event> events) {
+            this.before = before;
+            this.after = after;
+            List<Events.Event> safe = events == null ? Collections.<Events.Event>emptyList()
+                    : new ArrayList<Events.Event>(events);
+            this.events = Collections.unmodifiableList(safe);
+            this.event = safe.isEmpty() ? null : safe.get(0);
+        }
+    }
+
+    public synchronized Snapshot snapshot() { return makeSnapshot(); }
+
+    public synchronized Update apply(String original) {
+        return apply(original, true);
+    }
+
+    synchronized Update apply(String original, boolean allowLogHeadlight) {
+        if (original == null || original.isEmpty()) return null;
+        String closureEvent = closures.apply(original);
+        if (closureEvent == null && !relevant(original)) return null;
+        Snapshot before = makeSnapshot();
+        String previousConfirmedGear = lastConfirmedGear;
+        String line = original.replace('：', ':');
+        parsePower(line);
+        parseGear(line);
+        parseAc(line);
+        parseLights(line, allowLogHeadlight);
+        if (closureEvent != null || !sameSnapshot(before, makeSnapshot())) {
+            updatedAt = System.currentTimeMillis();
+        }
+        Snapshot after = makeSnapshot();
+        ArrayList<Events.Event> events = new ArrayList<Events.Event>();
+        if (closureEvent != null) addEvent(events, Events.get(closureEvent));
+        events.addAll(eventsFor(before, after, previousConfirmedGear));
+        return new Update(before, after, events);
+    }
+
+    synchronized Update setHeadlightFromVehicle(boolean enabled, boolean notify) {
+        if (headlightSwitchKnown) return null;
+        Snapshot before = makeSnapshot();
+        headlightOn = enabled;
+        if (!same(before.headlightOn, headlightOn)) updatedAt = System.currentTimeMillis();
+        Snapshot after = makeSnapshot();
+        List<Events.Event> events = notify
+                ? eventsFor(before, after, lastConfirmedGear) : Collections.<Events.Event>emptyList();
+        return new Update(before, after, events);
+    }
+
+    private boolean relevant(String line) {
+        String lower = line.toLowerCase(Locale.US);
+        return lower.contains("power") || lower.contains("ignition") || lower.contains("gear")
+                || lower.contains("挡") || lower.contains("hvac") || lower.contains("aircondition")
+                || lower.contains("climate") || lower.contains("空调") || lower.contains("temp")
+                || lower.contains("wind") || lower.contains("fan") || lower.contains("大灯")
+                || lower.contains("headlight") || lower.contains("head_light") || lower.contains("近光")
+                || lower.contains("远光") || lower.contains("turn_") || lower.contains("hazard")
+                || lower.contains("双闪") || lower.contains("propi") || lower.contains("propid")
+                || lower.contains("0x2940341b");
+    }
+
+    private void parsePower(String line) {
+        Matcher mux = POWER_MUX.matcher(line);
+        if (mux.find()) {
+            String token = mux.group(1);
+            if (token.equals("0")) engineOn = Boolean.FALSE;
+            else if (token.equals("1")) engineOn = Boolean.TRUE;
+            return;
+        }
+        Matcher value = POWER.matcher(line);
+        if (!value.find()) return;
+        String token = value.group(1).toUpperCase(Locale.US);
+        if (token.matches("OFF|STOP|STOPPED|FALSE|0|POWER_OFF|IGNITION_OFF")) {
+            engineOn = Boolean.FALSE;
+        } else if (token.matches("ON|START|RUN|RUNNING|TRUE|1|POWER_ON|IGNITION_ON")) {
+            engineOn = Boolean.TRUE;
+        }
+    }
+
+    private void parseGear(String line) {
+        // Android and OTA logs report different numeric enums for the same
+        // physical shift. Only the stock tag is authoritative in vehicle logs.
+        Matcher stock = STOCK_GEAR.matcher(line);
+        if (stock.find()) {
+            String value = stock.group(1);
+            if (value.equals("UNAVAILABLE")) gear = null;
+            else gear = lastConfirmedGear = value;
+            return;
+        }
+        Matcher explicit = EXPLICIT_GEAR.matcher(line);
+        if (explicit.matches()) gear = lastConfirmedGear = explicit.group(1).toUpperCase(Locale.US);
+    }
+
+    private void parseAc(String line) {
+        String lower = line.toLowerCase(Locale.US);
+        Matcher property = PROP.matcher(line);
+        while (property.find()) {
+            long id = number(property.group(1));
+            float value = floatValue(property.group(2), Float.NaN);
+            if (Float.isNaN(value)) continue;
+            if (id == HVAC_POWER && (value == 1f || value == 2f)) {
+                acSwitchKnown = true;
+                acOn = value == 2f;
+            }
+            else if (id == HVAC_FAN && value == Math.round(value) && value >= 0 && value <= 12) {
+                acFan = Math.round(value);
+            }
+            else if (id == HVAC_TEMP) setTemperature(value);
+            else if (id == HVAC_FAN_DIR) acMode = fanDirection(Math.round(value));
+            else if (id == HVAC_AUTO) acAuto = Math.round(value) != 0;
+        }
+        boolean climateLine = lower.contains("空调") || lower.contains("hvac")
+                || lower.contains("climate") || lower.contains("aircondition")
+                || lower.contains("ac_temp") || lower.contains("ac_fan");
+        if (!climateLine) return;
+        Matcher temp = AC_TEMP.matcher(line);
+        if (temp.find()) setTemperature(floatValue(temp.group(1), Float.NaN));
+        Matcher fan = AC_FAN.matcher(line);
+        if (fan.find()) {
+            int value = intValue(fan.group(1), -1);
+            if (value >= 0 && value <= 12) acFan = value;
+        }
+        Matcher mode = AC_MODE.matcher(line);
+        if (mode.find()) {
+            acMode = mode.group(1);
+            if (acSwitchKnown) return;
+            String token = acMode.toUpperCase(Locale.US);
+            if (token.contains("OFF") || token.equals("0")) acOn = Boolean.FALSE;
+            else if (token.contains("ON") || token.contains("COOL") || token.contains("HEAT") || token.equals("1")) acOn = Boolean.TRUE;
+        } else if (!acSwitchKnown && (lower.contains("空调") || lower.contains("climate") || lower.contains("aircondition"))) {
+            if (containsOn(line)) acOn = Boolean.TRUE;
+            else if (containsOff(line)) acOn = Boolean.FALSE;
+        }
+    }
+
+    private void parseLights(String line, boolean allowLogHeadlight) {
+        // The 2023 model reports the hazard switch in the global property change.
+        // The shared CarValue ID in the lamp callbacks can also report position lights.
+        Matcher hazard = HAZARD_CHANGE.matcher(line);
+        if (hazard.find()) hazardOn = "1".equals(hazard.group(1));
+        Matcher property = PROP.matcher(line);
+        while (property.find()) {
+            long id = number(property.group(1));
+            float value = floatValue(property.group(2), Float.NaN);
+            if (Float.isNaN(value)) continue;
+            // Changan's lever values are 1 (released) and 2 (held). Unlike
+            // the pulsing lamp status, the lever only changes once per action.
+            if ((id == TURN_LEFT || id == TURN_RIGHT) && (value == 1f || value == 2f)) {
+                if (id == TURN_LEFT) turnLeftOn = value == 2f;
+                else turnRightOn = value == 2f;
+            } else if (id == HEADLIGHT_SWITCH && (value == 0f || value == 1f)) {
+                headlightSwitchKnown = true;
+                headlightOn = value == 1f;
+            }
+        }
+        if (!allowLogHeadlight || headlightSwitchKnown) return;
+        Matcher value = KEY_VALUE.matcher(line);
+        if (!value.find()) return;
+        String token = value.group(2).toUpperCase(Locale.US);
+        if (token.equals("ON") || token.equals("1") || token.equals("TRUE")) headlightOn = true;
+        else if (token.equals("OFF") || token.equals("0") || token.equals("FALSE")) headlightOn = false;
+    }
+
+    private static boolean containsOn(String value) {
+        String token = value.toLowerCase(Locale.US);
+        return token.contains(" on") || token.contains("=on") || token.contains("开启") || token.contains("打开") || token.endsWith(" 1");
+    }
+    private static boolean containsOff(String value) {
+        String token = value.toLowerCase(Locale.US);
+        return token.contains(" off") || token.contains("=off") || token.contains("关闭") || token.contains("关") || token.endsWith(" 0");
+    }
+    private void setTemperature(float value) { if (!Float.isNaN(value) && value >= 5f && value <= 45f) acTemperature = value; }
+    private static String fanDirection(int value) {
+        if (value == 1) return "吹面";
+        if (value == 2) return "吹脚";
+        if (value == 3) return "吹面+吹脚";
+        if (value == 5) return "吹脚+除霜";
+        return "风向" + value;
+    }
+    private static long number(String value) {
+        try { return value.startsWith("0x") || value.startsWith("0X") ? Long.parseLong(value.substring(2), 16) : Long.parseLong(value); }
+        catch (RuntimeException invalid) { return -1L; }
+    }
+    private static float floatValue(String value, float fallback) {
+        try { return Float.parseFloat(value); } catch (RuntimeException invalid) { return fallback; }
+    }
+    private static int intValue(String value, int fallback) {
+        try { return Integer.parseInt(value); } catch (RuntimeException invalid) { return fallback; }
+    }
+
+    private static List<Events.Event> eventsFor(Snapshot before, Snapshot after, String previousConfirmedGear) {
+        ArrayList<Events.Event> events = new ArrayList<Events.Event>();
+        if (before.engineOn != null && after.engineOn != null && before.engineOn != after.engineOn)
+            addEvent(events, Events.get(after.engineOn ? "engine_start" : "engine_stop"));
+        if (previousConfirmedGear != null && after.gear != null && !previousConfirmedGear.equals(after.gear))
+            addEvent(events, Events.get("gear_" + after.gear.toLowerCase(Locale.US)));
+        if (before.headlightOn != after.headlightOn && after.headlightOn != null)
+            addEvent(events, Events.get(after.headlightOn ? "headlight_on" : "headlight_off"));
+        if (before.turnLeftOn != after.turnLeftOn && Boolean.TRUE.equals(after.turnLeftOn))
+            addEvent(events, Events.get("turn_left_on"));
+        if (before.turnRightOn != after.turnRightOn && Boolean.TRUE.equals(after.turnRightOn))
+            addEvent(events, Events.get("turn_right_on"));
+        if (before.hazardOn != after.hazardOn && Boolean.TRUE.equals(after.hazardOn))
+            addEvent(events, Events.get("hazard_on"));
+        if (before.acOn != after.acOn && after.acOn != null)
+            addEvent(events, Events.get(after.acOn ? "ac_on" : "ac_off"));
+        if (before.acTemperature == null ? after.acTemperature != null : !before.acTemperature.equals(after.acTemperature))
+            addEvent(events, Events.get("ac_temp"));
+        if (before.acFan == null ? after.acFan != null : !before.acFan.equals(after.acFan))
+            addEvent(events, Events.get("ac_fan"));
+        return events;
+    }
+    private static void addEvent(List<Events.Event> events, Events.Event event) {
+        if (event != null) events.add(event);
+    }
+    private static boolean same(Object a, Object b) { return a == null ? b == null : a.equals(b); }
+
+    private Snapshot makeSnapshot() {
+        return new Snapshot(engineOn, gear, headlightOn, turnLeftOn, turnRightOn, hazardOn,
+                acOn, acAuto, acMode, acTemperature, acFan, updatedAt);
+    }
+
+    private static boolean sameSnapshot(Snapshot first, Snapshot other) {
+        return same(first.engineOn, other.engineOn) && same(first.gear, other.gear)
+                && same(first.headlightOn, other.headlightOn) && same(first.turnLeftOn, other.turnLeftOn)
+                && same(first.turnRightOn, other.turnRightOn) && same(first.hazardOn, other.hazardOn)
+                && same(first.acOn, other.acOn) && same(first.acAuto, other.acAuto)
+                && same(first.acMode, other.acMode) && same(first.acTemperature, other.acTemperature)
+                && same(first.acFan, other.acFan);
+    }
+}

@@ -1,0 +1,88 @@
+name: SuisuiChangan
+options:
+  bundleIdPrefix: com.icar
+  deploymentTarget:
+    iOS: "17.0"
+settings:
+  base:
+    SWIFT_VERSION: 5.9
+    CURRENT_PROJECT_VERSION: 365
+    MARKETING_VERSION: 7.0.79
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+targets:
+  SuisuiChangan:
+    type: application
+    platform: iOS
+    sources:
+      - path: SuisuiChangan
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.icar.core
+        PRODUCT_NAME: 1027EADO
+        INFOPLIST_KEY_CFBundleDisplayName: 1027EADO
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: true
+        INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: true
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    info:
+      path: Config/App-Info.plist
+      properties:
+        NSFaceIDUsageDescription: 用于在发送车辆控制或车外拍照指令前验证你的身份。
+        NSLocalNetworkUsageDescription: 用于通过 iPhone 个人热点从你配对的车机同步轨迹，不上传云端。
+        NSBonjourServices: [_eado-track._tcp]
+        NSLocationWhenInUseUsageDescription: 用于手机实时测速（驾驶实时活动开启时可锁屏继续）、手动记录轨迹或主动保存停车位置。实时测速不会保存或上传位置。
+        NSCameraUsageDescription: 用于扫码连接车机进行轨迹同步，或拍摄并在本机保存车位照片。
+        NSSupportsLiveActivities: true
+        LSApplicationQueriesSchemes: [iosamap]
+        UIBackgroundModes: [location, fetch]
+        BGTaskSchedulerPermittedIdentifiers: [com.icar.core.hourly-vehicle-status]
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+          UIImageName: LaunchMark
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        CFBundleURLTypes:
+          - CFBundleURLName: com.icar.core
+            CFBundleURLSchemes: [suisuichangan]
+    entitlements:
+      path: Config/App.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.icar.core
+    dependencies:
+      - target: SuisuiChanganWidget
+        embed: true
+  SuisuiChanganWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - SuisuiChanganWidget
+      - path: SuisuiChangan/Core/VehicleModels.swift
+      - path: SuisuiChangan/Core/SharedStore.swift
+      - path: SuisuiChangan/Core/TripIslandAttributes.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.icar.core.widget
+        PRODUCT_NAME: 1027EADOWidget
+        INFOPLIST_KEY_CFBundleDisplayName: 1027EADO
+        INFOPLIST_KEY_NSExtension_NSExtensionPointIdentifier: com.apple.widgetkit-extension
+        SKIP_INSTALL: true
+    info:
+      path: Config/Widget-Info.plist
+      properties:
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: Config/Widget.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.icar.core
+

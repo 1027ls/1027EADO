@@ -1,0 +1,11 @@
+* text=auto
+*.sh text eol=lf
+*.py text eol=lf
+*.pcm binary
+*.glb binary
+*.hdr binary
+*.png binary
+*.jpg binary
+*.jar binary
+*.min.js linguist-vendored
+**/vendor/** linguist-vendored

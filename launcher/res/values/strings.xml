@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_desc">读取已选择导航应用的目的地和超速提示，并接收方向盘媒体组合键。</string>
+</resources>

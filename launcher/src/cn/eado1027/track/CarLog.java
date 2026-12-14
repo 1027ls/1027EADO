@@ -1,0 +1,136 @@
+package cn.eado1027.track;
+
+import android.Manifest;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.os.Build;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+
+/**
+ * Bounded vehicle-log reader.  It mirrors the useful part of 小逸助手's
+ * CarLog, but feeds only the parser and never stores or uploads raw log lines.
+ */
+public final class CarLog {
+    public interface Listener {
+        void onLine(String line);
+        void onStatus(String status);
+        void onFailure(String status, boolean retryable);
+    }
+
+    private static final String VEHICLE_REGEX = "(Power|power|ignition|Gear|gear|HVAC|hvac"
+            + "|aircondition|climate|[Tt]emp|[Ff]an|[Ww]ind|空调|挡|大灯"
+            + "|headlight|head_light|近光|远光|turn_|hazard|双闪|onDoorInfoChange|onWindowInfoChange|[Pp]rop[Ii]d"
+            + "|" + CarState.HAZARD_CHANGE_PREFIX + ")";
+    static final String NO_PERMISSION = "车辆日志未授权";
+    private final Context app;
+    private final Listener listener;
+    private final Object lock = new Object();
+    private volatile Thread reader;
+    private Process process;
+
+    public CarLog(Context context, Listener listener) {
+        Context value = context.getApplicationContext();
+        app = value == null ? context : value;
+        this.listener = listener;
+    }
+
+    public boolean hasPermission() {
+        if (Build.VERSION.SDK_INT < 16) return true;
+        return app.checkCallingOrSelfPermission(Manifest.permission.READ_LOGS)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    public void start() {
+        synchronized (lock) {
+            if (reader != null) return;
+            Thread worker = new Thread(this::read, "EADO-car-log");
+            worker.setDaemon(true);
+            reader = worker;
+            worker.start();
+        }
+    }
+
+    public void stop() {
+        Process child;
+        synchronized (lock) {
+            child = process;
+            process = null;
+            reader = null;
+        }
+        if (child != null) child.destroy();
+    }
+
+    public boolean isRunning() { return reader != null; }
+
+    private void read() {
+        Thread worker = Thread.currentThread();
+        Process child = null;
+        BufferedReader input = null;
+        String failure = "车辆日志连接已结束";
+        boolean retryable = true;
+        try {
+            if (!hasPermission()) {
+                failure = NO_PERMISSION;
+                retryable = false;
+                return;
+            }
+            if (Build.VERSION.SDK_INT < 24) {
+                failure = "系统不支持车辆日志筛选";
+                retryable = false;
+                return;
+            }
+            String since = new SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US).format(new Date());
+            // Fixed command arguments: do not accept package/UI text as a shell command.
+            child = new ProcessBuilder("/system/bin/logcat", "-b", "main", "-b", "system",
+                    "-v", "brief", "-T", since, "--regex=" + VEHICLE_REGEX)
+                    .redirectErrorStream(true).start();
+            synchronized (lock) {
+                if (reader != worker) return;
+                process = child;
+                if (listener != null) listener.onStatus("车机状态监听中");
+            }
+            input = new BufferedReader(new InputStreamReader(child.getInputStream(), "UTF-8"));
+            String line;
+            while (reader == worker && (line = input.readLine()) != null) {
+                if (line.length() > 16384) continue;
+                String error = logcatError(line);
+                if (error != null) {
+                    failure = error;
+                    retryable = false;
+                    break;
+                }
+                synchronized (lock) {
+                    if (reader != worker) break;
+                    if (listener != null) listener.onLine(line);
+                }
+            }
+        } catch (Exception unavailable) {
+            failure = "车辆日志暂不可读取";
+        } finally {
+            if (child != null) child.destroy();
+            if (input != null) try { input.close(); } catch (Exception ignored) { }
+            synchronized (lock) {
+                // A worker stopped by onPause must never clear its replacement.
+                if (reader == worker) {
+                    process = null;
+                    reader = null;
+                    if (listener != null) listener.onFailure(failure, retryable);
+                }
+            }
+        }
+    }
+
+    private static String logcatError(String line) {
+        if (!line.startsWith("logcat:") && !line.startsWith("Unrecognized")
+                && !line.startsWith("unknown option") && !line.startsWith("Invalid regex")) return null;
+        String error = line.toLowerCase(Locale.US);
+        if (error.contains("permission denied") || error.contains("not permitted")) return NO_PERMISSION;
+        if (error.contains("option") || error.contains("regex")) return "系统不支持车辆日志筛选";
+        return null;
+    }
+}
