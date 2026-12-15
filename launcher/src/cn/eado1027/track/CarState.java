@@ -16,8 +16,13 @@ import java.util.regex.Pattern;
  * It never retains the raw log line.
  */
 public final class CarState {
-    private static final Pattern POWER = Pattern.compile(
-            "\\b(?:Current_PowerStatus|ignitionState)\\s*[:=]\\s*\\[?([A-Za-z0-9_+-]+)",
+    public enum Power { UNKNOWN, OFF, ACC, ON }
+
+    private static final Pattern STOCK_POWER = Pattern.compile(
+            "\\bCurrent_PowerStatus\\s*[:=]\\s*\\[?([A-Za-z0-9_+-]+)",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern IGNITION_STATE = Pattern.compile(
+            "\\bignitionState\\s*[:=]\\s*\\[?([A-Za-z0-9_+-]+)",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern POWER_MUX = Pattern.compile(
             "mux_save_can_power_status\\s*,\\s*status\\s*[:=]\\s*[(\\[]?(\\d+)",
@@ -57,7 +62,9 @@ public final class CarState {
     private static final long TURN_RIGHT = 0x21400A38L;
     private static final long HEADLIGHT_SWITCH = 0x11400E10L;
 
-    private Boolean engineOn;
+    private Power power = Power.UNKNOWN;
+    private Power lastConfirmedPower = Power.UNKNOWN;
+    private boolean stockPowerSeen;
     private String gear;
     private String lastConfirmedGear;
     private Boolean headlightOn;
@@ -75,6 +82,8 @@ public final class CarState {
     private final VehicleClosureState closures = new VehicleClosureState();
 
     public static final class Snapshot {
+        public final Power power;
+        /** Compatibility for binary consumers. ACC and UNKNOWN carry no ON/OFF assertion. */
         public final Boolean engineOn;
         public final String gear;
         public final Boolean headlightOn;
@@ -88,11 +97,12 @@ public final class CarState {
         public final Integer acFan;
         public final long updatedAt;
 
-        Snapshot(Boolean engineOn, String gear, Boolean headlightOn,
+        Snapshot(Power power, String gear, Boolean headlightOn,
                 Boolean turnLeftOn, Boolean turnRightOn, Boolean hazardOn,
                 Boolean acOn, Boolean acAuto, String acMode, Float acTemperature,
                 Integer acFan, long updatedAt) {
-            this.engineOn = engineOn;
+            this.power = power;
+            this.engineOn = power == Power.ON ? Boolean.TRUE : power == Power.OFF ? Boolean.FALSE : null;
             this.gear = gear;
             this.headlightOn = headlightOn;
             this.turnLeftOn = turnLeftOn;
@@ -108,7 +118,9 @@ public final class CarState {
 
         public String summary() {
             StringBuilder value = new StringBuilder();
-            if (engineOn != null) value.append(engineOn ? "点火" : "熄火");
+            if (power == Power.ACC) value.append("附件供电 (ACC)");
+            else if (power == Power.ON) value.append("上电");
+            else if (power == Power.OFF) value.append("断电");
             if (gear != null) append(value, gear + "挡");
             if (headlightOn != null) append(value, headlightOn ? "大灯开" : "大灯关");
             if (acOn != null) append(value, acOn ? "空调开" : "空调关");
@@ -161,6 +173,13 @@ public final class CarState {
 
     public synchronized Snapshot snapshot() { return makeSnapshot(); }
 
+    synchronized void resetSession() {
+        power = lastConfirmedPower = Power.UNKNOWN;
+        stockPowerSeen = false;
+        gear = lastConfirmedGear = null;
+        hazardOn = null;
+    }
+
     public synchronized Update apply(String original) {
         return apply(original, true);
     }
@@ -183,6 +202,13 @@ public final class CarState {
         Snapshot after = makeSnapshot();
         ArrayList<Events.Event> events = new ArrayList<Events.Event>();
         if (closureEvent != null) addEvent(events, Events.get(closureEvent));
+        // ACC and temporary loss of data invalidate the live binary signal,
+        // but only a change between confirmed endpoints merits a voice prompt.
+        if (powerReport && (power == Power.ON || power == Power.OFF)) {
+            if (lastConfirmedPower != Power.UNKNOWN && lastConfirmedPower != power)
+                addEvent(events, Events.get(power == Power.ON ? "engine_start" : "engine_stop"));
+            lastConfirmedPower = power;
+        }
         events.addAll(eventsFor(before, after, previousConfirmedGear));
         return new Update(before, after, events, stockGearReport, hazardReport, powerReport);
     }
@@ -211,22 +237,35 @@ public final class CarState {
     }
 
     private boolean parsePower(String line) {
-        Matcher mux = POWER_MUX.matcher(line);
-        if (mux.find()) {
-            String token = mux.group(1);
-            if (token.equals("0")) engineOn = Boolean.FALSE;
-            else if (token.equals("1")) engineOn = Boolean.TRUE;
-            return token.equals("0") || token.equals("1");
+        Matcher stock = STOCK_POWER.matcher(line);
+        if (stock.find()) {
+            // Do not compare a binary fallback with the first native reading.
+            if (!stockPowerSeen) lastConfirmedPower = Power.UNKNOWN;
+            stockPowerSeen = true;
+            power = parsePowerToken(stock.group(1));
+            return true;
         }
-        Matcher value = POWER.matcher(line);
-        if (!value.find()) return false;
-        String token = value.group(1).toUpperCase(Locale.US);
-        if (token.matches("OFF|STOP|STOPPED|FALSE|0|POWER_OFF|IGNITION_OFF")) {
-            engineOn = Boolean.FALSE;
-        } else if (token.matches("ON|START|RUN|RUNNING|TRUE|1|POWER_ON|IGNITION_ON")) {
-            engineOn = Boolean.TRUE;
-        } else return false;
+        if (stockPowerSeen) return false;
+        Matcher ignition = IGNITION_STATE.matcher(line);
+        if (ignition.find()) {
+            power = parsePowerToken(ignition.group(1));
+            return true;
+        }
+        Matcher mux = POWER_MUX.matcher(line);
+        if (!mux.find()) return false;
+        String token = mux.group(1);
+        if (token.equals("0")) power = Power.OFF;
+        else if (token.equals("1")) power = Power.ON;
+        else return false;
         return true;
+    }
+
+    private static Power parsePowerToken(String value) {
+        String token = value.toUpperCase(Locale.US);
+        if (token.equals("ACC")) return Power.ACC;
+        if (token.matches("OFF|STOP|STOPPED|FALSE|0|POWER_OFF|IGNITION_OFF")) return Power.OFF;
+        if (token.matches("ON|START|RUN|RUNNING|TRUE|1|POWER_ON|IGNITION_ON")) return Power.ON;
+        return Power.UNKNOWN;
     }
 
     private boolean parseGear(String line) {
@@ -348,8 +387,6 @@ public final class CarState {
 
     private static List<Events.Event> eventsFor(Snapshot before, Snapshot after, String previousConfirmedGear) {
         ArrayList<Events.Event> events = new ArrayList<Events.Event>();
-        if (before.engineOn != null && after.engineOn != null && before.engineOn != after.engineOn)
-            addEvent(events, Events.get(after.engineOn ? "engine_start" : "engine_stop"));
         if (previousConfirmedGear != null && after.gear != null && !previousConfirmedGear.equals(after.gear))
             addEvent(events, Events.get("gear_" + after.gear.toLowerCase(Locale.US)));
         if (before.headlightOn != after.headlightOn && after.headlightOn != null)
@@ -374,12 +411,12 @@ public final class CarState {
     private static boolean same(Object a, Object b) { return a == null ? b == null : a.equals(b); }
 
     private Snapshot makeSnapshot() {
-        return new Snapshot(engineOn, gear, headlightOn, turnLeftOn, turnRightOn, hazardOn,
+        return new Snapshot(power, gear, headlightOn, turnLeftOn, turnRightOn, hazardOn,
                 acOn, acAuto, acMode, acTemperature, acFan, updatedAt);
     }
 
     private static boolean sameSnapshot(Snapshot first, Snapshot other) {
-        return same(first.engineOn, other.engineOn) && same(first.gear, other.gear)
+        return first.power == other.power && same(first.gear, other.gear)
                 && same(first.headlightOn, other.headlightOn) && same(first.turnLeftOn, other.turnLeftOn)
                 && same(first.turnRightOn, other.turnRightOn) && same(first.hazardOn, other.hazardOn)
                 && same(first.acOn, other.acOn) && same(first.acAuto, other.acAuto)

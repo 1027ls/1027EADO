@@ -2,6 +2,8 @@ package cn.eado1027.track;
 
 public final class CarStateTest {
     public static void main(String[] args) {
+        checkPower();
+        checkSessionReset();
         CarState state = new CarState();
         expect(null, state.apply("I/DefHal: R: Current_PowerStatus:OFF"));
         expect(null, state.apply("I/McuDataM: R: mculog:dsp_info:time=1, power=1, init=1"));
@@ -33,6 +35,60 @@ public final class CarStateTest {
         expect("door_front_right_open", state.apply(property("16400b00", "4", "2")));
         checkGear();
         System.out.println("CarStateTest passed");
+    }
+
+    private static void checkPower() {
+        CarState state = new CarState();
+        String stock = "I/DefHal#2.4.0801: R: Current_PowerStatus:";
+        String mux = "mux_save_can_power_status, status=1";
+        expectPower(state.apply(stock + "ACC"), CarState.Power.ACC, null, null);
+        if (!state.snapshot().summary().contains("ACC") || state.snapshot().updatedAt == 0)
+            throw new AssertionError("first ACC report missing from summary or timestamp");
+        expectPower(state.apply(stock + "ON"), CarState.Power.ON, true, null);
+        expectPower(state.apply(stock + "ACC"), CarState.Power.ACC, null, null);
+        expectPower(state.apply(stock + "ACC"), CarState.Power.ACC, null, null);
+        if (state.apply(mux).powerReport || state.apply("ignitionState=OFF").powerReport
+                || state.snapshot().power != CarState.Power.ACC)
+            throw new AssertionError("fallback replaced native ACC");
+        expectPower(state.apply(stock + "ON"), CarState.Power.ON, true, null);
+        expectPower(state.apply(stock + "UNKNOWN"), CarState.Power.UNKNOWN, null, null);
+        expectPower(state.apply(stock + "ACC"), CarState.Power.ACC, null, null);
+        expectPower(state.apply(stock + "OFF"), CarState.Power.OFF, false, "engine_stop");
+        expectPower(state.apply(stock + "ACC"), CarState.Power.ACC, null, null);
+        expectPower(state.apply(stock + "OFF"), CarState.Power.OFF, false, null);
+        expectPower(state.apply(mux + ", " + stock + "[acc]"), CarState.Power.ACC, null, null);
+        expectPower(state.apply(stock + "ON"), CarState.Power.ON, true, "engine_start");
+        expectPower(state.apply(stock + "ON"), CarState.Power.ON, true, null);
+    }
+
+    private static void checkSessionReset() {
+        CarState state = new CarState();
+        state.apply("Current_PowerStatus:ON");
+        state.apply(stockGear("R"));
+        state.apply(hazardChange(0, 1, 0));
+        state.resetSession();
+        CarState.Snapshot reset = state.snapshot();
+        if (reset.power != CarState.Power.UNKNOWN || reset.engineOn != null
+                || reset.gear != null || reset.hazardOn != null)
+            throw new AssertionError("vehicle state survived reconnection");
+        expect(null, state.apply(stockGear("P")));
+        expectPower(state.apply("Current_PowerStatus:OFF"), CarState.Power.OFF, false, null);
+        state.apply("gear=D");
+        state.resetSession();
+        expect(null, state.apply("gear=R"));
+        expectPower(state.apply("mux_save_can_power_status, status=1"), CarState.Power.ON, true, null);
+        expectPower(state.apply("ignitionState=OFF"), CarState.Power.OFF, false, "engine_stop");
+        expectPower(state.apply("Current_PowerStatus:ON"), CarState.Power.ON, true, null);
+    }
+
+    private static void expectPower(CarState.Update update, CarState.Power power, Boolean binary, String key) {
+        if (update == null || !update.powerReport || update.after.power != power
+                || update.after.engineOn != binary)
+            throw new AssertionError("expected live power=" + power + ", binary=" + binary);
+        String summary = update.after.summary();
+        if (summary.contains("点火") || summary.contains("熄火"))
+            throw new AssertionError("supply misidentified as ignition");
+        expect(key, update);
     }
 
     private static void checkHazards() {

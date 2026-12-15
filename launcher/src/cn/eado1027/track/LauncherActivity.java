@@ -1189,17 +1189,17 @@ public final class LauncherActivity extends Activity {
 
     private void showRearAssist() {
         LinearLayout box = column();
-        TextView source = text("后方测距未接入，开关仅保存提醒偏好", 14, MUTED);
-        source.setPadding(dp(8), dp(6), dp(8), dp(4));
-        box.addView(source);
-        addSettingsSwitch(box, "行驶中后车过近", RearAssist.DRIVE_PREF, true, carEngine::clearRearTarget);
-        addSettingsSwitch(box, "等红灯与低速跟车", RearAssist.QUEUE_PREF, true, carEngine::clearRearTarget);
-        TextView title = text("倒车双闪 · 只读模拟，不控制车灯", 15, CYAN);
-        title.setPadding(dp(8), dp(8), dp(8), dp(4));
+        TextView title = text("倒车自动双闪未接入 · 当前仅显示诊断数据", 14, CYAN);
+        title.setPadding(dp(8), 0, dp(8), dp(4));
         box.addView(title);
         rearObservation = text(carEngine.rearObservation(), 14, WHITE);
         rearObservation.setPadding(dp(8), dp(4), dp(8), dp(8));
         box.addView(rearObservation);
+        TextView source = text("前进时的后车测距未接入，以下开关仅保存偏好", 14, MUTED);
+        source.setPadding(dp(8), dp(6), dp(8), dp(4));
+        box.addView(source);
+        addSettingsSwitch(box, "行驶中后车过近", RearAssist.DRIVE_PREF, true, carEngine::clearRearTarget);
+        addSettingsSwitch(box, "等红灯与低速跟车", RearAssist.QUEUE_PREF, true, carEngine::clearRearTarget);
         showSettingsSheet("后车监测与倒车双闪", box, () -> showSettingsCategory(SettingsCategory.CONTROLS));
     }
 
@@ -1253,7 +1253,7 @@ public final class LauncherActivity extends Activity {
 
     private void showEventSpeechPrompt(String text) {
         // A factory reversing image may leave the launcher focused under the camera.
-        if (!resumed || !hasWindowFocus() || eventFlash == null || carEngine.inReverse()) return;
+        if (!resumed || !hasWindowFocus() || eventFlash == null || carEngine.cameraOverlayBlocked()) return;
         boolean aboveFloatingMap = floatingMap != null && pager != null && !pager.isPlayerVisible();
         eventFlash.show(text, night, aboveFloatingMap);
     }

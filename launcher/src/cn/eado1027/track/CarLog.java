@@ -25,7 +25,7 @@ public final class CarLog {
     private static final String VEHICLE_REGEX = "(Power|power|ignition|Gear|gear|HVAC|hvac"
             + "|aircondition|climate|[Tt]emp|[Ff]an|[Ww]ind|空调|挡|大灯"
             + "|headlight|head_light|近光|远光|turn_|hazard|双闪|onDoorInfoChange|onWindowInfoChange|[Pp]rop[Ii]d"
-            + "|" + CarState.HAZARD_CHANGE_PREFIX + ")";
+            + "|" + CarState.HAZARD_CHANGE_PREFIX + "|" + RearSensors.LOG_REGEX + ")";
     static final String NO_PERMISSION = "车辆日志未授权";
     private final Context app;
     private final Listener listener;

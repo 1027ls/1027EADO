@@ -15,7 +15,11 @@ public final class RearAssistTest {
         new RearAssistTest().manualPriority();
         new RearAssistTest().freshnessAndPower();
         new RearAssistTest().sensorAndGear();
-        System.out.println("RearAssistTest: 6 replay groups passed");
+        new RearAssistTest().heartbeatAndShiftGap();
+        new RearAssistTest().cancelOnSignalLoss();
+        new RearAssistTest().lostSignals();
+        new RearAssistTest().unknownSwitch();
+        System.out.println("RearAssistTest: 10 replay groups passed");
     }
 
     private boolean line(long time, String value) { return rear.observe(time, state.apply(value)); }
@@ -39,7 +43,7 @@ public final class RearAssistTest {
         CarState.Update initial = state.apply(gear("R"));
         check(initial.events.isEmpty() && initial.stockGearReport, "silent initial R");
         check(!rear.observe(2, initial) && rear.lastTrial() == Trial.INCOMPLETE, "already in R at startup");
-        check(rear.inReverse(), "first R suppresses overlays even without speech");
+        check(rear.inReverse(2), "first R suppresses overlays even without speech");
         check(!line(3, gear("R")) && !rear.confirm(500), "R heartbeat cannot rearm");
         check(!state.apply("gear=R").stockGearReport, "test syntax is not a stock signal");
         check(!state.apply("PropId=0x2940341b, Value=1").hazardReport, "shared lamp callback");
@@ -53,10 +57,10 @@ public final class RearAssistTest {
         check(line(100, gear("R")), "schedule once");
         check(!line(200, gear("R")), "stable heartbeat");
         check(!rear.confirm(549) && rear.lastTrial() == Trial.PENDING, "too early");
-        check(rear.confirm(550) && rear.lastTrial() == Trial.WOULD_ENABLE, "one dry-run decision");
+        check(rear.confirm(550) && rear.lastTrial() == Trial.CONFIRMED_OFF, "single confirmation");
         check(!rear.confirm(600) && !line(650, gear("R")), "cannot repeat");
         line(700, gear("D"));
-        check(!rear.confirm(800) && rear.lastTrial() == Trial.WOULD_ENABLE, "keep result after exiting");
+        check(!rear.confirm(800) && rear.lastTrial() == Trial.CONFIRMED_OFF, "keep result after exiting");
         check(line(900, gear("R")) && rear.confirm(1350), "new shift");
     }
 
@@ -65,7 +69,7 @@ public final class RearAssistTest {
         line(40, gear("R"));
         line(200, gear("N"));
         line(240, gear("D"));
-        check(!rear.inReverse(), "allow captions after exit from R");
+        check(!rear.inReverse(240), "allow captions after exit from R");
         check(rear.lastTrial() == Trial.SHORT && !rear.confirm(520), "P to D");
         check(line(600, gear("R")), "new entry");
         line(650, gear("UNAVAILABLE"));
@@ -94,7 +98,7 @@ public final class RearAssistTest {
         start();
         line(1900, gear("P"));
         line(1950, "I/DefHal: R: ac_temp=25");
-        check(line(2000, gear("R")) && !rear.confirm(2450), "expired lights despite fresh gear");
+        check(line(2000, gear("R")) && rear.confirm(2450), "switch reports only when changed");
         line(2500, gear("P"));
         line(2510, lights(0));
         line(2520, gear("R"));
@@ -107,10 +111,72 @@ public final class RearAssistTest {
         line(3450, lights(0));
         line(3500, gear("R"));
         rear.reset();
-        check(!rear.inReverse(), "reader reset clears reverse state");
+        check(!rear.inReverse(3500), "reader reset clears reverse state");
         check(!rear.confirm(4000) && rear.lastTrial() == Trial.NONE, "log loss");
         line(4100, gear("P"));
         check(!line(4200, gear("R")), "old parser snapshot cannot supply power or lights");
+    }
+
+    private void heartbeatAndShiftGap() {
+        start();
+        for (int i = 1; i <= 3; i++) line(i * 2000L, "Current_PowerStatus:ON");
+        check(rear.observation(6000).contains("P 挡"), "six-second gear period");
+        line(6010, gear("D"));
+        line(6800, gear("UNAVAILABLE"));
+        check(rear.observation(7000).contains("挡位  未知"), "no extrapolation while changing gear");
+        check(line(7400, gear("R")) && rear.confirm(7850), "brief D to R transition");
+        for (int i = 4; i <= 7; i++) line(i * 2000L, "Current_PowerStatus:ON");
+        check(rear.inReverse(14000) && !line(14010, gear("R")), "R heartbeat cannot repeat");
+    }
+
+    private void cancelOnSignalLoss() {
+        start();
+        check(line(100, gear("R")) && rear.confirm(550), "first R");
+        line(600, lights(1));
+        line(620, lights(0));
+        check(rear.lastTrial() == Trial.OVERRIDE, "switch changes in R take priority");
+        line(700, gear("N"));
+        check(line(900, gear("R")) && rear.confirm(1350), "next R");
+        line(1450, gear("UNAVAILABLE"));
+        check(!line(1500, gear("R")) && rear.lastTrial() == Trial.INCOMPLETE, "no revival after loss");
+        line(1600, gear("D"));
+        check(line(1700, gear("R")) && !rear.confirm(3800), "late callback ignored");
+    }
+
+    private void lostSignals() {
+        start();
+        line(100, gear("UNAVAILABLE"));
+        line(900, gear("UNAVAILABLE"));
+        check(!line(1500, gear("R")), "unknown longer than shift gap");
+        line(1600, gear("D"));
+        line(2000, "Current_PowerStatus:ON");
+        line(6000, "Current_PowerStatus:ON");
+        line(9900, "Current_PowerStatus:ON");
+        check(target(10200, 10200) == UNAVAILABLE && !rear.inReverse(10200), "expired gear");
+        line(10210, gear("D"));
+        check(!line(10300, gear("R")), "gap invalidates switch evidence");
+        line(10400, gear("P"));
+        line(10500, lights(0));
+        check(line(14600, gear("R")) && !rear.confirm(15050), "power expires before confirmation");
+        line(15100, "Current_PowerStatus:ON");
+        line(15200, gear("D"));
+        check(!line(15300, gear("R")), "previous power cannot supply switch");
+    }
+
+    private void unknownSwitch() {
+        line(0, "Current_PowerStatus:ACC");
+        line(10, gear("P"));
+        line(20, lights(0));
+        check(rear.observation(25).contains("ACC") && !line(30, gear("R")), "ACC is not ON");
+        line(40, "Current_PowerStatus:ON");
+        line(50, gear("D"));
+        check(!line(60, gear("R")) && !rear.confirm(510), "ACC switch cannot carry over");
+        check(rear.observation(510).contains("双闪状态未知"), "unknown is not off");
+        line(520, gear("P"));
+        line(530, lights(0));
+        check(line(540, gear("R")), "explicit off after ON");
+        line(550, "Current_PowerStatus:ACC");
+        check(!rear.confirm(1000) && !rear.inReverse(1000), "back to accessory power");
     }
 
     private void sensorAndGear() {
@@ -125,7 +191,7 @@ public final class RearAssistTest {
         line(600, gear("D"));
         check(target(610, 610) == PENDING, "new evidence after R");
         line(2500, lights(1));
-        check(target(2700, 2700) == UNAVAILABLE, "lights cannot refresh gear");
+        check(target(2700, 2700) == PENDING, "gear report lasts through native heartbeat interval");
         line(2800, gear("D"));
         check(target(2800, 2800) == PENDING, "fresh gear");
         rear.clearTarget();

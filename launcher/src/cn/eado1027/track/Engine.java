@@ -34,12 +34,11 @@ public final class Engine {
     private static final long STABLE_READER_MS = 30_000L;
     private static final long AC_ADJUSTMENT_SETTLE_MS = 200L;
     private static final long AC_SWITCH_SETTLE_MS = 700L;
-    private static final long GEAR_SETTLE_MS = 450L;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final CarState state = new CarState();
     private final SharedPreferences preferences;
     private final RearAssist rear = new RearAssist();
-    private final Runnable confirmReverse = () -> rear.confirm(SystemClock.elapsedRealtime());
+    private final RearSensors sensors = new RearSensors();
     private final CopyOnWriteArrayList<Listener> listeners = new CopyOnWriteArrayList<Listener>();
     private final CarLog log;
     private final ContentResolver settings;
@@ -121,8 +120,11 @@ public final class Engine {
     }
 
     private void resetRear() {
-        main.removeCallbacks(confirmReverse);
-        rear.reset();
+        synchronized (state) {
+            state.resetSession();
+            rear.reset();
+            sensors.reset();
+        }
     }
 
     private void startObservingHeadlights() {
@@ -171,6 +173,8 @@ public final class Engine {
         int currentGeneration = generation;
         main.post(() -> {
             if (!listening || generation != currentGeneration || log.isRunning()) return;
+            main.removeCallbacks(flushGear);
+            pendingGear = null;
             Log.w(TAG, value);
             if (!retryable || !log.hasPermission()) {
                 publishStatus(value);
@@ -208,35 +212,48 @@ public final class Engine {
         CarState.Update update;
         synchronized (state) {
             if (!listening || generation != currentGeneration) return;
+            long now = SystemClock.elapsedRealtime();
+            if (line.startsWith("I/EvsService(")
+                    || (line.startsWith("I/Ps-Ver@230625(") && line.contains("0x21703406"))) {
+                boolean active = sensors.avmActive(now);
+                if (line.startsWith("I/Ps-Ver@230625(")) sensors.setReverse(rear.inReverse(now));
+                sensors.observe(now, line);
+                if (!active && sensors.avmActive(now)) clearCameraOverlay(currentGeneration);
+                return;
+            }
             update = state.apply(line, !vehicleHeadlightKnown);
-            // First R, gear loss, unchanged reports and hazard-off may have no speech event.
             if (update != null && (update.stockGearReport || update.hazardReport || update.powerReport)) {
-                boolean enteringReverse = update.stockGearReport && "R".equals(update.after.gear) && !rear.inReverse();
-                boolean pending = rear.observe(SystemClock.elapsedRealtime(), update);
-                if (enteringReverse) {
-                    main.post(() -> {
-                        if (!listening || generation != currentGeneration || !rear.inReverse()) return;
-                        for (Listener listener : listeners) {
-                            try { listener.onReverseEntered(); }
-                            catch (RuntimeException failure) { Log.w(TAG, "reverse listener failed", failure); }
-                        }
-                    });
-                }
-                if (pending) {
-                    main.removeCallbacks(confirmReverse);
-                    main.postDelayed(confirmReverse, RearAssist.SETTLE_MS);
-                }
+                boolean reversing = rear.inReverse(now);
+                rear.observe(now, update);
+                boolean active = rear.inReverse(now);
+                sensors.setReverse(active);
+                if (!reversing && active) clearCameraOverlay(currentGeneration);
             }
         }
         dispatchUpdate(update, currentGeneration);
     }
 
-    String rearObservation() {
-        return isRunning() ? rear.observation(SystemClock.elapsedRealtime())
-                : (listening ? status : "车辆日志监听已停止");
+    private void clearCameraOverlay(int session) {
+        main.post(() -> {
+            if (!listening || generation != session || !cameraOverlayBlocked()) return;
+            for (Listener listener : listeners) {
+                try { listener.onReverseEntered(); }
+                catch (RuntimeException failure) { Log.w(TAG, "camera listener failed", failure); }
+            }
+        });
     }
 
-    boolean inReverse() { return rear.inReverse(); }
+    String rearObservation() {
+        if (!isRunning()) return listening ? status : "车辆日志监听已停止";
+        long now = SystemClock.elapsedRealtime();
+        return rear.observation(now) + "\n" + sensors.summary(now);
+    }
+
+    boolean cameraOverlayBlocked() {
+        long now = SystemClock.elapsedRealtime();
+        return rear.inReverse(now) || sensors.avmActive(now);
+    }
+
     void clearRearTarget() { rear.clearTarget(); }
 
     boolean rearWarningCurrent() {
@@ -277,7 +294,7 @@ public final class Engine {
         if (Events.G_GEAR.equals(update.event.group)) {
             pendingGear = update;
             main.removeCallbacks(flushGear);
-            main.postDelayed(flushGear, GEAR_SETTLE_MS);
+            main.postDelayed(flushGear, RearAssist.SETTLE_MS);
             return;
         }
         String key = update.event.key;
@@ -302,6 +319,7 @@ public final class Engine {
         if (!listening || shift == null) return;
         CarState.Snapshot latest = state.snapshot();
         if (shift.after.gear != null && shift.after.gear.equals(latest.gear)) {
+            if ("gear_r".equals(shift.event.key)) rear.confirm(SystemClock.elapsedRealtime());
             emitVehicleUpdate(new CarState.Update(shift.before, latest, shift.event));
         }
     }
