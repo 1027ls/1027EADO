@@ -133,6 +133,8 @@ public final class CarState {
         public final List<Events.Event> events;
         /** Compatibility accessor for callers that only need the first event. */
         public final Events.Event event;
+        // A cached snapshot alone cannot distinguish an old value from a fresh report.
+        final boolean stockGearReport, hazardReport, powerReport;
 
         Update(Snapshot before, Snapshot after, Events.Event event) {
             this(before, after, event == null ? Collections.<Events.Event>emptyList()
@@ -140,6 +142,14 @@ public final class CarState {
         }
 
         Update(Snapshot before, Snapshot after, List<Events.Event> events) {
+            this(before, after, events, false, false, false);
+        }
+
+        private Update(Snapshot before, Snapshot after, List<Events.Event> events,
+                boolean stockGearReport, boolean hazardReport, boolean powerReport) {
+            this.stockGearReport = stockGearReport;
+            this.hazardReport = hazardReport;
+            this.powerReport = powerReport;
             this.before = before;
             this.after = after;
             List<Events.Event> safe = events == null ? Collections.<Events.Event>emptyList()
@@ -162,9 +172,10 @@ public final class CarState {
         Snapshot before = makeSnapshot();
         String previousConfirmedGear = lastConfirmedGear;
         String line = original.replace('：', ':');
-        parsePower(line);
-        parseGear(line);
+        boolean powerReport = parsePower(line);
+        boolean stockGearReport = parseGear(line);
         parseAc(line);
+        boolean hazardReport = parseHazard(line);
         parseLights(line, allowLogHeadlight);
         if (closureEvent != null || !sameSnapshot(before, makeSnapshot())) {
             updatedAt = System.currentTimeMillis();
@@ -173,7 +184,7 @@ public final class CarState {
         ArrayList<Events.Event> events = new ArrayList<Events.Event>();
         if (closureEvent != null) addEvent(events, Events.get(closureEvent));
         events.addAll(eventsFor(before, after, previousConfirmedGear));
-        return new Update(before, after, events);
+        return new Update(before, after, events, stockGearReport, hazardReport, powerReport);
     }
 
     synchronized Update setHeadlightFromVehicle(boolean enabled, boolean notify) {
@@ -199,25 +210,26 @@ public final class CarState {
                 || lower.contains("0x2940341b");
     }
 
-    private void parsePower(String line) {
+    private boolean parsePower(String line) {
         Matcher mux = POWER_MUX.matcher(line);
         if (mux.find()) {
             String token = mux.group(1);
             if (token.equals("0")) engineOn = Boolean.FALSE;
             else if (token.equals("1")) engineOn = Boolean.TRUE;
-            return;
+            return token.equals("0") || token.equals("1");
         }
         Matcher value = POWER.matcher(line);
-        if (!value.find()) return;
+        if (!value.find()) return false;
         String token = value.group(1).toUpperCase(Locale.US);
         if (token.matches("OFF|STOP|STOPPED|FALSE|0|POWER_OFF|IGNITION_OFF")) {
             engineOn = Boolean.FALSE;
         } else if (token.matches("ON|START|RUN|RUNNING|TRUE|1|POWER_ON|IGNITION_ON")) {
             engineOn = Boolean.TRUE;
-        }
+        } else return false;
+        return true;
     }
 
-    private void parseGear(String line) {
+    private boolean parseGear(String line) {
         // Android and OTA logs report different numeric enums for the same
         // physical shift. Only the stock tag is authoritative in vehicle logs.
         Matcher stock = STOCK_GEAR.matcher(line);
@@ -225,10 +237,11 @@ public final class CarState {
             String value = stock.group(1);
             if (value.equals("UNAVAILABLE")) gear = null;
             else gear = lastConfirmedGear = value;
-            return;
+            return true;
         }
         Matcher explicit = EXPLICIT_GEAR.matcher(line);
         if (explicit.matches()) gear = lastConfirmedGear = explicit.group(1).toUpperCase(Locale.US);
+        return false;
     }
 
     private void parseAc(String line) {
@@ -273,11 +286,16 @@ public final class CarState {
         }
     }
 
-    private void parseLights(String line, boolean allowLogHeadlight) {
+    private boolean parseHazard(String line) {
         // The 2023 model reports the hazard switch in the global property change.
         // The shared CarValue ID in the lamp callbacks can also report position lights.
         Matcher hazard = HAZARD_CHANGE.matcher(line);
-        if (hazard.find()) hazardOn = "1".equals(hazard.group(1));
+        if (!hazard.find()) return false;
+        hazardOn = "1".equals(hazard.group(1));
+        return true;
+    }
+
+    private void parseLights(String line, boolean allowLogHeadlight) {
         Matcher property = PROP.matcher(line);
         while (property.find()) {
             long id = number(property.group(1));

@@ -279,7 +279,7 @@ public final class CarEventVoice {
             playVehicleVoice(context, announcement, false);
             return;
         }
-        if (!announcement.customText) {
+        if (!announcement.customText && !Events.G_REAR.equals(announcement.event.group)) {
             playRecording(context, announcement);
             return;
         }
@@ -339,7 +339,7 @@ public final class CarEventVoice {
 
     private static int recordingPriority(Events.Event event) {
         if (Events.G_ENGINE.equals(event.group) || Events.G_SPEED.equals(event.group)
-                || Events.G_CLOSURE.equals(event.group)) return 3;
+                || Events.G_REAR.equals(event.group) || Events.G_CLOSURE.equals(event.group)) return 3;
         if (Events.G_LIGHT.equals(event.group) || Events.G_GEAR.equals(event.group)) return 2;
         if (isAcAdjustment(event)) return 0;
         return 1;
@@ -519,6 +519,10 @@ public final class CarEventVoice {
         if (vehicleSpeech == null) vehicleSpeech = new VehicleTextSpeech(context);
         vehicleAnnouncement = announcement;
         if (vehicleSpeech.speak(announcement.text, announcement.volume, new VehicleTextSpeech.Listener() {
+            @Override public boolean canStart() {
+                return !Events.G_REAR.equals(announcement.event.group) || isCurrent(context, announcement);
+            }
+
             @Override public void onStarted() {
                 if (vehicleAnnouncement != announcement) return;
                 beginRecordingDucking(announcement.playbackDucking);
@@ -543,6 +547,10 @@ public final class CarEventVoice {
     private static void handleVehicleVoiceFailure(Context context, Announcement announcement, boolean retried) {
         vehicleAnnouncement = null;
         stopRecording();
+        if (Events.G_REAR.equals(announcement.event.group) && !isCurrent(context, announcement)) {
+            playNextRecording();
+            return;
+        }
         if (!retried) {
             scheduleRetry(context, announcement, () -> playVehicleVoice(context, announcement, true));
             return;
@@ -558,6 +566,15 @@ public final class CarEventVoice {
 
     private static void playRecording(Context context, Announcement announcement, boolean useFallbackStream) {
         if (context == null) return;
+        // The new event uses native speech or system TTS. No recorded clip exists.
+        if (Events.G_REAR.equals(announcement.event.group)) {
+            if (isCurrent(context, announcement)) {
+                showCaption(announcement, announcement.text);
+                fallbackCue(context, announcement.event.key);
+            }
+            playNextRecording();
+            return;
+        }
         if (app == null) app = context;
         if (audio == null) audio = (AudioManager) app.getSystemService(Context.AUDIO_SERVICE);
         final int stream = useFallbackStream || isSilentRecordingStream(audioStream)
@@ -732,6 +749,8 @@ public final class CarEventVoice {
 
     private static void showCaption(Announcement announcement, String caption) {
         if (announcement.speechStart == null) return;
+        if (Events.G_REAR.equals(announcement.event.group)
+                && (app == null || !Engine.get(app).rearWarningCurrent())) return;
         try {
             announcement.speechStart.onSpeechStart(caption);
         } catch (RuntimeException failure) {
@@ -779,6 +798,10 @@ public final class CarEventVoice {
         if (SystemClock.uptimeMillis() - announcement.queuedAt > QUEUE_MAX_AGE_MS) {
             Log.i(TAG, "Voice event expired before playback event=" + announcement.event.key);
             return false;
+        }
+        if (Events.G_REAR.equals(announcement.event.group)) {
+            return SystemClock.uptimeMillis() - announcement.queuedAt <= RearProximity.FRESH_MS
+                    && Engine.get(context).rearWarningCurrent();
         }
         if (!Events.G_GEAR.equals(announcement.event.group)) return true;
         Engine engine = Engine.get(context);

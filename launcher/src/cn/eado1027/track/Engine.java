@@ -2,6 +2,7 @@ package cn.eado1027.track;
 
 import android.content.ContentResolver;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.database.ContentObserver;
 import android.net.Uri;
 import android.os.Handler;
@@ -23,6 +24,7 @@ public final class Engine {
         void onState(CarState.Snapshot state);
         void onEvent(Events.Event event, CarState.Snapshot state);
         void onStatus(String status);
+        void onReverseEntered();
     }
 
     private static volatile Engine instance;
@@ -35,6 +37,9 @@ public final class Engine {
     private static final long GEAR_SETTLE_MS = 450L;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final CarState state = new CarState();
+    private final SharedPreferences preferences;
+    private final RearAssist rear = new RearAssist();
+    private final Runnable confirmReverse = () -> rear.confirm(SystemClock.elapsedRealtime());
     private final CopyOnWriteArrayList<Listener> listeners = new CopyOnWriteArrayList<Listener>();
     private final CarLog log;
     private final ContentResolver settings;
@@ -69,6 +74,7 @@ public final class Engine {
 
     private Engine(Context context) {
         Context app = context.getApplicationContext();
+        preferences = LauncherPreferences.prefs(app == null ? context : app);
         settings = (app == null ? context : app).getContentResolver();
         log = new CarLog(context, new CarLog.Listener() {
             @Override public void onLine(String line) { consume(line); }
@@ -111,6 +117,12 @@ public final class Engine {
         pendingGear = null;
         lastAcSwitchAt = -1L;
         log.stop();
+        resetRear();
+    }
+
+    private void resetRear() {
+        main.removeCallbacks(confirmReverse);
+        rear.reset();
     }
 
     private void startObservingHeadlights() {
@@ -155,6 +167,7 @@ public final class Engine {
     }
 
     private void readerFailed(String value, boolean retryable) {
+        resetRear();
         int currentGeneration = generation;
         main.post(() -> {
             if (!listening || generation != currentGeneration || log.isRunning()) return;
@@ -184,6 +197,7 @@ public final class Engine {
     }
 
     private void startReader() {
+        resetRear();
         readerStartedAt = SystemClock.elapsedRealtime();
         log.start();
     }
@@ -195,8 +209,56 @@ public final class Engine {
         synchronized (state) {
             if (!listening || generation != currentGeneration) return;
             update = state.apply(line, !vehicleHeadlightKnown);
+            // First R, gear loss, unchanged reports and hazard-off may have no speech event.
+            if (update != null && (update.stockGearReport || update.hazardReport || update.powerReport)) {
+                boolean enteringReverse = update.stockGearReport && "R".equals(update.after.gear) && !rear.inReverse();
+                boolean pending = rear.observe(SystemClock.elapsedRealtime(), update);
+                if (enteringReverse) {
+                    main.post(() -> {
+                        if (!listening || generation != currentGeneration || !rear.inReverse()) return;
+                        for (Listener listener : listeners) {
+                            try { listener.onReverseEntered(); }
+                            catch (RuntimeException failure) { Log.w(TAG, "reverse listener failed", failure); }
+                        }
+                    });
+                }
+                if (pending) {
+                    main.removeCallbacks(confirmReverse);
+                    main.postDelayed(confirmReverse, RearAssist.SETTLE_MS);
+                }
+            }
         }
         dispatchUpdate(update, currentGeneration);
+    }
+
+    String rearObservation() {
+        return isRunning() ? rear.observation(SystemClock.elapsedRealtime())
+                : (listening ? status : "车辆日志监听已停止");
+    }
+
+    boolean inReverse() { return rear.inReverse(); }
+    void clearRearTarget() { rear.clearTarget(); }
+
+    boolean rearWarningCurrent() {
+        return isRunning() && rear.warningCurrent(SystemClock.elapsedRealtime());
+    }
+
+    // In-process input for a verified target provider only. No broadcast, log estimate
+    // or synthetic input is connected to this entry point in the production app.
+    void onRearTarget(RearProximity.Frame frame) {
+        int session = generation;
+        if (!isRunning()) return;
+        long now = SystemClock.elapsedRealtime();
+        RearProximity.Result result = rear.onTarget(now, frame,
+                preferences.getBoolean(RearAssist.DRIVE_PREF, true),
+                preferences.getBoolean(RearAssist.QUEUE_PREF, true));
+        if (result != RearProximity.Result.WARN) return;
+        main.post(() -> {
+            if (session != generation || !rearWarningCurrent()
+                    || SystemClock.elapsedRealtime() - now > RearProximity.FRESH_MS) return;
+            CarState.Snapshot current = state.snapshot();
+            emitVehicleUpdate(new CarState.Update(current, current, Events.get("rear_close")));
+        });
     }
 
     private void dispatchUpdate(CarState.Update update, int currentGeneration) {

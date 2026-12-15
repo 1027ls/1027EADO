@@ -20,6 +20,7 @@ import java.util.UUID;
 /** Client for the factory-installed iFlytek voice session on supported head units. */
 final class VehicleTextSpeech {
     interface Listener {
+        boolean canStart();
         void onStarted();
         void onFinished(boolean started);
     }
@@ -127,7 +128,8 @@ final class VehicleTextSpeech {
                     return;
                 }
                 request.session = binder;
-                if (!request.cancelled && call(binder, START, request) != 0) {
+                // Binding can outlast a short-lived alert. Recheck at the last possible point.
+                if (!request.cancelled && (!request.listener.canStart() || call(binder, START, request) != 0)) {
                     main.post(() -> finish(request, true));
                 }
             } catch (RemoteException | RuntimeException unavailable) {

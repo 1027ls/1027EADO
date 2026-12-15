@@ -15,6 +15,7 @@ public final class Events {
     public static final String G_LIGHT = "light";
     public static final String G_AC = "ac";
     public static final String G_SPEED = "speed";
+    public static final String G_REAR = "rear";
     public static final String G_CLOSURE = "closure";
 
     public static final class Event {
@@ -55,6 +56,7 @@ public final class Events {
         add("ac_temp", G_AC, "空调温度已更新", "温度已调。", "空调温度已经调整。");
         add("ac_fan", G_AC, "空调风量已更新", "风量已调。", "空调风量已经调整。");
         add("speed_warn", G_SPEED, "高德提示超速", "超速，请减速。", "请留意，当前车速偏快。");
+        add("rear_close", G_REAR, "后车过近", "后车过近。", "后车过近。");
         add("door_front_left_open", G_CLOSURE, "左前门未关", "左前门未关。", "左前车门还没关好。");
         add("door_front_right_open", G_CLOSURE, "右前门未关", "右前门未关。", "右前车门还没关好。");
         add("door_rear_left_open", G_CLOSURE, "左后门未关", "左后门未关。", "左后车门还没关好。");
@@ -76,6 +78,7 @@ public final class Events {
         if (G_LIGHT.equals(group)) return "灯光";
         if (G_AC.equals(group)) return "空调";
         if (G_SPEED.equals(group)) return "导航";
+        if (G_REAR.equals(group)) return "后车监测";
         if (G_CLOSURE.equals(group)) return "车门与车窗";
         return group == null ? "车辆" : group;
     }

@@ -79,6 +79,7 @@ public final class LauncherActivity extends Activity {
     private MusicRhythmView homeRhythm;
     private SteeringWheelController steering;
     private Engine carEngine;
+    private TextView rearObservation;
     private CarEventFlashView eventFlash;
     private ForegroundSpeedBadge speedBadge;
     private final CarEventVoice.PlaybackDucking vehicleVoiceDucking = new CarEventVoice.PlaybackDucking() {
@@ -109,6 +110,9 @@ public final class LauncherActivity extends Activity {
                     .getBoolean("car-event-cue-enabled", DesktopFullscreen.hasVehicleBar())) {
                 CarEventCue.play(LauncherActivity.this, event);
             }
+        }
+        @Override public void onReverseEntered() {
+            if (eventFlash != null) eventFlash.clear();
         }
         @Override public void onStatus(String status) { }
     };
@@ -149,6 +153,7 @@ public final class LauncherActivity extends Activity {
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             updateStatus();
+            if (rearObservation != null) setTextIfChanged(rearObservation, carEngine.rearObservation());
             if (resumed) main.postDelayed(this, 1000L - System.currentTimeMillis() % 1000L);
         }
     };
@@ -1149,6 +1154,7 @@ public final class LauncherActivity extends Activity {
                 addSetting(box, music.hasNotificationAccess() ? "音乐信息与控制 · 已连接" : "连接音乐信息与控制", () -> launchSettings(music.getNotificationAccessIntent()));
                 break;
             case CONTROLS:
+                addSetting(box, "后车监测与倒车双闪", this::showRearAssist);
                 addSetting(box, "方向盘按键", () -> SteeringWheelSettingsView.show(this, steering));
                 addSetting(box, AccessibilitySvc.enabled(this)
                         ? "导航与方向盘辅助 · 已开启" : "开启导航与方向盘辅助", () ->
@@ -1179,6 +1185,22 @@ public final class LauncherActivity extends Activity {
                 break;
         }
         showSettingsSheet(category.title, box, this::showSettings);
+    }
+
+    private void showRearAssist() {
+        LinearLayout box = column();
+        TextView source = text("后方测距未接入，开关仅保存提醒偏好", 14, MUTED);
+        source.setPadding(dp(8), dp(6), dp(8), dp(4));
+        box.addView(source);
+        addSettingsSwitch(box, "行驶中后车过近", RearAssist.DRIVE_PREF, true, carEngine::clearRearTarget);
+        addSettingsSwitch(box, "等红灯与低速跟车", RearAssist.QUEUE_PREF, true, carEngine::clearRearTarget);
+        TextView title = text("倒车双闪 · 只读模拟，不控制车灯", 15, CYAN);
+        title.setPadding(dp(8), dp(8), dp(8), dp(4));
+        box.addView(title);
+        rearObservation = text(carEngine.rearObservation(), 14, WHITE);
+        rearObservation.setPadding(dp(8), dp(4), dp(8), dp(8));
+        box.addView(rearObservation);
+        showSettingsSheet("后车监测与倒车双闪", box, () -> showSettingsCategory(SettingsCategory.CONTROLS));
     }
 
     private void addSettingsSwitch(LinearLayout box, String title, String key, boolean onByDefault, Runnable onChanged) {
@@ -1230,7 +1252,8 @@ public final class LauncherActivity extends Activity {
     }
 
     private void showEventSpeechPrompt(String text) {
-        if (!resumed || !hasWindowFocus() || eventFlash == null) return;
+        // A factory reversing image may leave the launcher focused under the camera.
+        if (!resumed || !hasWindowFocus() || eventFlash == null || carEngine.inReverse()) return;
         boolean aboveFloatingMap = floatingMap != null && pager != null && !pager.isPlayerVisible();
         eventFlash.show(text, night, aboveFloatingMap);
     }
@@ -1302,6 +1325,7 @@ public final class LauncherActivity extends Activity {
         }
     }
     private void clearSheetBindings() {
+        rearObservation = null;
         if (themeBindings.size() > permanentThemeBindings)
             themeBindings.subList(permanentThemeBindings, themeBindings.size()).clear();
     }
