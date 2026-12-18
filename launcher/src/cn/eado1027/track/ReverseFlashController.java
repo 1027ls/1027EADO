@@ -44,12 +44,16 @@ final class ReverseFlashController {
         }
 
         private State(State prev, String note, boolean working) {
+            this(prev, note, working, prev.enabled);
+        }
+
+        private State(State prev, String note, boolean working, boolean active) {
             ready = prev.ready;
             busy = working;
             needsClear = prev.needsClear;
             signedIn = prev.signedIn;
             authorized = prev.authorized;
-            enabled = prev.enabled;
+            enabled = active;
             account = prev.account;
             vehicles = prev.vehicles;
             selected = prev.selected;
@@ -230,8 +234,8 @@ final class ReverseFlashController {
         if (!state.enabled) return;
         gate.revoke();
         long id = ++generation;
-        state = new State(state, "正在暂停", true);
-        worker.execute(() -> pauseAndKeepGrant(id, "已暂停，恢复时无需重输控车码"));
+        state = new State(state, "正在关闭联动", true, false);
+        worker.execute(() -> pauseAndKeepGrant(id, "已关闭，重新开启无需重输控车码"));
     }
 
     private void pauseAndKeepGrant(long id, String note) {
@@ -263,7 +267,7 @@ final class ReverseFlashController {
     private synchronized void revoke(boolean logout) {
         gate.revoke();
         long id = ++generation;
-        state = new State(state, logout ? "正在退出登录" : "正在关闭", true);
+        state = new State(state, logout ? "正在退出登录" : "正在关闭", true, false);
         worker.execute(() -> {
             if (logout) clear(id, "已退出车机登录");
             else removePin(id, "已清除本机闪灯授权");
@@ -308,14 +312,19 @@ final class ReverseFlashController {
                 if (!new State(s, true, false, false, "").enabled) throw new ReverseFlashApi.Cancelled();
                 if (ReverseFlashApi.refresh(s, false, ticket)) vault().write(s.toString());
                 ReverseFlashApi.flash(s, ticket);
+                android.util.Log.i("EadoReverse", "服务已受理");
                 result = "闪灯请求已受理，实际灯光以车辆为准";
             } catch (ReverseFlashApi.Expired expired) {
+                android.util.Log.i("EadoReverse", "登录已过期");
                 clear(id, expired.getMessage());
                 return;
             } catch (ReverseFlashApi.Rejected denied) {
+                android.util.Log.i("EadoReverse", "服务拒绝，暂停联动");
                 pauseAndKeepGrant(id, denied.getMessage() + "，已暂停联动，请核对授权");
                 return;
             } catch (Exception error) {
+                android.util.Log.i("EadoReverse", ticket != null && ticket.attempted()
+                        ? "结果未知，未重发" : "未发出 " + error.getClass().getSimpleName());
                 result = ticket != null && ticket.attempted() ? "闪灯结果未知，未重发" :
                         error instanceof ReverseFlashApi.Failure ? error.getMessage() : "网络或授权不可用，本次已跳过";
             } finally {

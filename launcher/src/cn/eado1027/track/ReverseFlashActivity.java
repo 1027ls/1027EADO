@@ -31,11 +31,11 @@ public final class ReverseFlashActivity extends Activity {
     private ReverseFlashController controller;
     private ReverseFlashController.State shown;
     private LinearLayout about, loginForm, accountForm, choices;
-    private TextView status, message, formTitle, vehicle;
+    private TextView status, message, formTitle, vehicle, latestShift;
     private EditText phone, code, pin;
     private Button send, login, enable, disable, reload, logout;
     private boolean night, phoneMode;
-    private Button toggle;
+    private ReverseFlashSwitch toggle;
     private int selected = -1, seconds = -1;
 
     @Override protected void attachBaseContext(Context base) {
@@ -87,13 +87,20 @@ public final class ReverseFlashActivity extends Activity {
         scroll.addView(body);
         page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
 
-        status = label("", 23, true);
+        if (DesktopStartupController.vehicleProfile()) {
+            toggle = new ReverseFlashSwitch(this);
+            palette.add(() -> toggle.setTextColor(CockpitTheme.foreground(night)));
+            about.addView(toggle, row(0));
+        }
+        status = label("", 20, true);
         about.addView(status);
         if (phoneMode) {
             about.addView(label("请在车机上首次授权。以后挂入 R 挡时，车机自动请求闪灯。", 17, false), row(12));
         } else {
+            latestShift = label("", 17, false);
+            about.addView(latestShift, row(10));
             about.addView(label("挂入 R 挡且确认双闪已关时，自动请求闪灯一次。两次请求至少间隔 30 秒。", 17, false), row(16));
-            about.addView(label("首次授权后，车机加密保存控车码。重启或暂停后恢复联动无需重输。清除授权或退出登录会删除控车码。", 17, false), row(12));
+            about.addView(label("关闭开关保留本机授权。清除授权或退出登录会删除控车码。", 17, false), row(12));
             about.addView(label("网络可能延迟。已发出的闪灯请求无法撤回，退出倒挡后也可能执行。", 17, false), row(12));
         }
         formTitle = label("", 22, true);
@@ -138,12 +145,6 @@ public final class ReverseFlashActivity extends Activity {
         accountForm.addView(pin, row(16));
         enable = button("授权并开启自动闪灯", true, this::submitEnable);
         accountForm.addView(enable, row(14));
-        toggle = button("暂停联动", true, () -> {
-            if (controller.state() != shown || !shown.authorized) return;
-            if (shown.enabled) controller.pause(); else controller.resume();
-            render();
-        });
-        accountForm.addView(toggle, row(14));
         disable = button("清除闪灯授权", false, () -> { pin.setText(""); controller.disable(); render(); });
         accountForm.addView(disable, row(16));
         form.addView(accountForm);
@@ -197,6 +198,10 @@ public final class ReverseFlashActivity extends Activity {
     }
 
     private void render() {
+        if (latestShift != null) {
+            String detail = Engine.get(this).reverseStatus();
+            if (!detail.contentEquals(latestShift.getText())) latestShift.setText(detail);
+        }
         ReverseFlashController.State s = controller.state();
         boolean nextNight = isNight(), recolor = night != nextNight;
         if (recolor) { night = nextNight; palette.forEach(Runnable::run); }
@@ -223,7 +228,7 @@ public final class ReverseFlashActivity extends Activity {
         visible(about, s.ready || s.busy || s.needsClear);
         status.setText(phoneMode ? "倒挡自动闪灯" :
                 !DesktopStartupController.vehicleProfile() ? "当前设备不支持自动触发" :
-                s.enabled ? "联动已开启" : s.authorized ? "已授权 · 联动暂停" : "未授权");
+                s.enabled ? "联动已开启" : s.authorized ? "联动已关闭 · 保留授权" : "请先完成首次授权");
         status.setTextColor(CockpitTheme.accent(night));
         logout.setText(s.needsClear ? "清除登录信息" : "退出登录");
         visible(logout, s.signedIn || s.needsClear);
@@ -236,9 +241,7 @@ public final class ReverseFlashActivity extends Activity {
         active(reload, !s.busy);
         visible(reload, signedIn && !s.authorized && s.vehicles.length == 0);
         visible(disable, s.authorized);
-        visible(toggle, s.authorized && DesktopStartupController.vehicleProfile());
-        toggle.setText(s.enabled ? "暂停联动" : "恢复联动");
-        active(toggle, !s.busy || s.enabled);
+        if (toggle != null) toggle.refresh();
         visible(pin, canChoose);
         visible(enable, canChoose);
         boolean multiple = canChoose && s.vehicles.length > 1;

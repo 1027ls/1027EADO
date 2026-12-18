@@ -24,7 +24,80 @@ public final class RearAssistTest {
         new RearAssistTest().normalization();
         new RearAssistTest().untrustedReports();
         new RearAssistTest().invalidNativeRecords();
-        System.out.println("RearAssistTest: 15 replay groups passed");
+        new RearAssistTest().propertyStore();
+        new RearAssistTest().liveSwitch();
+        new RearAssistTest().lateRead();
+        System.out.println("RearAssistTest: 18 replay groups passed");
+    }
+
+    private void propertyStore() {
+        line(0, "Current_PowerStatus:ON");
+        line(10, gear("P"));
+        String raw = "         1700000000.000 I/VehPropStore#2.4.0801( root:  441): R: "
+                + "prop: 0x2940341b,Value new:0x0(0), old:0x1(1), aredId:0x0(0)";
+        receive(20, raw.replace("aredId:0x0(0)", "aredId:0x1(1)"), 0);
+        check(rear.switchUnknown(), "marker lamps must not seed the hazard switch");
+        receive(30, raw.replace("root:", "2000:"), 0);
+        check(!line(40, gear("R")), "shell not trusted");
+        line(50, gear("P"));
+        receive(60, raw, 1);
+        check(line(100, gear("R")) && confirm(550), "native store area zero");
+        line(600, gear("P"));
+        receive(610, raw.replace("root:", "10023:"), 0);
+        check(!line(620, gear("R")), "application log cannot authorize");
+    }
+
+    // Relative intervals of a P -> UNAVAILABLE -> R transition on the 2023 head unit.
+    private RearAssist.Shift realEntry() {
+        rear.reset();
+        state.resetSession();
+        String prefix = "         1700000000.000 I/DefHal#2.4.0801( root:  441): R: Current_";
+        receive(0, prefix + "PowerStatus:ON", 0);
+        receive(1444, prefix + "Gear:P", 0);
+        receive(2012, prefix + "PowerStatus:ON", 0);
+        receive(3466, prefix + "Gear:UNAVAILABLE", 0);
+        receive(4088, prefix + "PowerStatus:ON", 0);
+        RearAssist.Report input = RearAssist.Report.parse(prefix + "Gear:R", WALL);
+        check(rear.observe(4094, state.apply(input.brief), input, true), "request a live sample");
+        return rear.pending();
+    }
+
+    private void liveSwitch() {
+        int id = RearAssist.BODY_LIGHT_STATUS;
+        check(RearAssist.switchValue(id, 1, 0, 0, 50, 51) == null, "nonzero area");
+        check(RearAssist.switchValue(id + 1, 0, 0, 0, 50, 51) == null, "other property");
+        check(RearAssist.switchValue(id, 0, 1, 0, 50, 51) == null, "unavailable");
+        check(RearAssist.switchValue(id, 0, 0, 0, 0, 51) == null, "uninitialized");
+        check(RearAssist.switchValue(id, 0, 0, 0, 52, 51) == null, "future sample");
+        for (Object v : new Object[] {null, false, "0", -1, 2})
+            check(RearAssist.switchValue(id, 0, 0, v, 50, 51) == null, "invalid type/value");
+        RearAssist.Shift entry = realEntry();
+        check(!rear.confirm(4543, entry, false), "settle for 450 ms");
+        check(rear.confirm(4590, entry, RearAssist.switchValue(id, 0, 0, 0, 50, 51))
+                && rear.valid(4600, entry), "live off, no prior switch log");
+        check(!rear.confirm(4610, entry, false), "no duplicate confirmation");
+        line(4700, gear("P"));
+        check(!line(4800, gear("R")), "a second entry needs a separate read");
+        entry = realEntry();
+        check(!rear.confirm(4590, entry, RearAssist.switchValue(id, 0, 0, 1, 50, 51))
+                && rear.lastTrial() == Trial.ALREADY_ON, "do not touch active hazards");
+        entry = realEntry();
+        check(!rear.confirm(4590, entry, null) && !rear.valid(4610, entry), "no value is not off");
+    }
+
+    private void lateRead() {
+        RearAssist.Shift entry = realEntry();
+        line(4550, lights(1));
+        line(4560, lights(0));
+        check(!rear.confirm(4600, entry, false), "manual press while reading");
+        entry = realEntry();
+        line(4550, gear("P"));
+        check(!rear.confirm(4600, entry, false), "exited before read finished");
+        entry = realEntry();
+        check(!rear.confirm(6095, entry, false), "slow read outside shift window");
+        entry = realEntry();
+        line(4550, "Current_PowerStatus:OFF");
+        check(!rear.confirm(4600, entry, false), "power changed");
     }
 
     private static final long WALL = 1700000000000L;

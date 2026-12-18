@@ -80,6 +80,7 @@ public final class LauncherActivity extends Activity {
     private SteeringWheelController steering;
     private Engine carEngine;
     private TextView rearObservation;
+    private ReverseFlashSwitch reverseFlashSwitch;
     private CarEventFlashView eventFlash;
     private ForegroundSpeedBadge speedBadge;
     private final CarEventVoice.PlaybackDucking vehicleVoiceDucking = new CarEventVoice.PlaybackDucking() {
@@ -154,6 +155,7 @@ public final class LauncherActivity extends Activity {
         @Override public void run() {
             updateStatus();
             if (rearObservation != null) setTextIfChanged(rearObservation, carEngine.rearObservation());
+            if (reverseFlashSwitch != null) reverseFlashSwitch.refresh();
             if (resumed) main.postDelayed(this, 1000L - System.currentTimeMillis() % 1000L);
         }
     };
@@ -1189,6 +1191,14 @@ public final class LauncherActivity extends Activity {
 
     private void showRearAssist() {
         LinearLayout box = column();
+        if (DesktopStartupController.vehicleProfile()) {
+            ReverseFlashSwitch control = new ReverseFlashSwitch(this);
+            control.setTextColor(WHITE);
+            control.setPadding(dp(8), 0, dp(8), 0);
+            themeBindings.add(() -> control.setTextColor(WHITE));
+            box.addView(control, new LinearLayout.LayoutParams(-1, -2));
+            reverseFlashSwitch = control;
+        }
         if (Build.VERSION.SDK_INT >= 24) {
             addSetting(box, "车机登录与倒挡闪灯  ›", () ->
                     startActivity(new Intent(this, ReverseFlashActivity.class)));
@@ -1329,6 +1339,7 @@ public final class LauncherActivity extends Activity {
     }
     private void clearSheetBindings() {
         rearObservation = null;
+        reverseFlashSwitch = null;
         if (themeBindings.size() > permanentThemeBindings)
             themeBindings.subList(permanentThemeBindings, themeBindings.size()).clear();
     }
