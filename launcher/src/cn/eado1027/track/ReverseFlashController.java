@@ -16,7 +16,7 @@ final class ReverseFlashController {
     private interface Work { String run(JSONObject session) throws Exception; }
 
     static final class State {
-        final boolean ready, busy, signedIn, enabled, needsClear;
+        final boolean ready, busy, signedIn, authorized, enabled, needsClear;
         final String account, message;
         final String[] vehicles;
         final int selected;
@@ -39,7 +39,8 @@ final class ReverseFlashController {
                     match = i;
             }
             selected = match < 0 && vehicles.length == 1 ? 0 : match;
-            enabled = match >= 0 && s.optString("pin", "").matches("[0-9]{4,12}");
+            authorized = ReverseFlashGate.hasGrant(signedIn, match, signedIn ? s.optString("pin", "") : "");
+            enabled = authorized && !s.optBoolean("paused", false);
         }
 
         private State(State prev, String note, boolean working) {
@@ -47,6 +48,7 @@ final class ReverseFlashController {
             busy = working;
             needsClear = prev.needsClear;
             signedIn = prev.signedIn;
+            authorized = prev.authorized;
             enabled = prev.enabled;
             account = prev.account;
             vehicles = prev.vehicles;
@@ -152,7 +154,7 @@ final class ReverseFlashController {
     }
 
     void reloadCars() {
-        if (state.signedIn && !state.enabled) run("正在确认绑定车辆", this::loadVehicles);
+        if (state.signedIn && !state.authorized) run("正在确认绑定车辆", this::loadVehicles);
     }
 
     private JSONArray readCars(JSONObject s) throws Exception {
@@ -173,13 +175,14 @@ final class ReverseFlashController {
         s.put("cars", cars);
         s.remove("car");
         s.remove("pin");
+        s.remove("paused");
         vault().write(s.toString());
         return cars.length() == 0 ? "当前账号没有绑定车辆" : "";
     }
 
     void enable(int index, String pin) {
         State current = state;
-        if (!current.signedIn || current.enabled) return;
+        if (!DesktopStartupController.vehicleProfile() || !current.signedIn || current.authorized) return;
         run("正在核对车辆", s -> {
             if (index < 0 || index >= current.vehicles.length) return "请先确认绑定车辆";
             if (!pin.matches("[0-9]{4,12}")) return "请输入 4 至 12 位数字控车 PIN";
@@ -196,16 +199,57 @@ final class ReverseFlashController {
                 vault().write(s.toString());
                 return "车辆绑定已变化，请重新确认";
             }
-            s.put("car", choice).put("pin", pin);
+            s.put("car", choice).put("pin", pin).remove("paused");
             vault().write(s.toString());
-            return "已开启，首次请求时由车辆服务校验 PIN";
+            return "已开启，首次请求时由车辆服务校验控车码";
         });
+    }
+
+    /** Resume only the same authorized vehicle. No command is issued by either setting. */
+    synchronized void resume() {
+        if (!DesktopStartupController.vehicleProfile() || !state.authorized || state.enabled) return;
+        run("正在核对原授权车辆", s -> {
+            String choice = s.getString("car");
+            JSONArray cars = readCars(s);
+            boolean stillBound = false;
+            for (int i = 0; i < cars.length(); i++) {
+                if (choice.equals(cars.getJSONObject(i).getString("id"))) stillBound = true;
+            }
+            s.put("cars", cars);
+            if (!stillBound || choice.isEmpty()) {
+                s.remove("car");
+                s.remove("pin");
+            }
+            s.remove("paused");
+            vault().write(s.toString());
+            return stillBound ? "联动已恢复" : "车辆绑定已变化，原授权已清除";
+        });
+    }
+
+    synchronized void pause() {
+        if (!state.enabled) return;
+        gate.revoke();
+        long id = ++generation;
+        state = new State(state, "正在暂停", true);
+        worker.execute(() -> pauseAndKeepGrant(id, "已暂停，恢复时无需重输控车码"));
+    }
+
+    private void pauseAndKeepGrant(long id, String note) {
+        try {
+            JSONObject s = read();
+            s.put("paused", true);
+            vault().write(s.toString());
+            restore(id, note);
+        } catch (Exception e) {
+            removePin(id, "暂停状态保存失败，已清除授权");
+        }
     }
 
     private void removePin(long id, String note) {
         try {
             JSONObject s = read();
             s.remove("pin");
+            s.remove("paused");
             vault().write(s.toString());
             restore(id, note);
         } catch (Exception e) {
@@ -222,7 +266,7 @@ final class ReverseFlashController {
         state = new State(state, logout ? "正在退出登录" : "正在关闭", true);
         worker.execute(() -> {
             if (logout) clear(id, "已退出车机登录");
-            else removePin(id, "已关闭并清除控车 PIN");
+            else removePin(id, "已清除本机闪灯授权");
         });
     }
 
@@ -241,69 +285,6 @@ final class ReverseFlashController {
             if (caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return n;
         } catch (RuntimeException ignored) { }
         return null;
-    }
-
-    int flashSeconds() { return gate.waitSeconds(SystemClock.elapsedRealtime()); }
-
-    /** A single confirmation from the foreground phone UI. No gear event and no saved PIN. */
-    synchronized void testFlash(State expected, int index, String pin, Guard foreground) {
-        if (!ReverseFlashProfile.ENABLED || expected != state || !state.ready || state.needsClear
-                || state.busy || foreground == null || !foreground.valid()
-                || !ReverseFlashGate.permitsManual(DesktopStartupController.vehicleProfile(),
-                        state.signedIn, state.enabled, index, state.vehicles.length, pin)) return;
-        if (flashSeconds() > 0) {
-            state = new State(state, "刚刚已发过闪灯请求，请稍后再试", false);
-            return;
-        }
-        final long confirmed = SystemClock.elapsedRealtime();
-        final long owner = generation + 1;
-        run("正在核对车辆并请求闪灯…", s -> {
-            Network network = activeNetwork();
-            if (network == null) return "未联网，未发送闪灯请求";
-            ReverseFlashGate.Ticket ticket = gate.begin(SystemClock.elapsedRealtime(), true,
-                    () -> generation == owner && foreground.valid()
-                            && network.equals(activeNetwork())
-                            && SystemClock.elapsedRealtime() - confirmed < 12_000L);
-            if (ticket == null) return "本次确认已失效，未发送闪灯请求";
-            try {
-                JSONObject selected = s.getJSONArray("cars").getJSONObject(index);
-                String car = selected.getString("id");
-                if (car.isEmpty() || !expected.account.equals(s.getString("account"))
-                        || !expected.vehicles[index].equals(selected.getString("label")))
-                    return "账号或车辆已变化，请重新确认";
-                JSONArray verified = readCars(s);
-                boolean matches = false;
-                for (int i = 0; i < verified.length(); i++) {
-                    JSONObject item = verified.getJSONObject(i);
-                    if (car.equals(item.getString("id"))
-                            && expected.vehicles[index].equals(item.getString("label"))) matches = true;
-                }
-                if (!matches) {
-                    s.put("cars", verified);
-                    s.remove("car");
-                    s.remove("pin");
-                    vault().write(s.toString());
-                    return "绑定车辆已变化，未发送闪灯请求";
-                }
-                // Never put the one-use PIN into the persisted session, including on token refresh.
-                JSONObject request = new JSONObject().put("token", s.getString("token"))
-                        .put("car", car).put("pin", pin);
-                try {
-                    ReverseFlashApi.flash(request, ticket);
-                    return "长安已受理，请观察实车是否闪灯";
-                } finally {
-                    request.remove("pin");
-                }
-            } catch (ReverseFlashApi.Expired | ReverseFlashApi.Rejected known) {
-                throw known;
-            } catch (Exception failure) {
-                if (ticket.attempted()) return "发送结果未知，未重发，请查看实车";
-                if (failure instanceof ReverseFlashApi.Failure) throw failure;
-                return "核对车辆或连接失败，未发送闪灯请求";
-            } finally {
-                ticket.finish();
-            }
-        });
     }
 
     /** Only called from Engine for an observed shift. No exported intent, voice or timer trigger. */
@@ -332,7 +313,7 @@ final class ReverseFlashController {
                 clear(id, expired.getMessage());
                 return;
             } catch (ReverseFlashApi.Rejected denied) {
-                removePin(id, denied.getMessage() + "，已暂停联动，请核对授权");
+                pauseAndKeepGrant(id, denied.getMessage() + "，已暂停联动，请核对授权");
                 return;
             } catch (Exception error) {
                 result = ticket != null && ticket.attempted() ? "闪灯结果未知，未重发" :

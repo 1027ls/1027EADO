@@ -14,11 +14,9 @@ final class ReverseFlashGate {
         return (int) ((Math.max(0L, COOLDOWN_MS - (now - lastWrite)) + 999L) / 1000L);
     }
 
-    // A foreground user action on a phone is independent of an OEM gear observation.
-    static boolean permitsManual(boolean vehicle, boolean signedIn, boolean automatic,
-                                 int index, int count, String pin) {
-        return !vehicle && signedIn && !automatic && index >= 0 && index < count
-                && pin != null && pin.matches("[0-9]{4,12}");
+    /** Local authorization is scoped to a bound vehicle. Pausing must not erase consent. */
+    static boolean hasGrant(boolean signedIn, int boundIndex, String pin) {
+        return signedIn && boundIndex >= 0 && pin != null && pin.matches("[0-9]{4,12}");
     }
 
     synchronized Ticket begin(long now, boolean enabled, Condition current) {

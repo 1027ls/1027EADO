@@ -23,9 +23,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.concurrent.atomic.AtomicBoolean;
 
-/** The phone has an explicit one-shot action. Only the head unit can enable automation. */
+/** A phone may sign in. Only an adapted head unit may enroll an automatic flash. */
 public final class ReverseFlashActivity extends Activity {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ArrayList<Runnable> palette = new ArrayList<>();
@@ -36,10 +35,7 @@ public final class ReverseFlashActivity extends Activity {
     private EditText phone, code, pin;
     private Button send, login, enable, disable, reload, logout;
     private boolean night, phoneMode;
-    private Button simulate;
-    private int cooldown = -1;
-    private android.app.AlertDialog confirmation;
-    private AtomicBoolean foreground;
+    private Button toggle;
     private int selected = -1, seconds = -1;
 
     @Override protected void attachBaseContext(Context base) {
@@ -68,7 +64,7 @@ public final class ReverseFlashActivity extends Activity {
 
         LinearLayout bar = layout(true);
         bar.addView(button("‹  返回", false, this::finish));
-        TextView heading = label(phoneMode ? "倒挡闪灯测试" : "倒挡自动闪灯", 24, true);
+        TextView heading = label(phoneMode ? "车机登录" : "倒挡自动闪灯", 24, true);
         heading.setPadding(dp(20), 0, dp(6), 0);
         bar.addView(heading, weight(1));
         logout = button("退出登录", false, () -> { clearInputs(); controller.logout(); render(); });
@@ -94,11 +90,10 @@ public final class ReverseFlashActivity extends Activity {
         status = label("", 23, true);
         about.addView(status);
         if (phoneMode) {
-            about.addView(label("只模拟挂挡动作，确认后会向实车发送一次闪灯请求。", 17, false), row(12));
-            about.addView(label("请在车辆停稳、处于 P 挡且双闪关闭时测试。手机不保存控车码。", 16, false), row(10));
+            about.addView(label("请在车机上首次授权。以后挂入 R 挡时，车机自动请求闪灯。", 17, false), row(12));
         } else {
             about.addView(label("挂入 R 挡且确认双闪已关时，自动请求闪灯一次。两次请求至少间隔 30 秒。", 17, false), row(16));
-            about.addView(label("首次开启时输入控车码，本机加密保存。之后自动调用，关闭或退出登录时清除。", 17, false), row(12));
+            about.addView(label("首次授权后，车机加密保存控车码。重启或暂停后恢复联动无需重输。清除授权或退出登录会删除控车码。", 17, false), row(12));
             about.addView(label("网络可能延迟。已发出的闪灯请求无法撤回，退出倒挡后也可能执行。", 17, false), row(12));
         }
         formTitle = label("", 22, true);
@@ -139,70 +134,23 @@ public final class ReverseFlashActivity extends Activity {
         accountForm.addView(choices);
         reload = button("重新获取车辆", false, () -> { controller.reloadCars(); render(); });
         accountForm.addView(reload, row(12));
-        simulate = button("模拟倒挡 · 实车闪灯", true, this::confirmTest);
-        simulate.setFilterTouchesWhenObscured(true);
-        accountForm.addView(simulate, row(14));
-        pin = field("控车 PIN（4 至 12 位数字）", 12, true);
+        pin = field("首次授权 · 控车码", 12, true);
         accountForm.addView(pin, row(16));
-        enable = button("保存 PIN 并开启", true, this::submitEnable);
+        enable = button("授权并开启自动闪灯", true, this::submitEnable);
         accountForm.addView(enable, row(14));
-        disable = button("关闭并清除 PIN", true, () -> { pin.setText(""); controller.disable(); render(); });
+        toggle = button("暂停联动", true, () -> {
+            if (controller.state() != shown || !shown.authorized) return;
+            if (shown.enabled) controller.pause(); else controller.resume();
+            render();
+        });
+        accountForm.addView(toggle, row(14));
+        disable = button("清除闪灯授权", false, () -> { pin.setText(""); controller.disable(); render(); });
         accountForm.addView(disable, row(16));
         form.addView(accountForm);
         setContentView(page);
         page.requestFocus();
         palette.forEach(Runnable::run);
         render();
-    }
-
-    private void confirmTest() {
-        final ReverseFlashController.State current = controller.state();
-        final int choice = selected;
-        final AtomicBoolean session = foreground;
-        if (!phoneMode || session == null || !session.get() || confirmation != null
-                || current != shown || current.busy || !current.signedIn || current.enabled
-                || choice < 0 || choice >= current.vehicles.length || controller.flashSeconds() > 0) return;
-        final EditText once = new EditText(this);
-        once.setHint("本次控车码");
-        once.setSingleLine(true);
-        once.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        once.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI
-                | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
-        once.setSaveEnabled(false);
-        once.setSaveFromParentEnabled(false);
-        if (Build.VERSION.SDK_INT >= 26) once.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        once.setFilters(new InputFilter[]{new InputFilter.LengthFilter(12)});
-        once.setFilterTouchesWhenObscured(true);
-        LinearLayout box = layout(false);
-        box.setPadding(dp(22), dp(4), dp(22), 0);
-        box.addView(once, row(0));
-        final android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this,
-                night ? android.R.style.Theme_Material_Dialog_Alert : android.R.style.Theme_Material_Light_Dialog_Alert)
-                .setTitle("确认让实车闪灯一次？")
-                .setMessage(current.vehicles[choice] + "\n请确认车辆已停好，处于 P 挡且双闪已关。")
-                .setView(box).setNegativeButton("取消", null).setPositiveButton("确认实车闪灯", null).create();
-        confirmation = dialog;
-        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        dialog.setOnDismissListener(d -> {
-            once.setText("");
-            if (confirmation == dialog) confirmation = null;
-        });
-        dialog.setOnShowListener(d -> {
-            Button submit = dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE);
-            submit.setFilterTouchesWhenObscured(true);
-            submit.setOnClickListener(v -> {
-                if (!session.get() || current != controller.state() || selected != choice
-                        || dialog != confirmation) { dialog.dismiss(); return; }
-                String value = once.getText().toString();
-                if (!value.matches("[0-9]{4,12}")) { once.setError("请输入 4 至 12 位数字控车码"); return; }
-                submit.setEnabled(false);
-                once.setText("");
-                dialog.dismiss();
-                controller.testFlash(current, choice, value, session::get);
-                render();
-            });
-        });
-        dialog.show();
     }
 
     private void submitLogin() {
@@ -217,10 +165,10 @@ public final class ReverseFlashActivity extends Activity {
 
     private void submitEnable() {
         ReverseFlashController.State current = controller.state();
-        if (current != shown || current.busy || current.enabled || !current.signedIn
+        if (current != shown || current.busy || current.authorized || !current.signedIn
                 || selected < 0 || selected >= current.vehicles.length) { render(); return; }
         String value = pin.getText().toString();
-        if (!value.matches("[0-9]{4,12}")) { warn("请输入 4 至 12 位数字控车 PIN"); return; }
+        if (!value.matches("[0-9]{4,12}")) { warn("请输入 4 至 12 位数字控车码"); return; }
         hideKeyboard();
         pin.setText("");
         controller.enable(selected, value);
@@ -234,14 +182,11 @@ public final class ReverseFlashActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         if (controller == null) return;
-        foreground = new AtomicBoolean(true);
         DesktopFullscreen.setVehicleBarHidden(this, true);
         poll.run();
     }
 
     @Override protected void onPause() {
-        if (foreground != null) foreground.set(false);
-        if (confirmation != null) confirmation.dismiss();
         main.removeCallbacks(poll);
         if (controller != null) {
             pin.setText("");
@@ -261,12 +206,6 @@ public final class ReverseFlashActivity extends Activity {
             send.setText(seconds > 0 ? seconds + " 秒后重发" : "获取验证码");
             active(send, !s.busy && seconds <= 0);
         }
-        int left = phoneMode ? controller.flashSeconds() : 0;
-        if (cooldown != left || s != shown) {
-            cooldown = left;
-            simulate.setText(left > 0 ? left + " 秒后可再次测试" : "模拟倒挡 · 实车闪灯");
-            active(simulate, !s.busy && selected >= 0 && cooldown == 0);
-        }
         if (s == shown && !recolor) return;
         boolean different = shown == null || shown.signedIn != s.signedIn
                 || !java.util.Objects.equals(shown.account, s.account)
@@ -275,33 +214,35 @@ public final class ReverseFlashActivity extends Activity {
             clearInputs();
             selected = s.vehicles.length == 1 ? 0 : -1;
         }
-        if (s.enabled) selected = s.selected;
-        else if (shown != null && shown.enabled) selected = s.vehicles.length == 1 ? 0 : -1;
+        if (s.authorized) selected = s.selected;
+        else if (shown != null && shown.authorized) selected = s.vehicles.length == 1 ? 0 : -1;
         shown = s;
         boolean signedIn = s.ready && s.signedIn && !s.needsClear;
-        boolean canChoose = signedIn && !s.enabled && s.vehicles.length > 0
-                && (DesktopStartupController.vehicleProfile() || phoneMode);
+        boolean canChoose = signedIn && !s.authorized && s.vehicles.length > 0
+                && DesktopStartupController.vehicleProfile();
         visible(about, s.ready || s.busy || s.needsClear);
-        status.setText(phoneMode ? "手机单次测试" :
+        status.setText(phoneMode ? "倒挡自动闪灯" :
                 !DesktopStartupController.vehicleProfile() ? "当前设备不支持自动触发" :
-                s.enabled ? "已开启" : "未开启");
+                s.enabled ? "联动已开启" : s.authorized ? "已授权 · 联动暂停" : "未授权");
         status.setTextColor(CockpitTheme.accent(night));
         logout.setText(s.needsClear ? "清除登录信息" : "退出登录");
         visible(logout, s.signedIn || s.needsClear);
         formTitle.setText(s.needsClear ? "登录信息异常" : signedIn ? "长安账号  " + s.account : "长安账号");
         visible(loginForm, s.ready && !s.signedIn && !s.needsClear);
-        visible(accountForm, signedIn || s.enabled);
+        visible(accountForm, signedIn);
         active(phone, !s.busy);
         active(code, !s.busy);
         active(login, !s.busy);
         active(reload, !s.busy);
-        visible(reload, signedIn && !s.enabled && s.vehicles.length == 0);
-        visible(disable, s.enabled);
-        visible(simulate, phoneMode && canChoose);
-        visible(pin, !phoneMode && canChoose);
-        visible(enable, !phoneMode && canChoose);
+        visible(reload, signedIn && !s.authorized && s.vehicles.length == 0);
+        visible(disable, s.authorized);
+        visible(toggle, s.authorized && DesktopStartupController.vehicleProfile());
+        toggle.setText(s.enabled ? "暂停联动" : "恢复联动");
+        active(toggle, !s.busy || s.enabled);
+        visible(pin, canChoose);
+        visible(enable, canChoose);
         boolean multiple = canChoose && s.vehicles.length > 1;
-        vehicle.setText(multiple ? "请选择本车" : selected >= 0 && selected < s.vehicles.length
+        vehicle.setText(multiple ? "请选择本车" : phoneMode && s.vehicles.length > 1 ? "已绑定 " + s.vehicles.length + " 辆车" : selected >= 0 && selected < s.vehicles.length
                 ? s.vehicles[selected] : s.busy ? "正在获取车辆…" : "暂无可选车辆");
         choices.removeAllViews();
         if (multiple) for (int i = 0; i < s.vehicles.length; i++) {
@@ -325,7 +266,6 @@ public final class ReverseFlashActivity extends Activity {
             choice.setText((selected == i ? "✓  " : "") + shown.vehicles[i]);
             style(choice, selected == i);
         }
-        active(simulate, !shown.busy && selected >= 0 && cooldown == 0);
         active(pin, !shown.busy && selected >= 0);
         active(enable, !shown.busy && selected >= 0);
     }
