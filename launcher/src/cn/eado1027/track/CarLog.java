@@ -31,6 +31,7 @@ public final class CarLog {
     private final Listener listener;
     private final Object lock = new Object();
     private volatile Thread reader;
+    private volatile boolean briefOnly;
     private Process process;
 
     public CarLog(Context context, Listener listener) {
@@ -86,9 +87,14 @@ public final class CarLog {
             }
             String since = new SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US).format(new Date());
             // Fixed command arguments: do not accept package/UI text as a shell command.
-            child = new ProcessBuilder("/system/bin/logcat", "-b", "main", "-b", "system",
-                    "-v", "brief", "-T", since, "--regex=" + VEHICLE_REGEX)
-                    .redirectErrorStream(true).start();
+            // Keep one reader. The epoch and uid modifiers are checked before a reverse
+            // request. Vendor readers without them still feed the original display/voice path.
+            ProcessBuilder command = new ProcessBuilder("/system/bin/logcat", "-b", "main", "-b", "system",
+                    "-T", since, "--regex=" + VEHICLE_REGEX);
+            if (briefOnly) java.util.Collections.addAll(command.command(), "-v", "brief");
+            else java.util.Collections.addAll(command.command(), "-v", "time", "-v", "epoch",
+                    "-v", "uid", "-v", "printable");
+            child = command.redirectErrorStream(true).start();
             synchronized (lock) {
                 if (reader != worker) return;
                 process = child;
@@ -98,6 +104,12 @@ public final class CarLog {
             String line;
             while (reader == worker && (line = input.readLine()) != null) {
                 if (line.length() > 16384) continue;
+                if (!briefOnly && (line.startsWith("Invalid parameter ") && line.contains("to -v")
+                        || line.startsWith("logcat:") && (line.contains("format") || line.contains("-v")))) {
+                    briefOnly = true;
+                    failure = "原厂日志来源不可用，切回只读监听";
+                    break;
+                }
                 String error = logcatError(line);
                 if (error != null) {
                     failure = error;

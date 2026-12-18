@@ -19,10 +19,26 @@ public final class RearAssistTest {
         new RearAssistTest().cancelOnSignalLoss();
         new RearAssistTest().lostSignals();
         new RearAssistTest().unknownSwitch();
-        System.out.println("RearAssistTest: 10 replay groups passed");
+        new RearAssistTest().shiftIsolation();
+        new RearAssistTest().guardExpiry();
+        new RearAssistTest().normalization();
+        new RearAssistTest().untrustedReports();
+        new RearAssistTest().invalidNativeRecords();
+        System.out.println("RearAssistTest: 15 replay groups passed");
     }
 
-    private boolean line(long time, String value) { return rear.observe(time, state.apply(value)); }
+    private static final long WALL = 1700000000000L;
+    private static String source(String value) {
+        if (value.startsWith("Current_PowerStatus:")) value = "I/DefHal: R: " + value;
+        return "         1700000000.000 " + value.replace("I/DefHal:", "I/DefHal  ( 521):")
+                .replace("( 521):", "( 1000:  521):");
+    }
+    private boolean line(long time, String value) { return receive(time, source(value), 0); }
+    private boolean receive(long time, String raw, int age) {
+        RearAssist.Report report = RearAssist.Report.parse(raw, WALL + age);
+        return rear.observe(time, state.apply(report.brief), report);
+    }
+    private boolean confirm(long now) { return rear.confirm(now, rear.pending()); }
     private static String gear(String value) { return "I/DefHal#2.4.0801( 521): R: Current_Gear:" + value; }
     private static String lights(int value) {
         int old = 1 - value;
@@ -39,12 +55,12 @@ public final class RearAssistTest {
         line(0, "I/DefHal: R: Current_PowerStatus:ON");
         CarState.Update off = state.apply(lights(0));
         check(off.events.isEmpty() && off.hazardReport && !off.after.hazardOn, "silent off report");
-        rear.observe(1, off);
+        rear.observe(1, off, RearAssist.Report.parse(source(lights(0)), WALL));
         CarState.Update initial = state.apply(gear("R"));
         check(initial.events.isEmpty() && initial.stockGearReport, "silent initial R");
-        check(!rear.observe(2, initial) && rear.lastTrial() == Trial.INCOMPLETE, "already in R at startup");
+        check(!rear.observe(2, initial, RearAssist.Report.parse(source(gear("R")), WALL)) && rear.lastTrial() == Trial.INCOMPLETE, "already in R at startup");
         check(rear.inReverse(2), "first R suppresses overlays even without speech");
-        check(!line(3, gear("R")) && !rear.confirm(500), "R heartbeat cannot rearm");
+        check(!line(3, gear("R")) && !confirm(500), "R heartbeat cannot rearm");
         check(!state.apply("gear=R").stockGearReport, "test syntax is not a stock signal");
         check(!state.apply("PropId=0x2940341b, Value=1").hazardReport, "shared lamp callback");
         check(!state.apply(lights(1).replace("0x0(0)", "0x2(2)")).hazardReport, "wrong area");
@@ -56,12 +72,12 @@ public final class RearAssistTest {
         start();
         check(line(100, gear("R")), "schedule once");
         check(!line(200, gear("R")), "stable heartbeat");
-        check(!rear.confirm(549) && rear.lastTrial() == Trial.PENDING, "too early");
-        check(rear.confirm(550) && rear.lastTrial() == Trial.CONFIRMED_OFF, "single confirmation");
-        check(!rear.confirm(600) && !line(650, gear("R")), "cannot repeat");
+        check(!confirm(549) && rear.lastTrial() == Trial.PENDING, "too early");
+        check(confirm(550) && rear.lastTrial() == Trial.CONFIRMED_OFF, "single confirmation");
+        check(!confirm(600) && !line(650, gear("R")), "cannot repeat");
         line(700, gear("D"));
-        check(!rear.confirm(800) && rear.lastTrial() == Trial.CONFIRMED_OFF, "keep result after exiting");
-        check(line(900, gear("R")) && rear.confirm(1350), "new shift");
+        check(!confirm(800) && rear.lastTrial() == Trial.CONFIRMED_OFF, "keep result after exiting");
+        check(line(900, gear("R")) && confirm(1350), "new shift");
     }
 
     private void passingThrough() {
@@ -70,10 +86,10 @@ public final class RearAssistTest {
         line(200, gear("N"));
         line(240, gear("D"));
         check(!rear.inReverse(240), "allow captions after exit from R");
-        check(rear.lastTrial() == Trial.SHORT && !rear.confirm(520), "P to D");
+        check(rear.lastTrial() == Trial.SHORT && !confirm(520), "P to D");
         check(line(600, gear("R")), "new entry");
         line(650, gear("UNAVAILABLE"));
-        check(!rear.confirm(1100) && rear.lastTrial() == Trial.INCOMPLETE, "unknown cancels");
+        check(!confirm(1100) && rear.lastTrial() == Trial.INCOMPLETE, "unknown cancels");
         check(!line(1200, gear("R")), "signal recovery cannot start a trial");
     }
 
@@ -82,28 +98,28 @@ public final class RearAssistTest {
         line(30, lights(1));
         check(!line(40, gear("R")) && rear.lastTrial() == Trial.ALREADY_ON, "manual lights already on");
         line(60, lights(0));
-        check(!line(100, gear("R")) && !rear.confirm(700), "leave manual off alone");
+        check(!line(100, gear("R")) && !confirm(700), "leave manual off alone");
         line(800, gear("P"));
         check(line(850, gear("R")), "eligible");
         line(900, lights(1));
         line(950, lights(0));
-        check(rear.lastTrial() == Trial.OVERRIDE && !rear.confirm(1350), "manual on then off wins");
+        check(rear.lastTrial() == Trial.OVERRIDE && !confirm(1350), "manual on then off wins");
         line(1400, gear("D"));
         line(1500, gear("R"));
         line(1550, lights(0));
-        check(!rear.confirm(2000), "off report alone also cancels");
+        check(!confirm(2000), "off report alone also cancels");
     }
 
     private void freshnessAndPower() {
         start();
         line(1900, gear("P"));
         line(1950, "I/DefHal: R: ac_temp=25");
-        check(line(2000, gear("R")) && rear.confirm(2450), "switch reports only when changed");
+        check(line(2000, gear("R")) && confirm(2450), "switch reports only when changed");
         line(2500, gear("P"));
         line(2510, lights(0));
         line(2520, gear("R"));
         line(2530, "I/DefHal: R: Current_PowerStatus:OFF");
-        check(!rear.confirm(3000) && !line(3100, gear("R")), "powered down");
+        check(!confirm(3000) && !line(3100, gear("R")), "powered down");
         line(3200, "I/DefHal: R: Current_PowerStatus:ON");
         line(3210, gear("P"));
         check(!line(3300, gear("R")), "previous power cycle must not supply off");
@@ -112,7 +128,7 @@ public final class RearAssistTest {
         line(3500, gear("R"));
         rear.reset();
         check(!rear.inReverse(3500), "reader reset clears reverse state");
-        check(!rear.confirm(4000) && rear.lastTrial() == Trial.NONE, "log loss");
+        check(!confirm(4000) && rear.lastTrial() == Trial.NONE, "log loss");
         line(4100, gear("P"));
         check(!line(4200, gear("R")), "old parser snapshot cannot supply power or lights");
     }
@@ -124,23 +140,23 @@ public final class RearAssistTest {
         line(6010, gear("D"));
         line(6800, gear("UNAVAILABLE"));
         check(rear.observation(7000).contains("挡位  未知"), "no extrapolation while changing gear");
-        check(line(7400, gear("R")) && rear.confirm(7850), "brief D to R transition");
+        check(line(7400, gear("R")) && confirm(7850), "brief D to R transition");
         for (int i = 4; i <= 7; i++) line(i * 2000L, "Current_PowerStatus:ON");
         check(rear.inReverse(14000) && !line(14010, gear("R")), "R heartbeat cannot repeat");
     }
 
     private void cancelOnSignalLoss() {
         start();
-        check(line(100, gear("R")) && rear.confirm(550), "first R");
+        check(line(100, gear("R")) && confirm(550), "first R");
         line(600, lights(1));
         line(620, lights(0));
         check(rear.lastTrial() == Trial.OVERRIDE, "switch changes in R take priority");
         line(700, gear("N"));
-        check(line(900, gear("R")) && rear.confirm(1350), "next R");
+        check(line(900, gear("R")) && confirm(1350), "next R");
         line(1450, gear("UNAVAILABLE"));
         check(!line(1500, gear("R")) && rear.lastTrial() == Trial.INCOMPLETE, "no revival after loss");
         line(1600, gear("D"));
-        check(line(1700, gear("R")) && !rear.confirm(3800), "late callback ignored");
+        check(line(1700, gear("R")) && !confirm(3800), "late callback ignored");
     }
 
     private void lostSignals() {
@@ -157,7 +173,7 @@ public final class RearAssistTest {
         check(!line(10300, gear("R")), "gap invalidates switch evidence");
         line(10400, gear("P"));
         line(10500, lights(0));
-        check(line(14600, gear("R")) && !rear.confirm(15050), "power expires before confirmation");
+        check(line(14600, gear("R")) && !confirm(15050), "power expires before confirmation");
         line(15100, "Current_PowerStatus:ON");
         line(15200, gear("D"));
         check(!line(15300, gear("R")), "previous power cannot supply switch");
@@ -170,13 +186,124 @@ public final class RearAssistTest {
         check(rear.observation(25).contains("ACC") && !line(30, gear("R")), "ACC is not ON");
         line(40, "Current_PowerStatus:ON");
         line(50, gear("D"));
-        check(!line(60, gear("R")) && !rear.confirm(510), "ACC switch cannot carry over");
+        check(!line(60, gear("R")) && !confirm(510), "ACC switch cannot carry over");
         check(rear.observation(510).contains("双闪状态未知"), "unknown is not off");
         line(520, gear("P"));
         line(530, lights(0));
         check(line(540, gear("R")), "explicit off after ON");
         line(550, "Current_PowerStatus:ACC");
-        check(!rear.confirm(1000) && !rear.inReverse(1000), "back to accessory power");
+        check(!confirm(1000) && !rear.inReverse(1000), "back to accessory power");
+    }
+
+    private void shiftIsolation() {
+        start();
+        check(line(100, gear("R")), "first candidate");
+        RearAssist.Shift brief = rear.pending();
+        line(200, gear("D"));
+        line(210, gear("R"));
+        RearAssist.Shift first = rear.pending();
+        check(!rear.confirm(670, brief) && rear.confirm(670, first), "late callback cannot confirm new R");
+        check(!rear.confirm(671, first) && rear.valid(671, first), "confirmed exactly once");
+        check(!line(680, gear("R")) && rear.valid(690, first), "same R remains valid");
+        line(700, gear("N"));
+        check(!rear.valid(701, first), "leaving reverse cancels any in-flight request");
+        line(710, gear("R"));
+        RearAssist.Shift second = rear.pending();
+        check(rear.confirm(1160, second) && !rear.valid(1160, first), "no old authorization in same time window");
+        line(1170, lights(1));
+        line(1180, lights(0));
+        check(!rear.valid(1190, second), "manual switch takes precedence even after confirmation");
+        line(1200, gear("P"));
+        line(1220, gear("R"));
+        RearAssist.Shift third = rear.pending();
+        check(rear.confirm(1670, third), "rearmed by new gear");
+        line(1680, gear("UNAVAILABLE"));
+        check(!rear.valid(1690, third) && !line(1700, gear("R")), "unknown invalidates permanently");
+    }
+
+    private void guardExpiry() {
+        start();
+        check(receive(500, source(gear("R")), 250), "recent timestamp");
+        RearAssist.Shift entry = rear.pending();
+        check(!rear.valid(949, entry) && rear.confirm(950, entry), "settle from reception");
+        check(rear.valid(2250, entry) && !rear.valid(2251, entry), "deadline from source timestamp");
+        rear.reset();
+        start();
+        line(500, gear("R"));
+        RearAssist.Shift current = rear.pending();
+        check(rear.confirm(950, current) && !rear.valid(950, entry), "same timestamp after reconnect is distinct");
+        line(960, "Current_PowerStatus:OFF");
+        check(!rear.valid(961, current), "power lost after confirmation");
+        start();
+        line(4400, gear("R"));
+        current = rear.pending();
+        check(rear.confirm(4850, current) && !rear.valid(5001, current), "power heartbeat expired");
+    }
+
+    private void normalization() {
+        String prefix = "         1700000000.000 ";
+        check(RearAssist.Report.parse(prefix + "I/EvsService( 1054:  521): test", WALL)
+                .brief.equals("I/EvsService(521): test"), "preserve native 360 tag");
+        check(RearAssist.Report.parse(prefix + "I/Ps-Ver@230625( 1000:15892): 车机信息", WALL)
+                .brief.equals("I/Ps-Ver@230625(15892): 车机信息"), "preserve radar and UTF-8");
+        check(RearAssist.Report.parse(prefix + "I/DefHal  (        521): R: prop", WALL)
+                .brief.equals("I/DefHal  (521): R: prop"), "no UID still feeds display");
+        check(RearAssist.Report.parse(gear("D"), WALL).age < 0, "brief fallback is diagnostic only");
+        check(RearAssist.Report.parse(source(gear("D")).replace("1000", "root"), WALL).age == 0,
+                "root UID format");
+        check(RearAssist.Report.parse(source(gear("D")).replace("1000", "system"), WALL).age == 0,
+                "system UID format");
+        check(RearAssist.Report.parse(source(gear("D")).replace("1000", "1054"), WALL).age == 0,
+                "vehicle UID format");
+    }
+
+    private void invalidNativeRecords() {
+        start();
+        line(500, gear("D"));
+        check(!receive(520, source(gear("R")), 80), "late R from before the D report");
+        check(rear.observation(521).contains("顺序异常"), "report out of order");
+        rear.reset();
+        start();
+        line(100, gear("R"));
+        RearAssist.Shift current = rear.pending();
+        check(rear.confirm(550, current), "pending request established");
+        line(551, lights(1).replace("0x1(1)", "0x2(2)"));
+        check(!rear.valid(560, current), "unknown global lamp state");
+        rear.reset();
+        start();
+        line(100, gear("R"));
+        line(110, gear("UNKNOWN"));
+        check(!confirm(560) && rear.observation(560).contains("格式异常"), "unknown gear cancels");
+    }
+
+    private void untrustedReports() {
+        for (String sourceName : new String[]{"shell", "2000", "10033", "u0_a6", "100000"}) {
+            start();
+            check(!receive(100, source(gear("R")).replace("1000", sourceName), 0),
+                    "third party or shell cannot arm reverse");
+            check(rear.inReverse(110) && rear.observation(110).contains("挡位来源"), "display only");
+            rear.reset();
+        }
+        start();
+        check(!receive(1000, source(gear("R")), 451), "old buffer");
+        line(1010, gear("P"));
+        check(!receive(1020, source(gear("R")), -1), "future timestamp");
+        line(1030, gear("P"));
+        check(!receive(1040, gear("R"), 0), "missing log metadata");
+        line(1050, gear("P"));
+        receive(1060, source(lights(0)).replace("DefHal", "Other"), 0);
+        check(!line(1070, gear("R")) && rear.observation(1070).contains("双闪来源"), "wrong light tag");
+        line(1080, gear("P"));
+        line(1090, lights(0).replace("0x0(0),", "0x1(0),"));
+        check(!line(1100, gear("R")), "inconsistent switch fields");
+        line(1110, gear("P"));
+        line(1120, lights(0));
+        receive(1130, source("Current_PowerStatus:ON").replace("DefHal", "Other"), 0);
+        check(!line(1140, gear("R")) && rear.observation(1140).contains("电源来源"), "wrong power tag");
+        line(1150, "Current_PowerStatus:ON");
+        receive(1160, source(gear("P")).replace("1000", "2000"), 0);
+        line(1170, gear("UNAVAILABLE"));
+        check(!line(1180, gear("R")), "gap cannot convert untrusted previous gear into an observed shift");
     }
 
     private void sensorAndGear() {

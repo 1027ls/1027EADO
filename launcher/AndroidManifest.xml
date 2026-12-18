@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="cn.eado1027.track" android:versionCode="310" android:versionName="2.5.60">
+    package="cn.eado1027.track" android:versionCode="311" android:versionName="2.5.61">
     <uses-sdk android:minSdkVersion="17" android:targetSdkVersion="32" />
     <supports-screens android:smallScreens="true" android:normalScreens="true"
         android:largeScreens="true" android:xlargeScreens="true" android:anyDensity="true" />
@@ -40,6 +40,9 @@
         <activity android:name=".BootAppsActivity" android:exported="false"
             android:screenOrientation="sensorLandscape" />
         <activity android:name=".MainActivity" android:exported="false" android:screenOrientation="sensorLandscape" />
+        <activity android:name=".ReverseFlashActivity" android:exported="false" android:screenOrientation="sensorLandscape"
+            android:windowSoftInputMode="adjustResize|stateAlwaysHidden"
+            android:configChanges="keyboardHidden|orientation|screenSize" />
         <activity android:name=".HotspotActivity" android:exported="false" android:screenOrientation="sensorLandscape"
             android:theme="@style/HotspotOverlayTheme"
             android:configChanges="keyboardHidden|orientation|screenSize" />

@@ -1189,9 +1189,12 @@ public final class LauncherActivity extends Activity {
 
     private void showRearAssist() {
         LinearLayout box = column();
-        TextView title = text("倒车自动双闪未接入 · 当前仅显示诊断数据", 14, CYAN);
-        title.setPadding(dp(8), 0, dp(8), dp(4));
-        box.addView(title);
+        if (Build.VERSION.SDK_INT >= 24) {
+            addSetting(box, "车机登录与倒挡闪灯  ›", () ->
+                    startActivity(new Intent(this, ReverseFlashActivity.class)));
+        } else {
+            box.addView(text("倒挡闪灯需要 Android 7.0 及以上版本", 14, MUTED));
+        }
         rearObservation = text(carEngine.rearObservation(), 14, WHITE);
         rearObservation.setPadding(dp(8), dp(4), dp(8), dp(8));
         box.addView(rearObservation);

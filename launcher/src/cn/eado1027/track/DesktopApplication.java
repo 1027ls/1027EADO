@@ -11,6 +11,8 @@ public final class DesktopApplication extends Application {
     @Override public void onCreate() {
         super.onCreate();
         if (!DesktopStartupController.vehicleProfile()) return;
+        // Load the local opt-in before the first shift. No network access on startup.
+        ReverseFlashController.get(this);
         final DesktopStartupController startup = DesktopStartupController.get(this);
         registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
             @Override public void onActivityDestroyed(Activity activity) {

@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.database.ContentObserver;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -36,6 +37,7 @@ public final class Engine {
     private static final long AC_SWITCH_SETTLE_MS = 700L;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final CarState state = new CarState();
+    private final Context app;
     private final SharedPreferences preferences;
     private final RearAssist rear = new RearAssist();
     private final RearSensors sensors = new RearSensors();
@@ -72,9 +74,10 @@ public final class Engine {
     }
 
     private Engine(Context context) {
-        Context app = context.getApplicationContext();
-        preferences = LauncherPreferences.prefs(app == null ? context : app);
-        settings = (app == null ? context : app).getContentResolver();
+        Context application = context.getApplicationContext();
+        app = application == null ? context : application;
+        preferences = LauncherPreferences.prefs(app);
+        settings = app.getContentResolver();
         log = new CarLog(context, new CarLog.Listener() {
             @Override public void onLine(String line) { consume(line); }
             @Override public void onStatus(String value) {
@@ -209,6 +212,8 @@ public final class Engine {
     private void consume(String line) {
         if (!listening) return;
         int currentGeneration = generation;
+        RearAssist.Report source = RearAssist.Report.parse(line, System.currentTimeMillis());
+        line = source.brief;
         CarState.Update update;
         synchronized (state) {
             if (!listening || generation != currentGeneration) return;
@@ -222,15 +227,27 @@ public final class Engine {
                 return;
             }
             update = state.apply(line, !vehicleHeadlightKnown);
-            if (update != null && (update.stockGearReport || update.hazardReport || update.powerReport)) {
+            if (update != null && (update.stockGearReport || update.hazardReport || update.powerReport
+                    || source.nativeSignal())) {
                 boolean reversing = rear.inReverse(now);
-                rear.observe(now, update);
+                if (rear.observe(now, update, source)) {
+                    RearAssist.Shift entry = rear.pending();
+                    main.postDelayed(() -> confirmReverse(currentGeneration, entry), RearAssist.SETTLE_MS);
+                }
                 boolean active = rear.inReverse(now);
                 sensors.setReverse(active);
                 if (!reversing && active) clearCameraOverlay(currentGeneration);
             }
         }
         dispatchUpdate(update, currentGeneration);
+    }
+
+    // Independent of text, speech preferences and the voice queue. Never block the log reader.
+    private void confirmReverse(int session, RearAssist.Shift entry) {
+        if (Build.VERSION.SDK_INT < 24 || !isRunning() || generation != session
+                || !rear.confirm(SystemClock.elapsedRealtime(), entry)) return;
+        ReverseFlashController.get(app).onReverse(() -> isRunning() && generation == session
+                && rear.valid(SystemClock.elapsedRealtime(), entry));
     }
 
     private void clearCameraOverlay(int session) {
@@ -319,7 +336,6 @@ public final class Engine {
         if (!listening || shift == null) return;
         CarState.Snapshot latest = state.snapshot();
         if (shift.after.gear != null && shift.after.gear.equals(latest.gear)) {
-            if ("gear_r".equals(shift.event.key)) rear.confirm(SystemClock.elapsedRealtime());
             emitVehicleUpdate(new CarState.Update(shift.before, latest, shift.event));
         }
     }
