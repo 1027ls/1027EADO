@@ -10,6 +10,14 @@ public final class ReverseFlashGateTest {
     }
 
     public static void main(String[] args) throws Exception {
+        check(ReverseFlashGate.permitsManual(false,true,false,0,1,"0000"), "one phone confirmation");
+        check(!ReverseFlashGate.permitsManual(true,true,false,0,1,"0000"), "no manual test on car");
+        check(!ReverseFlashGate.permitsManual(false,false,false,0,1,"0000"), "login required");
+        check(!ReverseFlashGate.permitsManual(false,true,true,0,1,"0000"), "cannot reuse saved PIN");
+        check(!ReverseFlashGate.permitsManual(false,true,false,-1,1,"0000"), "select a vehicle");
+        check(!ReverseFlashGate.permitsManual(false,true,false,1,1,"0000"), "unknown vehicle");
+        check(!ReverseFlashGate.permitsManual(false,true,false,0,1,""), "PIN required");
+        check(!ReverseFlashGate.permitsManual(false,true,false,0,1,"123a"), "PIN digits only");
         ReverseFlashGate gate = new ReverseFlashGate();
         check(gate.begin(10, false, () -> true) == null, "off by default");
         check(gate.begin(20, true, () -> false) == null, "no current shift");
@@ -38,6 +46,8 @@ public final class ReverseFlashGateTest {
         check(attempts.get() == 1 && next.attempted() && !next.valid(), "one final write");
         next.finish();
         gate.revoke();
+        check(gate.waitSeconds(90) == 30 && gate.waitSeconds(30089) == 1
+                && gate.waitSeconds(30090) == 0, "visible cooldown matches actual gate");
         check(gate.begin(30089, true, () -> true) == null, "unknown result cannot be replayed");
         check(gate.begin(30090, true, () -> true) != null, "eligible after cooldown");
 

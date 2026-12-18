@@ -243,6 +243,69 @@ final class ReverseFlashController {
         return null;
     }
 
+    int flashSeconds() { return gate.waitSeconds(SystemClock.elapsedRealtime()); }
+
+    /** A single confirmation from the foreground phone UI. No gear event and no saved PIN. */
+    synchronized void testFlash(State expected, int index, String pin, Guard foreground) {
+        if (!ReverseFlashProfile.ENABLED || expected != state || !state.ready || state.needsClear
+                || state.busy || foreground == null || !foreground.valid()
+                || !ReverseFlashGate.permitsManual(DesktopStartupController.vehicleProfile(),
+                        state.signedIn, state.enabled, index, state.vehicles.length, pin)) return;
+        if (flashSeconds() > 0) {
+            state = new State(state, "刚刚已发过闪灯请求，请稍后再试", false);
+            return;
+        }
+        final long confirmed = SystemClock.elapsedRealtime();
+        final long owner = generation + 1;
+        run("正在核对车辆并请求闪灯…", s -> {
+            Network network = activeNetwork();
+            if (network == null) return "未联网，未发送闪灯请求";
+            ReverseFlashGate.Ticket ticket = gate.begin(SystemClock.elapsedRealtime(), true,
+                    () -> generation == owner && foreground.valid()
+                            && network.equals(activeNetwork())
+                            && SystemClock.elapsedRealtime() - confirmed < 12_000L);
+            if (ticket == null) return "本次确认已失效，未发送闪灯请求";
+            try {
+                JSONObject selected = s.getJSONArray("cars").getJSONObject(index);
+                String car = selected.getString("id");
+                if (car.isEmpty() || !expected.account.equals(s.getString("account"))
+                        || !expected.vehicles[index].equals(selected.getString("label")))
+                    return "账号或车辆已变化，请重新确认";
+                JSONArray verified = readCars(s);
+                boolean matches = false;
+                for (int i = 0; i < verified.length(); i++) {
+                    JSONObject item = verified.getJSONObject(i);
+                    if (car.equals(item.getString("id"))
+                            && expected.vehicles[index].equals(item.getString("label"))) matches = true;
+                }
+                if (!matches) {
+                    s.put("cars", verified);
+                    s.remove("car");
+                    s.remove("pin");
+                    vault().write(s.toString());
+                    return "绑定车辆已变化，未发送闪灯请求";
+                }
+                // Never put the one-use PIN into the persisted session, including on token refresh.
+                JSONObject request = new JSONObject().put("token", s.getString("token"))
+                        .put("car", car).put("pin", pin);
+                try {
+                    ReverseFlashApi.flash(request, ticket);
+                    return "长安已受理，请观察实车是否闪灯";
+                } finally {
+                    request.remove("pin");
+                }
+            } catch (ReverseFlashApi.Expired | ReverseFlashApi.Rejected known) {
+                throw known;
+            } catch (Exception failure) {
+                if (ticket.attempted()) return "发送结果未知，未重发，请查看实车";
+                if (failure instanceof ReverseFlashApi.Failure) throw failure;
+                return "核对车辆或连接失败，未发送闪灯请求";
+            } finally {
+                ticket.finish();
+            }
+        });
+    }
+
     /** Only called from Engine for an observed shift. No exported intent, voice or timer trigger. */
     synchronized void onReverse(Guard guard) {
         if (!state.enabled || state.busy || !DesktopStartupController.vehicleProfile()) return;
