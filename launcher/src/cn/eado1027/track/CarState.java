@@ -498,7 +498,12 @@ public final class CarState {
     private static boolean same(Object a, Object b) { return a == null ? b == null : a.equals(b); }
 
     private Snapshot makeSnapshot() {
-        return new Snapshot(power, gear, headlightOn, turnLeftOn, turnRightOn, hazardOn,
+        return snapshotForSpeech(gear);
+    }
+
+    // A read-only copy. Speech must never update vehicle or reverse-assist state.
+    synchronized Snapshot snapshotForSpeech(String reportedGear) {
+        return new Snapshot(power, reportedGear, headlightOn, turnLeftOn, turnRightOn, hazardOn,
                 acOn, acAuto, acMode, acTemperature, acFan, updatedAt);
     }
 

@@ -66,9 +66,10 @@ public final class Engine {
     private long lastSpeedWarning;
     private long lastAcSwitchAt = -1L;
     private CarState.Update pendingAcFan, pendingAcTemperature;
-    private CarState.Update pendingGear;
+    private final GearSpeech gearSpeech = new GearSpeech();
+    private final Handler gearHandler = Build.VERSION.SDK_INT >= 28
+            ? Handler.createAsync(Looper.getMainLooper()) : new Handler(Looper.getMainLooper());
     private final Runnable flushAcAdjustments = this::flushAcAdjustments;
-    private final Runnable flushGear = this::flushGear;
     private final Runnable reconnect = this::reconnectReader;
 
     public static Engine get(Context context) {
@@ -114,8 +115,9 @@ public final class Engine {
 
     public void start() {
         if (listening) return;
-        listening = true;
+        gearSpeech.reset();
         generation++;
+        listening = true;
         reconnectDelay = RECONNECT_DELAY_MS;
         startObservingHeadlights();
         if (!log.hasPermission()) {
@@ -138,8 +140,8 @@ public final class Engine {
         stopObservingHeadlights();
         main.removeCallbacks(reconnect);
         clearAcAdjustments();
-        main.removeCallbacks(flushGear);
-        pendingGear = null;
+        gearHandler.removeCallbacksAndMessages(null);
+        gearSpeech.reset();
         lastAcSwitchAt = -1L;
         main.removeCallbacks(refreshRadar);
         radarReader.stop();
@@ -206,8 +208,8 @@ public final class Engine {
         int currentGeneration = generation;
         main.post(() -> {
             if (!listening || generation != currentGeneration || log.isRunning()) return;
-            main.removeCallbacks(flushGear);
-            pendingGear = null;
+            // The filtered reader continues during a general-reader reconnect.
+            if (!reverseLog.isRunning()) gearSpeech.reset();
             clearAcAdjustments();
             lastAcSwitchAt = -1L;
             Log.w(TAG, value);
@@ -245,6 +247,9 @@ public final class Engine {
         if (!listening) return;
         int currentGeneration = generation;
         RearAssist.Report source = RearAssist.Report.parse(line, System.currentTimeMillis());
+        if (source.brief.contains("Current_Gear") || source.brief.contains("PropId=0x11400400")) {
+            observeGear(source, currentGeneration, line.startsWith("I/DefHal#"), "main");
+        }
         line = source.brief;
         CarState.Update update;
         synchronized (state) {
@@ -358,7 +363,12 @@ public final class Engine {
         int session = generation;
         RearAssist.Report input = RearAssist.Report.parse(line, System.currentTimeMillis());
         RearAssist.Shift shift = reverse.accept(SystemClock.elapsedRealtime(), input);
-        if (shift == null) return;
+        if (shift != null) requestReverseFlash(shift, session, input);
+        // Reuse the narrow HAL stream without putting speech in the flash decision.
+        if (input.brief.contains("Current_Gear")) observeGear(input, session, false, "hal");
+    }
+
+    private void requestReverseFlash(RearAssist.Shift shift, int session, RearAssist.Report input) {
         ReverseFlashController controller = ReverseFlashController.get(app);
         ReverseFlashController.State grant = controller.state();
         Log.i("EadoReverse", "收到 R 挡，延迟 " + input.age + " ms，"
@@ -420,10 +430,11 @@ public final class Engine {
 
     private void dispatchUpdate(CarState.Update update, int currentGeneration) {
         if (update == null || update.events.isEmpty()) return;
+        if (update.events.size() == 1 && Events.G_GEAR.equals(update.events.get(0).group)) return;
         main.post(() -> {
             if (!listening || generation != currentGeneration) return;
             for (Events.Event event : update.events) {
-                if (event != null) {
+                if (event != null && !Events.G_GEAR.equals(event.group)) {
                     dispatchOrCollectUpdate(new CarState.Update(update.before, update.after, event));
                 }
             }
@@ -431,12 +442,6 @@ public final class Engine {
     }
 
     private void dispatchOrCollectUpdate(CarState.Update update) {
-        if (Events.G_GEAR.equals(update.event.group)) {
-            pendingGear = update;
-            main.removeCallbacks(flushGear);
-            main.postDelayed(flushGear, RearAssist.SPEECH_SETTLE_MS);
-            return;
-        }
         String key = update.event.key;
         long now = SystemClock.elapsedRealtime();
         if ("ac_on".equals(key) || "ac_off".equals(key)) {
@@ -461,14 +466,30 @@ public final class Engine {
         emitVehicleUpdate(update);
     }
 
-    private void flushGear() {
-        CarState.Update shift = pendingGear;
-        pendingGear = null;
-        if (!listening || shift == null) return;
-        CarState.Snapshot latest = state.snapshot();
-        if (shift.after.gear != null && shift.after.gear.equals(latest.gear)) {
-            emitVehicleUpdate(new CarState.Update(shift.before, latest, shift.event));
-        }
+    boolean gearSpeechCurrent(String key) {
+        String gear = gearSpeech.current();
+        return listening && (reverseLog.isRunning() || log.isRunning()) && gear != null
+                && key.equalsIgnoreCase("gear_" + gear);
+    }
+
+    private void observeGear(RearAssist.Report input, int session, boolean brief, String path) {
+        if (!listening || generation != session) return;
+        long readAt = SystemClock.elapsedRealtime();
+        GearSpeech.Change next = gearSpeech.observe(readAt, input, brief);
+        if (next == null) return;
+        gearHandler.postDelayed(() -> {
+            if (!listening || generation != session) return;
+            long now = SystemClock.elapsedRealtime();
+            if (!gearSpeech.take(next, now)) {
+                Log.i("EadoGear", "discarded gear=" + next.gear + " ageMs=" + (now - next.observedAt));
+                return;
+            }
+            Events.Event event = Events.get("gear_" + next.gear.toLowerCase(java.util.Locale.US));
+            CarState.Snapshot spoken = state.snapshotForSpeech(next.gear);
+            Log.i("EadoGear", "gear=" + next.gear + " path=" + path + " inputMs=" + input.age
+                    + " settleMs=" + next.delayMs + " totalMs=" + (SystemClock.elapsedRealtime() - next.observedAt));
+            emitVehicleUpdate(new CarState.Update(spoken, spoken, event));
+        }, next.delayMs);
     }
 
     private void clearAcAdjustments() {

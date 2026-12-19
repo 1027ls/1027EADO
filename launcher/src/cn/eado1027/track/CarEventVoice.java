@@ -839,8 +839,9 @@ public final class CarEventVoice {
         } else if (Events.G_CLOSURE.equals(event.group)) {
             current = engine.closureOpen(event.key);
         } else {
-            current = (!Events.G_GEAR.equals(event.group) || engine.isRunning())
-                    && VoiceQueuePolicy.matches(event, announcement.state, engine.snapshot(), age);
+            current = Events.G_GEAR.equals(event.group)
+                    ? engine.gearSpeechCurrent(event.key)
+                    : VoiceQueuePolicy.matches(event, announcement.state, engine.snapshot(), age);
         }
         if (!current) Log.i(TAG, "Voice skipped reason=superseded event=" + event.key + " ageMs=" + age);
         return current;

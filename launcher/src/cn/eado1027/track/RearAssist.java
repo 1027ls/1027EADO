@@ -7,7 +7,6 @@ import java.util.regex.Pattern;
 final class RearAssist {
     static final String DRIVE_PREF = "rear-alert-driving";
     static final String QUEUE_PREF = "rear-alert-queue";
-    static final long SPEECH_SETTLE_MS = 450L;
     private static final long GEAR_MS = 8500L, POWER_MS = 5000L;
 
     /** Keep the existing brief parser for display. Control also needs logd metadata. */
@@ -28,6 +27,11 @@ final class RearAssist {
         final long age, stamp;
 
         private Report(String brief, long age, long stamp) { this.brief = brief; this.age = age; this.stamp = stamp; }
+
+        String stockGear() {
+            Matcher match = GEAR.matcher(brief);
+            return match.matches() ? match.group(1) : null;
+        }
 
         static Report parse(String line, long wallMs) {
             Matcher match = HEADER.matcher(line);
