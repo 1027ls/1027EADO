@@ -292,11 +292,11 @@ final class ReverseFlashController {
     }
 
     /** Only called from Engine for an observed shift. No exported intent, voice or timer trigger. */
-    synchronized void onReverse(Guard guard) {
-        if (!state.enabled || state.busy || !DesktopStartupController.vehicleProfile()) return;
+    synchronized void onReverse(State grant, Guard guard) {
+        if (grant != state || !state.enabled || state.busy || !DesktopStartupController.vehicleProfile()) return;
         final long id = generation;
         if (!guard.valid()) return;
-        state = new State(state, "正在确认倒挡闪灯", true);
+        state = new State(state, "正在请求短闪", true);
         worker.execute(() -> {
             String result;
             ReverseFlashGate.Ticket ticket = null;

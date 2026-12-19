@@ -40,7 +40,9 @@ public final class Engine {
     private final Context app;
     private final SharedPreferences preferences;
     private final RearAssist rear = new RearAssist();
-    private final VehicleHazardReader hazardReader = new VehicleHazardReader();
+    private final RearAssist.Trigger reverse = new RearAssist.Trigger();
+    private final CarLog reverseLog;
+    private final Runnable restartReverse = this::startReverse;
     private final RearSensors sensors = new RearSensors();
     private final CopyOnWriteArrayList<Listener> listeners = new CopyOnWriteArrayList<Listener>();
     private final CarLog log;
@@ -79,6 +81,15 @@ public final class Engine {
         app = application == null ? context : application;
         preferences = LauncherPreferences.prefs(app);
         settings = app.getContentResolver();
+        reverseLog = new CarLog(context, new CarLog.Listener() {
+            @Override public void onLine(String line) { reverseLine(line); }
+            @Override public void onStatus(String value) { Log.i("EadoReverse", "倒挡监听就绪"); }
+            @Override public void onFailure(String value, boolean retryable) {
+                reverse.disconnected();
+                Log.w("EadoReverse", value);
+                if (retryable && listening) main.postDelayed(restartReverse, 3000L);
+            }
+        }, true);
         log = new CarLog(context, new CarLog.Listener() {
             @Override public void onLine(String line) { consume(line); }
             @Override public void onStatus(String value) {
@@ -107,7 +118,7 @@ public final class Engine {
             return;
         }
         publishStatus("正在准备车辆日志监听");
-        hazardReader.start(app);
+        startReverse();
         startReader();
     }
 
@@ -121,7 +132,9 @@ public final class Engine {
         pendingGear = null;
         lastAcSwitchAt = -1L;
         log.stop();
-        hazardReader.stop();
+        main.removeCallbacks(restartReverse);
+        reverseLog.stop();
+        reverse.disconnected();
         resetRear();
     }
 
@@ -230,51 +243,39 @@ public final class Engine {
                 return;
             }
             update = state.apply(line, !vehicleHeadlightKnown);
-            if (update != null && (update.stockGearReport || update.hazardReport || update.powerReport
-                    || source.nativeSignal())) {
+            if (update != null && (update.stockGearReport || update.hazardReport || update.powerReport)) {
                 boolean reversing = rear.inReverse(now);
-                if (rear.observe(now, update, source, hazardReader.available(rear.switchUnknown()))) {
-                    RearAssist.Shift entry = rear.pending();
-                    ReverseFlashController.State grant = ReverseFlashController.get(app).state();
-                    main.postDelayed(() -> confirmReverse(currentGeneration, entry, grant), RearAssist.SETTLE_MS);
-                }
+                rear.observe(now, update);
                 boolean active = rear.inReverse(now);
                 sensors.setReverse(active);
-                if (!reversing && active) {
-                    Log.i("EadoReverse", "进入倒挡 " + rear.result());
-                    clearCameraOverlay(currentGeneration);
-                }
+                if (!reversing && active) clearCameraOverlay(currentGeneration);
             }
         }
         dispatchUpdate(update, currentGeneration);
     }
 
-    // Independent of text, speech preferences and the voice queue. Never block the log reader.
-    private void confirmReverse(int session, RearAssist.Shift entry, ReverseFlashController.State grant) {
-        if (Build.VERSION.SDK_INT < 24 || !isRunning() || generation != session
-                || entry == null || rear.pending() != entry) return;
-        if (entry.readSwitch) {
-            hazardReader.read(on -> main.post(() -> finishReverse(session, entry, grant, on)));
-        } else finishReverse(session, entry, grant, null);
+    private void startReverse() {
+        if (listening && DesktopStartupController.vehicleProfile() && reverseLog.hasPermission()) reverseLog.start();
     }
 
-    private void finishReverse(int session, RearAssist.Shift entry, ReverseFlashController.State grant, Boolean on) {
-        if (!isRunning() || generation != session) return;
-        if (!rear.confirm(SystemClock.elapsedRealtime(), entry, on)) {
-            Log.i("EadoReverse", "已跳过 " + rear.result());
-            return;
-        }
+    private void reverseLine(String line) {
+        if (!listening) return;
+        int session = generation;
+        RearAssist.Report input = RearAssist.Report.parse(line, System.currentTimeMillis());
+        RearAssist.Shift shift = reverse.accept(SystemClock.elapsedRealtime(), input);
+        if (shift == null) return;
         ReverseFlashController controller = ReverseFlashController.get(app);
-        if (grant != controller.state() || !grant.enabled || grant.busy) {
-            Log.i("EadoReverse", "未开启联动、授权变化或服务忙");
-            return;
-        }
-        controller.onReverse(() -> isRunning() && generation == session
-                && rear.valid(SystemClock.elapsedRealtime(), entry));
+        ReverseFlashController.State grant = controller.state();
+        Log.i("EadoReverse", "收到 R 挡，延迟 " + input.age + " ms，"
+                + (!grant.enabled ? "联动关闭或未授权" : grant.busy ? "服务忙" : "准备请求"));
+        if (!grant.enabled || grant.busy) return;
+        controller.onReverse(grant, () -> listening && generation == session && reverseLog.isRunning()
+                && reverse.valid(SystemClock.elapsedRealtime(), shift));
     }
 
     String reverseStatus() {
-        return !isRunning() ? status : "最近倒挡 · " + rear.result();
+        if (!reverseLog.isRunning()) return "倒挡监听未启动";
+        return "最近倒挡 · " + reverse.result();
     }
 
     private void clearCameraOverlay(int session) {
@@ -290,7 +291,7 @@ public final class Engine {
     String rearObservation() {
         if (!isRunning()) return listening ? status : "车辆日志监听已停止";
         long now = SystemClock.elapsedRealtime();
-        return rear.observation(now) + "\n" + sensors.summary(now);
+        return rear.observation(now) + "\n" + reverseStatus() + "\n" + sensors.summary(now);
     }
 
     boolean cameraOverlayBlocked() {
@@ -338,7 +339,7 @@ public final class Engine {
         if (Events.G_GEAR.equals(update.event.group)) {
             pendingGear = update;
             main.removeCallbacks(flushGear);
-            main.postDelayed(flushGear, RearAssist.SETTLE_MS);
+            main.postDelayed(flushGear, RearAssist.SPEECH_SETTLE_MS);
             return;
         }
         String key = update.event.key;

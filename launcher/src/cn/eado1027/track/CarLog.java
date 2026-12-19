@@ -25,8 +25,11 @@ public final class CarLog {
     private static final String VEHICLE_REGEX = "(Power|power|ignition|Gear|gear|HVAC|hvac"
             + "|aircondition|climate|[Tt]emp|[Ff]an|[Ww]ind|空调|挡|大灯"
             + "|headlight|head_light|近光|远光|turn_|hazard|双闪|onDoorInfoChange|onWindowInfoChange|[Pp]rop[Ii]d"
-            + "|" + CarState.HAZARD_CHANGE_PREFIX + "|" + RearSensors.LOG_REGEX + ")";
+            + "|0[xX]15400505|" + CarState.HAZARD_CHANGE_PREFIX + "|" + RearSensors.LOG_REGEX + ")";
     static final String NO_PERMISSION = "车辆日志未授权";
+    private static final String REVERSE_REGEX =
+            "(Current_Gear|Current_PowerStatus|" + CarState.HAZARD_CHANGE_PREFIX + ")";
+    private final boolean reverseOnly;
     private final Context app;
     private final Listener listener;
     private final Object lock = new Object();
@@ -35,6 +38,11 @@ public final class CarLog {
     private Process process;
 
     public CarLog(Context context, Listener listener) {
+        this(context, listener, false);
+    }
+
+    CarLog(Context context, Listener listener, boolean reverseOnly) {
+        this.reverseOnly = reverseOnly;
         Context value = context.getApplicationContext();
         app = value == null ? context : value;
         this.listener = listener;
@@ -49,7 +57,7 @@ public final class CarLog {
     public void start() {
         synchronized (lock) {
             if (reader != null) return;
-            Thread worker = new Thread(this::read, "EADO-car-log");
+            Thread worker = new Thread(this::read, reverseOnly ? "EADO-reverse" : "EADO-car-log");
             worker.setDaemon(true);
             reader = worker;
             worker.start();
@@ -87,13 +95,14 @@ public final class CarLog {
             }
             String since = new SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US).format(new Date());
             // Fixed command arguments: do not accept package/UI text as a shell command.
-            // Keep one reader. The epoch and uid modifiers are checked before a reverse
-            // request. Vendor readers without them still feed the original display/voice path.
+            // R reports must not wait behind the camera and radar stream.
             ProcessBuilder command = new ProcessBuilder("/system/bin/logcat", "-b", "main", "-b", "system",
-                    "-T", since, "--regex=" + VEHICLE_REGEX);
+                    "-T", since, "--regex=" + (reverseOnly ? REVERSE_REGEX : VEHICLE_REGEX));
             if (briefOnly) java.util.Collections.addAll(command.command(), "-v", "brief");
             else java.util.Collections.addAll(command.command(), "-v", "time", "-v", "epoch",
                     "-v", "uid", "-v", "printable");
+            if (reverseOnly) java.util.Collections.addAll(command.command(), "-s",
+                    "DefHal#2.4.0801:I", "VehPropStore#2.4.0801:I");
             child = command.redirectErrorStream(true).start();
             synchronized (lock) {
                 if (reader != worker) return;
@@ -106,6 +115,11 @@ public final class CarLog {
                 if (line.length() > 16384) continue;
                 if (!briefOnly && (line.startsWith("Invalid parameter ") && line.contains("to -v")
                         || line.startsWith("logcat:") && (line.contains("format") || line.contains("-v")))) {
+                    if (reverseOnly) {
+                        failure = "倒挡日志缺少来源信息";
+                        retryable = false;
+                        break;
+                    }
                     briefOnly = true;
                     failure = "原厂日志来源不可用，切回只读监听";
                     break;

@@ -99,7 +99,7 @@ public final class ReverseFlashActivity extends Activity {
         } else {
             latestShift = label("", 17, false);
             about.addView(latestShift, row(10));
-            about.addView(label("挂入 R 挡且确认双闪已关时，自动请求闪灯一次。两次请求至少间隔 30 秒。", 17, false), row(16));
+            about.addView(label("识别到 R 挡就请求一次短闪，快速过挡也会触发。两次请求至少间隔 30 秒。", 17, false), row(16));
             about.addView(label("关闭开关保留本机授权。清除授权或退出登录会删除控车码。", 17, false), row(12));
             about.addView(label("网络可能延迟。已发出的闪灯请求无法撤回，退出倒挡后也可能执行。", 17, false), row(12));
         }

@@ -48,25 +48,24 @@ public final class ReverseFlashGateTest {
         check(gate.begin(30089, true, () -> true) == null, "unknown result cannot be replayed");
         check(gate.begin(30090, true, () -> true) != null, "eligible after cooldown");
 
-        CarState parser = new CarState();
-        RearAssist rear = new RearAssist();
-        observe(parser, rear, 100, "Current_PowerStatus:ON");
-        observe(parser, rear, 110, "Current_Gear:P");
-        observe(parser, rear, 120, "prop: 0x2940341b,Value new:0x0(0), old:0x1(1), aredId:0x0(0)");
-        observe(parser, rear, 130, "Current_Gear:R");
-        RearAssist.Shift shift = rear.pending();
-        check(rear.confirm(580, shift), "confirmed OEM shift");
-        ReverseFlashGate.Ticket pending = new ReverseFlashGate().begin(581, true,
-                () -> rear.valid(601, shift));
-        check(pending != null, "eligible after 450ms");
-        observe(parser, rear, 600, "Current_Gear:P");
-        check(!pending.reserve(601), "cancel before write");
+        RearAssist.Trigger trigger = new RearAssist.Trigger();
+        RearAssist.Shift shift = trigger.accept(130, input("Current_Gear:R"));
+        ReverseFlashGate switchGate = new ReverseFlashGate();
+        ReverseFlashGate.Ticket pending = switchGate.begin(130, true, () -> trigger.valid(130, shift));
+        check(pending != null && pending.valid(), "immediate request on first R");
+        switchGate.revoke();
+        check(!pending.reserve(131), "switch off immediately cancels");
+        check(trigger.accept(140, input("Current_Gear:R")) == null, "resume does not replay a previous R");
+        trigger.accept(150, input("Current_Gear:N"));
+        RearAssist.Shift live = trigger.accept(160, input("Current_Gear:R"));
+        ReverseFlashGate.Ticket rapid = switchGate.begin(160, true, () -> trigger.valid(238, live));
+        trigger.accept(210, input("Current_Gear:D"));
+        check(rapid != null && rapid.reserve(238) && !rapid.reserve(239), "a quick shift requests one short flash");
         System.out.println("ReverseFlashGateTest: gate, revocation, concurrency and shift checks passed");
     }
 
-    private static void observe(CarState parser, RearAssist rear, long time, String value) {
-        RearAssist.Report r = RearAssist.Report.parse("1700000000.000 I/DefHal#2.4.0801( 1000:  521): R: "
+    private static RearAssist.Report input(String value) {
+        return RearAssist.Report.parse("1700000000.000 I/DefHal#2.4.0801( 1000:  521): R: "
                 + value, 1700000000000L);
-        rear.observe(time, parser.apply(r.brief), r);
     }
 }

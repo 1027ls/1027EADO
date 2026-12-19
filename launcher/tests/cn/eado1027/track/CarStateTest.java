@@ -26,15 +26,65 @@ public final class CarStateTest {
         expect("headlight_on", state.apply(property("11400e10", "0", "1"), false));
         expect(null, state.setHeadlightFromVehicle(false, true));
         expect("headlight_off", state.apply(property("11400e10", "0", "0"), false));
-        expect("ac_on", state.apply(property("15400505", "f", "2")));
-        expect("ac_off", state.apply(property("15400505", "f", "1")));
-        expect("ac_on", state.apply(property("15400505", "f", "2")));
+        checkAcPower();
         CarState.Update temperature = state.apply(property("15600503", "1", "29.0"));
         expect("ac_temp", temperature);
         if (temperature.after.acTemperature != 29f) throw new AssertionError("set temperature lost");
+        expect("ac_fan", state.apply(property("15400514", "f", "3")));
         expect("door_front_right_open", state.apply(property("16400b00", "4", "2")));
         checkGear();
         System.out.println("CarStateTest passed");
+    }
+
+    private static void checkAcPower() {
+        CarState state = new CarState();
+        String on = property("15400505", "f", "2");
+        String off = "onPropertyChange: CarValue{PropId=0x15400505, AreaId=0xf, Value=1, Status=0, Timestamp=1030783213206507}";
+        String turnOn = acChange(2, 1);
+        String turnOff = acChange(1, 2);
+        expect(null, state.apply("I/ActivityManager(1058): print lowmem info Low on memory:...$30MB.airconditioner"));
+        expect(null, state.apply("I/Launcher: 打开空调设置"));
+        expect(null, state.apply("I/Climate: climate onCreate"));
+        expect(null, state.apply("I/HVAC: 空调模式=COOL"));
+        expect(null, state.apply("I/Car: aircondition 1"));
+        expect(null, state.apply(on.replace("Status=0", "Status=1")));
+        expect(null, state.apply(property("15400505", "1", "2")));
+        expect(null, state.apply(turnOn.replace("VehPropStore", "Other")));
+        expect(null, state.apply(turnOn.replace("0xf(15)", "0x1(1)")));
+        expect(null, state.apply(turnOn.replace("0x2(2)", "0x2(1)")));
+        expect(null, state.apply(acChange(2, 0)));
+        if (state.snapshot().acOn != null) throw new AssertionError("unrelated line set HVAC power");
+
+        expect(null, state.apply(on));
+        if (!Boolean.TRUE.equals(state.snapshot().acOn)) throw new AssertionError("initial HVAC sample missing");
+        expect(null, state.apply(on));
+        expect(null, state.apply("I/Car: 空调关闭"));
+        expect("ac_off", state.apply(off));
+        expect(null, state.apply(turnOff));
+        expect("ac_on", state.apply(turnOn));
+        expect(null, state.apply(on));
+        expect(null, state.apply(turnOn));
+        state.resetSession();
+        if (state.snapshot().acOn != null) throw new AssertionError("stale HVAC power on reconnect");
+        expect(null, state.apply(off));
+        expect("ac_on", state.apply(on));
+
+        state.resetSession();
+        expect("ac_on", state.apply(turnOn));
+        expect(null, state.apply(acChange(2, 2)));
+        expect(null, state.apply(on));
+        state.resetSession();
+        expect("ac_off", state.apply(turnOff));
+        expect(null, state.apply(turnOff));
+        state.resetSession();
+        expect(null, state.apply(on));
+        expect("ac_on", state.apply(turnOn));
+        expect(null, state.apply(turnOn));
+    }
+
+    private static String acChange(int current, int previous) {
+        return "I/VehPropStore#2.4.0801(441): R: prop: 0x15400505,Value new:0x" + current
+                + "(" + current + "), old:0x" + previous + "(" + previous + "), aredId:0xf(15)";
     }
 
     private static void checkPower() {

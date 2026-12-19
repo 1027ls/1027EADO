@@ -41,6 +41,17 @@ public final class CarState {
     private static final Pattern AC_MODE = Pattern.compile(
             "(?:ac_mode|acmode|air_mode|aircondition_mode|air_condition_mode|climate|空调模式)\\s*[:=]\\s*([A-Za-z0-9_+-]+)",
             Pattern.CASE_INSENSITIVE);
+    // This head unit reports HVAC power for the whole cabin (area 0xf).
+    // Only the property store supplies both endpoints of the first switch action.
+    private static final Pattern AC_POWER_CHANGE = Pattern.compile(
+            "^(?:[VDIWEF]/)?VehPropStore#2\\.4\\.0801\\s*\\(\\s*\\d+\\s*\\)\\s*:\\s*R:\\s*"
+                    + "[Pp]rop:\\s*0[xX]15400505\\s*,\\s*Value new:\\s*0[xX]0*([12])\\(\\1\\)"
+                    + "\\s*,\\s*old:\\s*0[xX]0*([12])\\(\\2\\)\\s*,\\s*are[ad]Id:\\s*0[xX]0*[fF]\\(15\\)\\s*$");
+    private static final Pattern AC_POWER_SAMPLE = Pattern.compile(
+            "\\bCarValue\\{\\s*PropId\\s*=\\s*(?:0x15400505|356517125)\\s*,\\s*AreaId\\s*=\\s*(?:0x0*f|15)"
+                    + "\\s*,\\s*Value\\s*=\\s*([12])(?:\\.0+)?\\s*,\\s*Status\\s*=\\s*0"
+                    + "(?:\\s*,\\s*Timestamp\\s*=\\s*\\d+)?\\s*\\}",
+            Pattern.CASE_INSENSITIVE);
     private static final Pattern PROP = Pattern.compile(
             "PropId\\s*=\\s*(0x[0-9a-fA-F]+|\\d+)[^}]*Value\\s*=\\s*([-+]?\\d+(?:\\.\\d+)?)",
             Pattern.CASE_INSENSITIVE);
@@ -53,7 +64,6 @@ public final class CarState {
             + "\\s*,\\s*are[ad]Id:\\s*0x0\\(0\\)", Pattern.CASE_INSENSITIVE);
 
     // Stable Android-car property IDs used by the original vehicle parser.
-    private static final long HVAC_POWER = 0x15400505L;
     private static final long HVAC_FAN = 0x15400514L;
     private static final long HVAC_TEMP = 0x15600503L;
     private static final long HVAC_FAN_DIR = 0x15400501L;
@@ -73,7 +83,7 @@ public final class CarState {
     private Boolean turnRightOn;
     private Boolean hazardOn;
     private Boolean acOn;
-    private boolean acSwitchKnown;
+    private Boolean lastAcSwitchEvent;
     private Boolean acAuto;
     private String acMode;
     private Float acTemperature;
@@ -178,6 +188,7 @@ public final class CarState {
         stockPowerSeen = false;
         gear = lastConfirmedGear = null;
         hazardOn = null;
+        acOn = lastAcSwitchEvent = null;
     }
 
     public synchronized Update apply(String original) {
@@ -193,6 +204,7 @@ public final class CarState {
         String line = original.replace('：', ':');
         boolean powerReport = parsePower(line);
         boolean stockGearReport = parseGear(line);
+        boolean acSwitched = parseAcPower(line);
         parseAc(line);
         boolean hazardReport = parseHazard(line);
         parseLights(line, allowLogHeadlight);
@@ -209,6 +221,7 @@ public final class CarState {
                 addEvent(events, Events.get(power == Power.ON ? "engine_start" : "engine_stop"));
             lastConfirmedPower = power;
         }
+        if (acSwitched) addEvent(events, Events.get(after.acOn ? "ac_on" : "ac_off"));
         events.addAll(eventsFor(before, after, previousConfirmedGear));
         return new Update(before, after, events, stockGearReport, hazardReport, powerReport);
     }
@@ -233,7 +246,7 @@ public final class CarState {
                 || lower.contains("headlight") || lower.contains("head_light") || lower.contains("近光")
                 || lower.contains("远光") || lower.contains("turn_") || lower.contains("hazard")
                 || lower.contains("双闪") || lower.contains("propi") || lower.contains("propid")
-                || lower.contains("0x2940341b");
+                || lower.contains("0x2940341b") || lower.contains("0x15400505");
     }
 
     private boolean parsePower(String line) {
@@ -283,6 +296,28 @@ public final class CarState {
         return false;
     }
 
+    private boolean parseAcPower(String line) {
+        if (!line.contains("15400505") && !line.contains("356517125")) return false;
+        Matcher change = AC_POWER_CHANGE.matcher(line);
+        if (change.matches()) {
+            acOn = "2".equals(change.group(1));
+            if (change.group(1).equals(change.group(2))) {
+                lastAcSwitchEvent = acOn;
+                return false;
+            }
+        } else {
+            Matcher sample = AC_POWER_SAMPLE.matcher(line);
+            if (!sample.find()) return false;
+            Boolean previous = acOn;
+            acOn = "2".equals(sample.group(1));
+            if (previous == null || previous.equals(acOn)) return false;
+        }
+        // Either callback may arrive first. Announce the same action only once.
+        if (acOn.equals(lastAcSwitchEvent)) return false;
+        lastAcSwitchEvent = acOn;
+        return true;
+    }
+
     private void parseAc(String line) {
         String lower = line.toLowerCase(Locale.US);
         Matcher property = PROP.matcher(line);
@@ -290,11 +325,7 @@ public final class CarState {
             long id = number(property.group(1));
             float value = floatValue(property.group(2), Float.NaN);
             if (Float.isNaN(value)) continue;
-            if (id == HVAC_POWER && (value == 1f || value == 2f)) {
-                acSwitchKnown = true;
-                acOn = value == 2f;
-            }
-            else if (id == HVAC_FAN && value == Math.round(value) && value >= 0 && value <= 12) {
+            if (id == HVAC_FAN && value == Math.round(value) && value >= 0 && value <= 12) {
                 acFan = Math.round(value);
             }
             else if (id == HVAC_TEMP) setTemperature(value);
@@ -313,16 +344,7 @@ public final class CarState {
             if (value >= 0 && value <= 12) acFan = value;
         }
         Matcher mode = AC_MODE.matcher(line);
-        if (mode.find()) {
-            acMode = mode.group(1);
-            if (acSwitchKnown) return;
-            String token = acMode.toUpperCase(Locale.US);
-            if (token.contains("OFF") || token.equals("0")) acOn = Boolean.FALSE;
-            else if (token.contains("ON") || token.contains("COOL") || token.contains("HEAT") || token.equals("1")) acOn = Boolean.TRUE;
-        } else if (!acSwitchKnown && (lower.contains("空调") || lower.contains("climate") || lower.contains("aircondition"))) {
-            if (containsOn(line)) acOn = Boolean.TRUE;
-            else if (containsOff(line)) acOn = Boolean.FALSE;
-        }
+        if (mode.find()) acMode = mode.group(1);
     }
 
     private boolean parseHazard(String line) {
@@ -358,14 +380,6 @@ public final class CarState {
         else if (token.equals("OFF") || token.equals("0") || token.equals("FALSE")) headlightOn = false;
     }
 
-    private static boolean containsOn(String value) {
-        String token = value.toLowerCase(Locale.US);
-        return token.contains(" on") || token.contains("=on") || token.contains("开启") || token.contains("打开") || token.endsWith(" 1");
-    }
-    private static boolean containsOff(String value) {
-        String token = value.toLowerCase(Locale.US);
-        return token.contains(" off") || token.contains("=off") || token.contains("关闭") || token.contains("关") || token.endsWith(" 0");
-    }
     private void setTemperature(float value) { if (!Float.isNaN(value) && value >= 5f && value <= 45f) acTemperature = value; }
     private static String fanDirection(int value) {
         if (value == 1) return "吹面";
@@ -397,8 +411,6 @@ public final class CarState {
             addEvent(events, Events.get("turn_right_on"));
         if (before.hazardOn != after.hazardOn && Boolean.TRUE.equals(after.hazardOn))
             addEvent(events, Events.get("hazard_on"));
-        if (before.acOn != after.acOn && after.acOn != null)
-            addEvent(events, Events.get(after.acOn ? "ac_on" : "ac_off"));
         if (before.acTemperature == null ? after.acTemperature != null : !before.acTemperature.equals(after.acTemperature))
             addEvent(events, Events.get("ac_temp"));
         if (before.acFan == null ? after.acFan != null : !before.acFan.equals(after.acFan))
