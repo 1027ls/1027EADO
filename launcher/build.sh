@@ -54,6 +54,7 @@ mkdir "$scratch/gen" "$scratch/classes" "$scratch/dex" "$scratch/tests"
     "$project/src/cn/eado1027/track/ReverseFlashGate.java" \
     "$project/src/cn/eado1027/track/RearAssist.java" \
     "$project/src/cn/eado1027/track/RearProximity.java" \
+    "$project/src/cn/eado1027/track/DriveRadarLog.java" \
     "$project/src/cn/eado1027/track/RadarSignals.java" \
     "$project/src/cn/eado1027/track/RearSensors.java" \
     "$project/src/cn/eado1027/track/VehicleClosureState.java" \
@@ -67,7 +68,7 @@ mkdir "$scratch/gen" "$scratch/classes" "$scratch/dex" "$scratch/tests"
     "$project/src/cn/eado1027/track/LrcParser.java" \
     "$project/src/cn/eado1027/track/LrcFileMatcher.java" \
     "$project/tests/cn/eado1027/track/"*.java
-for test_class in MotionPolicyTest TripStoreTest TrackHotspotServerTest StartupSequenceTest DesktopWakePolicyTest DesktopSessionPolicyTest WidgetLayoutPolicyTest ThemePolicyTest LocalPlacePolicyTest MusicDataTest SteeringWheelPolicyTest MusicRhythmPolicyTest CoverArtworkPolicyTest MediaControlPolicyTest KuwoTimingPolicyTest IgnitionPolicyTest CarStateTest VehicleClosureStateTest RearProximityTest RearAssistTest ReverseFlashGateTest RearSensorsTest RadarSignalsTest; do
+for test_class in MotionPolicyTest TripStoreTest TrackHotspotServerTest StartupSequenceTest DesktopWakePolicyTest DesktopSessionPolicyTest WidgetLayoutPolicyTest ThemePolicyTest LocalPlacePolicyTest MusicDataTest SteeringWheelPolicyTest MusicRhythmPolicyTest CoverArtworkPolicyTest MediaControlPolicyTest KuwoTimingPolicyTest IgnitionPolicyTest CarStateTest VehicleClosureStateTest RearProximityTest RearAssistTest ReverseFlashGateTest RearSensorsTest RadarSignalsTest DriveRadarLogTest; do
     "$jdk/bin/java" -Djava.io.tmpdir="$scratch" -cp "$scratch/tests" "cn.eado1027.track.$test_class"
 done
 "$bin/aapt2" compile --dir "$project/res" -o "$scratch/res.zip"

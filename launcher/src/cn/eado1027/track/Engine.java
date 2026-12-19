@@ -44,7 +44,8 @@ public final class Engine {
     private final CarLog reverseLog;
     private final Runnable restartReverse = this::startReverse;
     private final RearSensors sensors = new RearSensors();
-    private final RadarSignals radar = new RadarSignals();
+    private final RadarSignals radar = new RadarSignals(this::recordRadar);
+    private volatile DriveRadarLog driveLog;
     private final RadarPropertyReader radarReader;
     private final Runnable refreshRadar = this::refreshRadarReader;
     private boolean radarRequested;
@@ -121,6 +122,10 @@ public final class Engine {
             Log.w(TAG, CarLog.NO_PERMISSION);
             publishStatus(CarLog.NO_PERMISSION);
             return;
+        }
+        if (DesktopStartupController.vehicleProfile()) {
+            configureDriveLog();
+            recordRadar("LISTEN_START", 0L, "");
         }
         publishStatus("正在准备车辆日志监听");
         startReverse();
@@ -281,11 +286,34 @@ public final class Engine {
                 radarRequested = true;
                 radarReader.start();
             }
+            recordRadar("D_SUBSCRIBED", 0L, radarReader.registered() ? "1" : "0");
             main.postDelayed(refreshRadar, 9000L);
         } else {
             radarRequested = false;
             radarReader.stop();
         }
+    }
+
+    private void configureDriveLog() {
+        if (driveLog != null || !DesktopStartupController.vehicleProfile()
+                || !preferences.getBoolean(RadarSignals.LOG_PREF, true)) return;
+        try {
+            java.io.File dir = app.getExternalFilesDir("drive-radar");
+            if (dir == null) dir = new java.io.File(app.getFilesDir(), "drive-radar");
+            driveLog = new DriveRadarLog(dir);
+        } catch (RuntimeException unavailable) {
+            Log.w(TAG, "D 挡日志目录不可用");
+        }
+    }
+
+    void driveLoggingChanged() {
+        configureDriveLog();
+        recordRadar("LOG_ENABLED", 0L, "");
+    }
+
+    private void recordRadar(String kind, long ns, String value) {
+        DriveRadarLog sink = driveLog;
+        if (sink != null && preferences.getBoolean(RadarSignals.LOG_PREF, true)) sink.record(kind, ns, value);
     }
 
     private boolean drivePrompt(boolean moving) {
@@ -318,6 +346,7 @@ public final class Engine {
         if (!changed) return;
         main.post(() -> {
             if (session != generation || !driveRadarCurrent()) return;
+            recordRadar("ALERT_EVENT", 0L, "");
             CarState.Snapshot snapshot = state.snapshot();
             emitVehicleUpdate(new CarState.Update(snapshot, snapshot, Events.get(RadarSignals.EVENT)));
         });

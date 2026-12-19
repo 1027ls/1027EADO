@@ -1199,6 +1199,7 @@ public final class LauncherActivity extends Activity {
         box.addView(driveRadarStatus);
         addSettingsSwitch(box, "行驶时提醒", RadarSignals.MOVING_PREF, true, carEngine::driveRadarSettingsChanged);
         addSettingsSwitch(box, "停车等候时提醒", RadarSignals.STOPPED_PREF, true, carEngine::driveRadarSettingsChanged);
+        addSettingsSwitch(box, "本地路测日志", RadarSignals.LOG_PREF, true, carEngine::driveLoggingChanged);
         TextView detail = text("仅提示雷达信号变化，无法判断车距或来车方向。", 14, MUTED);
         detail.setPadding(dp(8), dp(4), dp(8), dp(8));
         box.addView(detail);

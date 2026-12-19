@@ -19,7 +19,8 @@ public final class RadarSignalsTest {
         new RadarSignalsTest().freshness();
         new RadarSignalsTest().malformed();
         new RadarSignalsTest().silenceBetweenEpisodes();
-        System.out.println("RadarSignalsTest: 8 D-only replay groups passed");
+        driveLogOnly();
+        System.out.println("RadarSignalsTest: 9 D-only replay groups passed");
     }
 
     private static long ns(long ms) { return (ms + 100000) * 1000000; }
@@ -146,6 +147,24 @@ public final class RadarSignalsTest {
         line(6200, SPEED, "0.0");
         hal(7900,"PowerStatus","ON");
         check(!sector(8500,5) && sector(8650,4), "rearmed after quiet period");
+    }
+    private static void driveLogOnly() {
+        java.util.List<String> recorded = new java.util.ArrayList<>();
+        RadarSignals test = new RadarSignals((kind, stamp, value) -> recorded.add(kind));
+        CarState state = new CarState();
+        String prefix = "I/DefHal#2.4.0801(521): R: Current_";
+        test.state(0, 0, state.apply(prefix + "PowerStatus:ON"));
+        test.state(10, 0, state.apply(prefix + "Gear:D"));
+        test.log(20, 0, property(GEAR, "8", 20));
+        test.log(100, 0, property(SPEED, "0.0", 100));
+        test.onSectors(1200, ns(-1), vector(0));
+        test.log(1300, 0, property(PARKING, parking(100), 1300));
+        check(test.log(1400, 0, property(PARKING, parking(95), 1400)), "confirmed when logging");
+        test.state(1500, 0, state.apply(prefix + "Gear:R"));
+        test.onSectors(1600, ns(1600), vector(8));
+        test.log(1700, 0, property(PARKING, parking(75), 1700));
+        check(recorded.equals(Arrays.asList("D_BEGIN", "D_GEAR", "SPEED_RAW", "PROPERTY_16",
+                "LOG_8", "LOG_8", "CONFIRMED", "D_END")), "end diagnostics before reverse");
     }
     private static void check(boolean value, String msg) {
         if (!value) throw new AssertionError(msg);

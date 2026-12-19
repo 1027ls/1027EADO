@@ -8,6 +8,15 @@ import java.util.regex.Pattern;
 final class RadarSignals {
     static final String MOVING_PREF = "drive-radar-moving", STOPPED_PREF = "drive-radar-stopped";
     static final String EVENT = "radar_drive";
+    static final String LOG_PREF = "drive-radar-log";
+    interface Recorder { void record(String kind, long timestampNs, String value); }
+    private final Recorder recorder;
+    RadarSignals() { this(null); }
+    RadarSignals(Recorder recorder) { this.recorder = recorder; }
+
+    private void trace(String kind, long ns, String value) {
+        if (recorder != null) recorder.record(kind, ns, value);
+    }
     static final long PROMPT_MS = 1300L;
     // Measured heartbeat periods are about 6 s (gear), 2 s (power), and 5 s (speed).
     private static final long GEAR_MS = 8500L, POWER_MS = 5000L, SPEED_MS = 6500L;
@@ -45,6 +54,7 @@ final class RadarSignals {
     }
 
     private void leaveDrive() {
+        if (enteredAt >= 0) trace("D_END", 0, "");
         gearAt = enteredAt = speedAt = lastChange = -1;
         anchorNs = 0;
         parking.clear();
@@ -69,6 +79,7 @@ final class RadarSignals {
             if (!fresh(now, gearAt, GEAR_MS)) {
                 leaveDrive();
                 enteredAt = now-age;
+                trace("D_BEGIN", 0, "");
             }
             gearAt = now-age;
         }
@@ -92,6 +103,7 @@ final class RadarSignals {
             if (ns <= anchorNs || now-age < enteredAt) return false;
             if ("11400400".equals(id)) {
                 if (!"8".equals(value)) { leaveDrive(); return false; }
+                trace("D_GEAR", ns, "8");
                 anchorNs = ns;
                 anchorAt = now-age;
                 return false;
@@ -102,6 +114,7 @@ final class RadarSignals {
                 if (moving != (speed > 0) || !fresh(now, speedAt, SPEED_MS)) cancel();
                 anchorNs = ns;
                 anchorAt = speedAt = now-age;
+                trace("SPEED_RAW", ns, value);
                 moving = speed > 0;
                 return false;
             }
@@ -113,12 +126,14 @@ final class RadarSignals {
             for (int i=0; i<values.length; i++) {
                 values[i] = eight ? Byte.parseByte(tokens[i].trim()) & 255 : Integer.parseInt(tokens[i].trim());
             }
+            trace(eight ? "LOG_8" : "LOG_16", ns, value);
             return accept(now, ns, values, eight ? parking : sectors);
         } catch (NumberFormatException invalid) { return false; }
     }
 
     synchronized boolean onSectors(long now, long ns, int[] values) {
         if (!active(now) || values == null || values.length != 16) return false;
+        if (recorder != null) trace("PROPERTY_16", ns, Arrays.toString(values));
         return accept(now, ns, values, sectors);
     }
 
@@ -161,6 +176,7 @@ final class RadarSignals {
         if (!quiet) return false;
         source = channel;
         promptAt = now;
+        trace("CONFIRMED", ns, Integer.toString(values.length));
         return true;
     }
 
