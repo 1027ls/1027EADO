@@ -67,6 +67,8 @@ public final class Engine {
     private long lastAcSwitchAt = -1L;
     private CarState.Update pendingAcFan, pendingAcTemperature;
     private final GearSpeech gearSpeech = new GearSpeech();
+    private final CarLog gearLog;
+    private final Runnable restartGear = this::startGearLog;
     private final Handler gearHandler = Build.VERSION.SDK_INT >= 28
             ? Handler.createAsync(Looper.getMainLooper()) : new Handler(Looper.getMainLooper());
     private final Runnable flushAcAdjustments = this::flushAcAdjustments;
@@ -87,6 +89,24 @@ public final class Engine {
         preferences = LauncherPreferences.prefs(app);
         radarReader = new RadarPropertyReader(app, this::onRadarSectors, this::recordRadar);
         settings = app.getContentResolver();
+        gearLog = CarLog.forGear(app, new CarLog.Listener() {
+            private boolean first;
+            @Override public void onStatus(String value) { first = true; }
+            @Override public void onLine(String line) {
+                if (!listening) return;
+                int session = generation;
+                RearAssist.Report report = RearAssist.Report.parse(line, System.currentTimeMillis());
+                observeGear(report, session, false, "gear");
+                if (first && report.stamp >= 0 && gearSpeech.current() != null) {
+                    first = false;
+                    Log.i("EadoGear", "main-only reader ready inputMs=" + report.age);
+                }
+            }
+            @Override public void onFailure(String value, boolean retryable) {
+                Log.w("EadoGear", "main-only reader unavailable, keeping HAL fallback");
+                if (listening && retryable) main.postDelayed(restartGear, 5000L);
+            }
+        });
         reverseLog = new CarLog(context, new CarLog.Listener() {
             @Override public void onLine(String line) { reverseLine(line); }
             @Override public void onStatus(String value) { Log.i("EadoReverse", "倒挡监听就绪"); }
@@ -131,6 +151,7 @@ public final class Engine {
         }
         publishStatus("正在准备车辆日志监听");
         startReverse();
+        startGearLog();
         startReader();
     }
 
@@ -140,6 +161,8 @@ public final class Engine {
         stopObservingHeadlights();
         main.removeCallbacks(reconnect);
         clearAcAdjustments();
+        main.removeCallbacks(restartGear);
+        gearLog.stop();
         gearHandler.removeCallbacksAndMessages(null);
         gearSpeech.reset();
         lastAcSwitchAt = -1L;
@@ -209,7 +232,7 @@ public final class Engine {
         main.post(() -> {
             if (!listening || generation != currentGeneration || log.isRunning()) return;
             // The filtered reader continues during a general-reader reconnect.
-            if (!reverseLog.isRunning()) gearSpeech.reset();
+            if (!reverseLog.isRunning() && !gearLog.isRunning()) gearSpeech.reset();
             clearAcAdjustments();
             lastAcSwitchAt = -1L;
             Log.w(TAG, value);
@@ -354,6 +377,10 @@ public final class Engine {
         });
     }
 
+    private void startGearLog() {
+        if (listening && DesktopStartupController.vehicleProfile() && gearLog.hasPermission()) gearLog.start();
+    }
+
     private void startReverse() {
         if (listening && DesktopStartupController.vehicleProfile() && reverseLog.hasPermission()) reverseLog.start();
     }
@@ -468,7 +495,7 @@ public final class Engine {
 
     boolean gearSpeechCurrent(String key) {
         String gear = gearSpeech.current();
-        return listening && (reverseLog.isRunning() || log.isRunning()) && gear != null
+        return listening && (gearLog.isRunning() || reverseLog.isRunning() || log.isRunning()) && gear != null
                 && key.equalsIgnoreCase("gear_" + gear);
     }
 

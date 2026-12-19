@@ -29,7 +29,8 @@ public final class CarLog {
     static final String NO_PERMISSION = "车辆日志未授权";
     private static final String REVERSE_REGEX =
             "(Current_Gear|Current_PowerStatus|" + CarState.HAZARD_CHANGE_PREFIX + ")";
-    private final boolean reverseOnly;
+    private static final String GEAR_REGEX = "(Current_Gear|0x11400400)";
+    private final boolean reverseOnly, gearOnly;
     private final Context app;
     private final Listener listener;
     private final Object lock = new Object();
@@ -42,6 +43,15 @@ public final class CarLog {
     }
 
     CarLog(Context context, Listener listener, boolean reverseOnly) {
+        this(context, listener, reverseOnly, false);
+    }
+
+    static CarLog forGear(Context context, Listener listener) {
+        return new CarLog(context, listener, false, true);
+    }
+
+    private CarLog(Context context, Listener listener, boolean reverseOnly, boolean gearOnly) {
+        this.gearOnly = gearOnly;
         this.reverseOnly = reverseOnly;
         Context value = context.getApplicationContext();
         app = value == null ? context : value;
@@ -57,7 +67,7 @@ public final class CarLog {
     public void start() {
         synchronized (lock) {
             if (reader != null) return;
-            Thread worker = new Thread(this::read, reverseOnly ? "EADO-reverse" : "EADO-car-log");
+            Thread worker = new Thread(this::read, gearOnly ? "EADO-gear" : reverseOnly ? "EADO-reverse" : "EADO-car-log");
             worker.setDaemon(true);
             reader = worker;
             worker.start();
@@ -96,11 +106,17 @@ public final class CarLog {
             String since = new SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US).format(new Date());
             // Fixed command arguments: do not accept package/UI text as a shell command.
             // R reports must not wait behind the camera and radar stream.
-            ProcessBuilder command = new ProcessBuilder("/system/bin/logcat", "-b", "main", "-b", "system",
-                    "-T", since, "--regex=" + (reverseOnly ? REVERSE_REGEX : VEHICLE_REGEX));
+            // Gear reports are in main. Keep this stream independent of system
+            // buffer merging, vehicle-wide parsing and the reverse request worker.
+            ProcessBuilder command = gearOnly
+                    ? new ProcessBuilder("/system/bin/logcat", "-b", "main", "-T", since, "--regex=" + GEAR_REGEX)
+                    : new ProcessBuilder("/system/bin/logcat", "-b", "main", "-b", "system",
+                            "-T", since, "--regex=" + (reverseOnly ? REVERSE_REGEX : VEHICLE_REGEX));
             if (briefOnly) java.util.Collections.addAll(command.command(), "-v", "brief");
             else java.util.Collections.addAll(command.command(), "-v", "time", "-v", "epoch",
                     "-v", "uid", "-v", "printable");
+            if (gearOnly) java.util.Collections.addAll(command.command(), "-s",
+                    "DefHal#2.4.0801:I", "VehPropStore#2.4.0801:I", "Ps-Ver@230625:I");
             if (reverseOnly) java.util.Collections.addAll(command.command(), "-s",
                     "DefHal#2.4.0801:I", "VehPropStore#2.4.0801:I");
             child = command.redirectErrorStream(true).start();
@@ -115,8 +131,8 @@ public final class CarLog {
                 if (line.length() > 16384) continue;
                 if (!briefOnly && (line.startsWith("Invalid parameter ") && line.contains("to -v")
                         || line.startsWith("logcat:") && (line.contains("format") || line.contains("-v")))) {
-                    if (reverseOnly) {
-                        failure = "倒挡日志缺少来源信息";
+                    if (reverseOnly || gearOnly) {
+                        failure = gearOnly ? "挡位日志缺少来源信息" : "倒挡日志缺少来源信息";
                         retryable = false;
                         break;
                     }

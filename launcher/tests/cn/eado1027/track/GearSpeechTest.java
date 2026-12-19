@@ -64,6 +64,21 @@ public final class GearSpeechTest {
         check(lane.observe(60000, legacy, true) == null && "P".equals(lane.current()), "legacy baseline");
         RearAssist.Report legacyD = RearAssist.Report.parse("I/DefHal#2.4.0801(441): R: Current_Gear:D", WALL);
         check(lane.observe(61000, legacyD, true) != null, "legacy D");
+        lane.reset();
+        String store = "I/VehPropStore#2.4.0801( root:  441): R: prop: 0x11400400,Value new:0x4(4), old:0x4(4), aredId:0x0(0)";
+        check(raw(store, 90012, 12) == null && "P".equals(lane.current()), "stock P baseline");
+        check(raw(store.replace("new:0x4(4)", "new:0x2(1)"), 90600, 4) == null, "inconsistent selector");
+        check(raw(store.replace("0x0(0)", "0x1(1)"), 90650, 1) == null, "wrong zone");
+        n = raw(store.replace("new:0x4(4)", "new:0x1(1)"), 91003, 3);
+        check(n != null && n.delayMs == 217, "direct N");
+        raw(store.replace("new:0x4(4)", "new:0x0(0)"), 91083, 7);
+        check(!lane.take(n, 91220), "76ms N suppressed by native transition");
+        r = raw(store.replace("new:0x4(4)", "new:0x2(2)"), 91686, 4);
+        check(r != null && r.delayMs == 76 && lane.take(r, 91762), "direct R");
+        check(shift("R", 92138, 456) == null, "slow HAL R cannot repeat");
+        n = raw(store.replace("new:0x4(4)", "new:0x1(1)"), 93009, 9);
+        check(n != null && lane.take(n, 93220), "stable N");
+        check(shift("N", 93905, 905) == null, "late second stream does not repeat");
         System.out.println("GearSpeechTest passed: fast path, selector, stale, handover, legacy");
     }
 }

@@ -3,9 +3,12 @@ package cn.eado1027.track;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Voice-only gear timeline. Neither input is allowed to issue a vehicle command here. */
+/** Voice-only gear timeline. No input is allowed to issue a vehicle command here. */
 final class GearSpeech {
     private static final long MAX_AGE_MS = 1000L;
+    private static final Pattern STORE = Pattern.compile(
+            "^I/VehPropStore#2\\.4\\.0801\\( *[1-9][0-9]*\\): R: prop: 0x11400400,\\s*"
+            + "Value new:0x0*([01248])\\(\\1\\),\\s*old:0x[0-9a-fA-F]+\\([0-9]+\\),\\s*are[ad]Id:0x0\\(0\\)$");
     private static final Pattern SELECTOR = Pattern.compile(
             "^I/Ps-Ver@230625\\( *[1-9][0-9]*\\): onPropertyChange: CarValue\\{PropId=0x11400400, "
             + "AreaId=0x0, Value=([01248]), Status=0, Timestamp=([1-9][0-9]{0,18})\\}$");
@@ -35,7 +38,18 @@ final class GearSpeech {
 
     synchronized String current() { return current; }
 
-    // Use elapsed time for ordering. The two readers may deliver the same native line
+    private static String selection(int value) {
+        switch (value) {
+            case 1: return "N";
+            case 2: return "R";
+            case 4: return "P";
+            case 8: return "D";
+            case 0: return "UNAVAILABLE";
+            default: return null;
+        }
+    }
+
+    // Use elapsed time for ordering. The readers may deliver the same native line
     // in either order. Only the general reader can fall back to legacy brief format.
     synchronized Change observe(long now, RearAssist.Report input, boolean brief) {
         long age = input.age;
@@ -45,6 +59,11 @@ final class GearSpeech {
         }
         if (age < 0 || age > MAX_AGE_MS || age > now || now - age < lastAt) return null;
         String gear = input.stockGear();
+        if (gear == null && input.stamp >= 0 && input.brief.startsWith("I/VehPropStore#")) {
+            Matcher store = STORE.matcher(input.brief);
+            if (!store.matches()) return null;
+            gear = selection(store.group(1).charAt(0) - '0');
+        }
         if (gear == null && input.stamp >= 0) {
             Matcher m = SELECTOR.matcher(input.brief);
             if (!m.matches()) return null;
@@ -53,15 +72,12 @@ final class GearSpeech {
             catch (NumberFormatException invalid) { return null; }
             if (ns <= lastPropertyNs) return null;
             lastPropertyNs = ns;
-            // The values below are from the stock GEAR_SELECTION callback only.
-            switch (m.group(1)) {
-                case "1": gear = "N"; break;
-                case "2": gear = "R"; break;
-                case "4": gear = "P"; break;
-                case "8": gear = "D"; break;
-                default: gear = "UNAVAILABLE";
-            }
+            gear = selection(m.group(1).charAt(0) - '0');
         }
+        return accept(gear, now, age);
+    }
+
+    private Change accept(String gear, long now, long age) {
         if (gear == null) return null;
         lastAt = now - age;
         if ("UNAVAILABLE".equals(gear)) {
