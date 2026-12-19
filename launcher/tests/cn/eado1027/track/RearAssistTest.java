@@ -13,6 +13,7 @@ public final class RearAssistTest {
         new RearAssistTest().recordedTransition();
         new RearAssistTest().heartbeat();
         new RearAssistTest().manualPriority();
+        new RearAssistTest().unchangedSwitch();
         new RearAssistTest().freshness();
         new RearAssistTest().untrustedReports();
         new RearAssistTest().reconnect();
@@ -94,6 +95,25 @@ public final class RearAssistTest {
         line(95, lights(1));
         line(96, lights(0));
         check(!trigger.valid(97, second), "manual change before send revokes both ways");
+    }
+
+    private void unchangedSwitch() {
+        start();
+        RearAssist.Shift shift = line(150, gear("R"));
+        String off = lights(0).replace("old:0x1(1)", "old:0x0(0)");
+        line(165, off);
+        line(170, off);
+        check(trigger.valid(190, shift), "duplicate off is not a switch action");
+        line(200, lights(0));
+        check(!trigger.valid(201, shift), "manual off wins even if the preceding on was lost");
+        line(220, gear("P"));
+        shift = line(250, gear("R"));
+        line(255, off.replace("old:0x0(0)", "old:0x1(0)"));
+        check(!trigger.valid(258, shift), "inconsistent old value cannot be ignored");
+        line(300, gear("D"));
+        shift = line(350, gear("R"));
+        line(355, lights(1));
+        check(!trigger.valid(360, shift), "manual on always cancels");
     }
 
     private void freshness() {

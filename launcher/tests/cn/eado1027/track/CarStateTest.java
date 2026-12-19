@@ -4,6 +4,7 @@ public final class CarStateTest {
     public static void main(String[] args) {
         checkPower();
         checkSessionReset();
+        checkNativeChanges();
         CarState state = new CarState();
         expect(null, state.apply("I/DefHal: R: Current_PowerStatus:OFF"));
         expect(null, state.apply("I/McuDataM: R: mculog:dsp_info:time=1, power=1, init=1"));
@@ -34,6 +35,44 @@ public final class CarStateTest {
         expect("door_front_right_open", state.apply(property("16400b00", "4", "2")));
         checkGear();
         System.out.println("CarStateTest passed");
+    }
+
+    private static void checkNativeChanges() {
+        CarState s = new CarState();
+        String left = "I/VehPropStore#2.4.0801(441): R: prop: 0x21400a36,Value new:0x2(2), old:0x1(1), aredId:0x0(0)";
+        String right = left.replace("21400a36", "21400a38");
+        String fan = "I/VehPropStore#2.4.0801(441): R: prop: 0x15400514,Value new:0x6(6), old:0x5(5), aredId:0xf(15)";
+        expect(null, s.apply(left.replace("VehPropStore", "Other"), false, 950));
+        expect(null, s.apply(left.replace("0x0(0)", "0x1(1)"), false, 960));
+        expect(null, s.apply(left.replace("0x2(2)", "0x1(2)"), false, 970));
+        expect("turn_left_on", s.apply(left, false, 1000));
+        expect(null, s.apply(property("21400a36", "0", "2"), false, 1011));
+        expect(null, s.apply(left, false, 1050));
+        expect(null, s.apply(left.replace("old:0x1(1)", "old:0x2(2)"), false, 1900));
+        expect("turn_left_on", s.apply(left, false, 2100)); // lost release
+        expect(null, s.apply(left.replace("new:0x2(2)", "new:0x1(1)"), false, 2180));
+        expect("turn_left_on", s.apply(property("21400a36", "0", "2"), false, 2210));
+        expect(null, s.apply(left, false, 2250));
+        expect("turn_right_on", s.apply(right, false, 3500));
+        expect(null, s.apply(right.replace("old:0x1(1)", "old:0x2(2)"), false, 4500));
+        expect("turn_right_on", s.apply(right, false, 5500));
+        expect("hazard_on", s.apply(hazardChange(1, 0, 0), false, 6200));
+        expect(null, s.apply(hazardChange(1, 0, 0), false, 6300));
+        expect(null, s.apply(hazardChange(1, 1, 0), false, 7300));
+        expect("hazard_on", s.apply(hazardChange(1, 0, 0), false, 7800));
+        expect(null, s.apply(fan.replace("old:0x5(5)", "old:0x6(6)")));
+        expect("ac_fan", s.apply(fan));
+        expect(null, s.apply(property("15400514", "f", "6")));
+        expect("door_rear_left_open", s.apply("D/CanManager: onDoorInfoChange area=16, state=2"));
+        if (!s.closureOpen("door_rear_left_open") || s.closureOpen("door_front_left_open"))
+            throw new AssertionError("wrong open door");
+        s.apply("D/CanManager: onDoorInfoChange area=16, state=1");
+        if (s.closureOpen("door_rear_left_open")) throw new AssertionError("door now closed");
+        expect("window_open", s.apply("D/CanManager: onWindowInfoChange area=16, state=5"));
+        if (!s.closureOpen("window_open")) throw new AssertionError("window");
+        s.resetSession();
+        if (s.closureOpen("window_open")) throw new AssertionError("stale window");
+        expect("turn_left_on", s.apply(left, false, 8200));
     }
 
     private static void checkAcPower() {

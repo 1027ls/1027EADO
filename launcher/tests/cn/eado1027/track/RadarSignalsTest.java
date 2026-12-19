@@ -19,8 +19,11 @@ public final class RadarSignalsTest {
         new RadarSignalsTest().freshness();
         new RadarSignalsTest().malformed();
         new RadarSignalsTest().silenceBetweenEpisodes();
+        new RadarSignalsTest().holdConnectionOnly();
+        new RadarSignalsTest().lateShiftTail();
+        new RadarSignalsTest().staleExit();
         driveLogOnly();
-        System.out.println("RadarSignalsTest: 9 D-only replay groups passed");
+        System.out.println("RadarSignalsTest: 12 D-only replay groups passed");
     }
 
     private static long ns(long ms) { return (ms + 100000) * 1000000; }
@@ -124,6 +127,50 @@ public final class RadarSignalsTest {
         check(!radar.active(9100), "expired power");
         hal(9200, "PowerStatus", "OFF");
         check(!radar.active(9200), "power off");
+    }
+    private void holdConnectionOnly() {
+        start("0.0");
+        hal(6100, "Gear", "D");
+        check(radar.monitoring(6200) && !radar.active(6200), "hold power gap, silence alerts");
+        check(!sector(6300,8) && !sector(6400,7), "no pair while power is stale");
+        hal(10046, "PowerStatus", "ON");
+        check(radar.active(10046), "power returns without needing a new gear");
+        check(!sector(11200,8) && !sector(11300,7), "speed needed after power gap");
+        line(11400, SPEED, "0.0");
+        check(!sector(11500,6) && sector(11600,5), "new samples after gap");
+        hal(14500, "PowerStatus", "ON");
+        hal(18500, "PowerStatus", "ON");
+        hal(22500, "PowerStatus", "ON");
+        check(radar.monitoring(24100) && !radar.active(24100), "gear heartbeat gap");
+        hal(24109, "Gear", "D");
+        check(radar.active(24109), "resume after 18 s gear gap");
+        line(24200,SPEED,"1.0");
+        check(!sector(24300,8) && !sector(24500,7), "transition guard after gap");
+        check(!sector(25600,6) && sector(25700,5), "fresh pair after rearm");
+        check(!radar.monitoring(37000), "hard timeout stops sensor");
+        hal(37000,"PowerStatus","ON");
+        check(!radar.monitoring(37000), "old gear cannot survive lost power");
+    }
+    private void lateShiftTail() {
+        start("0.0");
+        check(!radar.log(1100,750,property(PARKING, parking(68),350)), "late R tail 1");
+        check(!radar.log(1250,750,property(PARKING, parking(67),500)), "late R tail 2");
+        check(!radar.onSectors(1300,ns(410),vector(8)), "delayed sensor 1");
+        check(!radar.onSectors(1400,ns(510),vector(7)), "delayed sensor 2");
+        check(!sector(1500,6) && sector(1600,5), "fresh samples still work");
+    }
+    private void staleExit() {
+        start("1.0");
+        check(radar.monitoring(6100) && !radar.active(6100), "heartbeat late");
+        line(6150, GEAR, "2");
+        check(!radar.monitoring(6150), "R property cancels even when power stale");
+        hal(6200,"PowerStatus","ON");
+        check(!radar.active(6200), "power cannot resurrect D");
+        for (String stop : new String[]{"R","N","P","UNAVAILABLE"}) {
+            hal(6300, "Gear", "D");
+            hal(6350, "Gear", stop);
+            check(!radar.monitoring(6350), "immediate stop on " + stop);
+        }
     }
     private void malformed() {
         start("1.0");

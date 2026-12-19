@@ -23,7 +23,7 @@ final class RearAssist {
         private static final Pattern LIGHT = Pattern.compile(
                 "(?:" + HAL + "|^I/VehPropStore#2\\.4\\.0801\\([0-9]+\\): *R: *)"
                 + "[Pp]rop: *0[xX]2940341[bB] *, *Value new: *0x0*([01])\\(\\1\\) *,"
-                + " *old: *0x[0-9a-fA-F]+\\([0-9]+\\) *, *are[ad]Id: *0x0\\(0\\) *$");
+                + " *old: *0x([0-9a-fA-F]+)\\(([0-9]+)\\) *, *are[ad]Id: *0x0\\(0\\) *$");
         final String brief;
         final long age, stamp;
 
@@ -90,7 +90,11 @@ final class RearAssist {
             Matcher lamp = Report.LIGHT.matcher(report.brief);
             if (lamp.matches()) {
                 lastStamp = report.stamp;
-                manuallyOn = lamp.group(1).equals("1");
+                boolean on = lamp.group(1).equals("1");
+                // A 0 -> 0 heartbeat is not a manual switch operation. Only
+                // ignore a fully consistent global OFF sample; never an edge.
+                if (!manuallyOn && !on && lamp.group(2).matches("0+") && lamp.group(3).equals("0")) return null;
+                manuallyOn = on;
                 if (pending != null && valid(now, pending)) result = "双闪状态已变";
                 pending = null;
                 return null;

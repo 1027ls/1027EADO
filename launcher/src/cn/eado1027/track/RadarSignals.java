@@ -20,6 +20,9 @@ final class RadarSignals {
     static final long PROMPT_MS = 1300L;
     // Measured heartbeat periods are about 6 s (gear), 2 s (power), and 5 s (speed).
     private static final long GEAR_MS = 8500L, POWER_MS = 5000L, SPEED_MS = 6500L;
+    // On this head unit some log heartbeats were 18.01 s / 10.05 s apart.
+    // Allow a gap in the subscription only. The shorter limits still gate all prompts.
+    private static final long GEAR_HOLD_MS = 21000L, POWER_HOLD_MS = 13000L;
     private static final long CONFIRM_MS = 900L, QUIET_MS = 4000L;
     private static final Pattern PROPERTY = Pattern.compile(
             "^I/Ps-Ver@230625\\( *[1-9][0-9]*\\): onPropertyChange: CarValue\\{PropId=0x"
@@ -47,6 +50,10 @@ final class RadarSignals {
         return fresh(now, powerAt, POWER_MS) && fresh(now, gearAt, GEAR_MS);
     }
 
+    synchronized boolean monitoring(long now) {
+        return fresh(now, powerAt, POWER_HOLD_MS) && fresh(now, gearAt, GEAR_HOLD_MS);
+    }
+
     synchronized void reset() {
         leaveDrive();
         powerAt = -1;
@@ -55,7 +62,12 @@ final class RadarSignals {
 
     private void leaveDrive() {
         if (enteredAt >= 0) trace("D_END", 0, "");
-        gearAt = enteredAt = speedAt = lastChange = -1;
+        gearAt = enteredAt = lastChange = -1;
+        clearSamples();
+    }
+
+    private void clearSamples() {
+        speedAt = -1;
         anchorNs = 0;
         parking.clear();
         sectors.clear();
@@ -73,15 +85,23 @@ final class RadarSignals {
         if (update.powerReport && update.after.power != CarState.Power.ON) { reset(); return; }
         if (update.stockGearReport && !"D".equals(update.after.gear)) { leaveDrive(); return; }
         if (age < 0 || age > 1000 || age > now) return;
-        if (powerAt >= 0 && !fresh(now, powerAt, POWER_MS)) reset();
+        boolean recovering = enteredAt >= 0 && !active(now);
+        if (powerAt >= 0 && !fresh(now, powerAt, POWER_HOLD_MS)) reset();
         if (update.powerReport) powerAt = now-age;
         if (update.stockGearReport) {
-            if (!fresh(now, gearAt, GEAR_MS)) {
+            if (!fresh(now, gearAt, GEAR_HOLD_MS)) {
                 leaveDrive();
                 enteredAt = now-age;
                 trace("D_BEGIN", 0, "");
+                recovering = false;
             }
             gearAt = now-age;
+        }
+        if (recovering && active(now)) {
+            // Keep the connection but require a fresh speed and a new pair after a gap.
+            clearSamples();
+            enteredAt = now-age;
+            trace("D_RESUME", 0, "");
         }
     }
 
@@ -94,15 +114,19 @@ final class RadarSignals {
     // Establish the HAL time base with a fresh system property event. Cached callback
     // timestamps are never replaced with receipt time, even on a fresh subscription.
     synchronized boolean log(long now, long age, String line) {
-        if (age < 0 || age > 1000 || age > now || !active(now)) return false;
+        if (age < 0 || age > 1000 || age > now || !monitoring(now)) return false;
         Matcher m = PROPERTY.matcher(line);
         if (!m.matches()) return false;
         try {
             String id = m.group(1), value = m.group(2);
             long ns = Long.parseLong(m.group(3));
             if (ns <= anchorNs || now-age < enteredAt) return false;
+            if ("11400400".equals(id) && !"8".equals(value)) {
+                leaveDrive();
+                return false;
+            }
+            if (!active(now)) return false;
             if ("11400400".equals(id)) {
-                if (!"8".equals(value)) { leaveDrive(); return false; }
                 trace("D_GEAR", ns, "8");
                 anchorNs = ns;
                 anchorAt = now-age;
@@ -165,7 +189,9 @@ final class RadarSignals {
         channel.values = values.clone();
         channel.at = now;
         // Discard the transition tail and avoid carrying a candidate across speed modes.
-        channel.mask = now-enteredAt >= 1000 && fresh(now, speedAt, SPEED_MS) ? mask : 0;
+        // A sample acquired just after leaving R can reach the listener more than a
+        // second after the shift. Gate on acquisition time as well as delivery time.
+        channel.mask = now-enteredAt-Math.max(0L, delay) >= 1000 && fresh(now, speedAt, SPEED_MS) ? mask : 0;
         if (channel.mask == 0) {
             if (source == channel) cancel();
             return false;

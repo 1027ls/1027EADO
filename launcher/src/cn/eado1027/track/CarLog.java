@@ -25,7 +25,7 @@ public final class CarLog {
     private static final String VEHICLE_REGEX = "(Power|power|ignition|Gear|gear|HVAC|hvac"
             + "|aircondition|climate|[Tt]emp|[Ff]an|[Ww]ind|空调|挡|大灯"
             + "|headlight|head_light|近光|远光|turn_|hazard|双闪|onDoorInfoChange|onWindowInfoChange|[Pp]rop[Ii]d"
-            + "|0[xX]15400505|" + CarState.HAZARD_CHANGE_PREFIX + "|" + RearSensors.LOG_REGEX + ")";
+            + "|mPropertyId|0[xX](15400505|15400514|21400[aA]3[68])|" + CarState.HAZARD_CHANGE_PREFIX + "|" + RearSensors.LOG_REGEX + ")";
     static final String NO_PERMISSION = "车辆日志未授权";
     private static final String REVERSE_REGEX =
             "(Current_Gear|Current_PowerStatus|" + CarState.HAZARD_CHANGE_PREFIX + ")";

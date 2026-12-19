@@ -32,6 +32,24 @@ final class VehicleClosureState {
     private int windowsOpen;
     private boolean roofOpen;
 
+    boolean isOpen(String key) {
+        if (key == null) return false;
+        switch (key) {
+            case "door_front_left_open": return (doorsOpen & 1) != 0;
+            case "door_front_right_open": return (doorsOpen & 4) != 0;
+            case "door_rear_left_open": return (doorsOpen & 16) != 0;
+            case "door_rear_right_open": return (doorsOpen & 64) != 0;
+            case "window_open": return windowsOpen != 0;
+            case "sunroof_open": return roofOpen;
+            default: return false;
+        }
+    }
+
+    void reset() {
+        doorsOpen = windowsOpen = 0;
+        roofOpen = false;
+    }
+
     String apply(String line) {
         if (line == null) return null;
         Matcher callback = CALLBACK.matcher(line);

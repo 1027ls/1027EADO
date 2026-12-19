@@ -103,14 +103,22 @@ public final class LauncherActivity extends Activity {
     private final Engine.Listener carEngineListener = new Engine.Listener() {
         @Override public void onState(CarState.Snapshot state) { }
         @Override public void onEvent(Events.Event event, CarState.Snapshot state) {
-            if (event == null || (!resumed && !vehicleScreenActive())) return;
+            if (event == null) return;
+            if (!resumed && !vehicleScreenActive()) {
+                android.util.Log.i("EadoCarEventVoice", "Skipped event=" + event.key + " reason=screen_inactive");
+                return;
+            }
             if (eventVoiceEnabled()) {
+                android.util.Log.i("EadoCarEventVoice", "Dispatch event=" + event.key);
                 CarEventVoice.speak(LauncherActivity.this, event, state, text -> {
                     if (eventVoiceEnabled()) showEventSpeechPrompt(text);
                 }, vehicleVoiceDucking);
-            } else if (LauncherPreferences.prefs(LauncherActivity.this)
-                    .getBoolean("car-event-cue-enabled", DesktopFullscreen.hasVehicleBar())) {
-                CarEventCue.play(LauncherActivity.this, event);
+            } else {
+                android.util.Log.i("EadoCarEventVoice", "Skipped event=" + event.key + " reason=voice_disabled");
+                if (LauncherPreferences.prefs(LauncherActivity.this)
+                        .getBoolean("car-event-cue-enabled", DesktopFullscreen.hasVehicleBar())) {
+                    CarEventCue.play(LauncherActivity.this, event);
+                }
             }
         }
         @Override public void onReverseEntered() {
@@ -319,6 +327,7 @@ public final class LauncherActivity extends Activity {
         if (themes != null) themes.stop();
         if (steering != null) steering.stop();
         if (carEngine != null) { carEngine.removeListener(carEngineListener); carEngine.stop(); }
+        android.util.Log.i("EadoCarEventVoice", "Desktop destroyed, releasing playback");
         CarEventVoice.release();
         CarEventCue.release();
         if (playerPage != null) playerPage.release();

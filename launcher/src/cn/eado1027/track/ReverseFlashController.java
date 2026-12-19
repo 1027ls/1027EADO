@@ -300,17 +300,32 @@ final class ReverseFlashController {
         worker.execute(() -> {
             String result;
             ReverseFlashGate.Ticket ticket = null;
+            final long startedAt = SystemClock.elapsedRealtime();
+            String stage = "guard";
+            Network originalNetwork = null;
             try {
                 if (generation != id) return;
                 if (!guard.valid()) throw new ReverseFlashApi.Cancelled();
+                int remaining = gate.waitSeconds(SystemClock.elapsedRealtime());
+                if (remaining > 0) {
+                    android.util.Log.i("EadoReverse", "未发送 reason=cooldown seconds=" + remaining);
+                    restore(id, "防止重复闪灯，本次跳过，剩余 " + remaining + " 秒");
+                    return;
+                }
+                stage = "network";
                 Network start = activeNetwork();
+                originalNetwork = start;
                 if (start == null) throw new ReverseFlashApi.Failure("未联网，本次已跳过");
+                stage = "gate";
                 ticket = gate.begin(SystemClock.elapsedRealtime(), state.enabled,
                         () -> generation == id && start.equals(activeNetwork()) && guard.valid());
                 if (ticket == null) throw new ReverseFlashApi.Failure("状态已变或距上次闪灯不足 30 秒，已跳过");
+                stage = "local_grant";
                 JSONObject s = read();
                 if (!new State(s, true, false, false, "").enabled) throw new ReverseFlashApi.Cancelled();
+                stage = "refresh";
                 if (ReverseFlashApi.refresh(s, false, ticket)) vault().write(s.toString());
+                stage = "request";
                 ReverseFlashApi.flash(s, ticket);
                 android.util.Log.i("EadoReverse", "服务已受理");
                 result = "闪灯请求已受理，实际灯光以车辆为准";
@@ -323,8 +338,14 @@ final class ReverseFlashController {
                 pauseAndKeepGrant(id, denied.getMessage() + "，已暂停联动，请核对授权");
                 return;
             } catch (Exception error) {
-                android.util.Log.i("EadoReverse", ticket != null && ticket.attempted()
-                        ? "结果未知，未重发" : "未发出 " + error.getClass().getSimpleName());
+                long elapsed = SystemClock.elapsedRealtime() - startedAt;
+                String reason = ticket != null && ticket.attempted() ? "uncertain_no_retry"
+                        : generation != id ? "revoked"
+                        : !guard.valid() ? "shift_cancelled_or_expired"
+                        : originalNetwork == null ? "offline"
+                        : !originalNetwork.equals(activeNetwork()) ? "network_changed"
+                        : error.getClass().getSimpleName();
+                android.util.Log.i("EadoReverse", "stage=" + stage + " reason=" + reason + " elapsedMs=" + elapsed);
                 result = ticket != null && ticket.attempted() ? "闪灯结果未知，未重发" :
                         error instanceof ReverseFlashApi.Failure ? error.getMessage() : "网络或授权不可用，本次已跳过";
             } finally {

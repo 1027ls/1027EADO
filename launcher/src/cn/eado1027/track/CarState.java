@@ -47,6 +47,12 @@ public final class CarState {
             "^(?:[VDIWEF]/)?VehPropStore#2\\.4\\.0801\\s*\\(\\s*\\d+\\s*\\)\\s*:\\s*R:\\s*"
                     + "[Pp]rop:\\s*0[xX]15400505\\s*,\\s*Value new:\\s*0[xX]0*([12])\\(\\1\\)"
                     + "\\s*,\\s*old:\\s*0[xX]0*([12])\\(\\2\\)\\s*,\\s*are[ad]Id:\\s*0[xX]0*[fF]\\(15\\)\\s*$");
+    // A second source for the lever release and fan position if a CarValue callback was missed.
+    private static final Pattern STORE_SAMPLE = Pattern.compile(
+            "^I/VehPropStore#2\\.4\\.0801\\s*\\(\\s*\\d+\\s*\\)\\s*:\\s*R:\\s*"
+            + "prop:\\s*0x(21400a36|21400a38|15400514)\\s*,\\s*Value new:\\s*0x([0-9a-f]{1,8})\\((\\d{1,2})\\)\\s*,"
+            + "\\s*old:\\s*0x([0-9a-f]{1,8})\\((\\d{1,2})\\)\\s*,\\s*are[ad]Id:\\s*0x(0+|0*f)\\((0|15)\\)\\s*$",
+            Pattern.CASE_INSENSITIVE);
     private static final Pattern AC_POWER_SAMPLE = Pattern.compile(
             "\\bCarValue\\{\\s*PropId\\s*=\\s*(?:0x15400505|356517125)\\s*,\\s*AreaId\\s*=\\s*(?:0x0*f|15)"
                     + "\\s*,\\s*Value\\s*=\\s*([12])(?:\\.0+)?\\s*,\\s*Status\\s*=\\s*0"
@@ -60,7 +66,7 @@ public final class CarState {
             Pattern.CASE_INSENSITIVE);
     static final String HAZARD_CHANGE_PREFIX = "[Pp]rop:\\s*0[xX]2940341[bB]\\s*,";
     private static final Pattern HAZARD_CHANGE = Pattern.compile(HAZARD_CHANGE_PREFIX
-            + "\\s*Value new:\\s*0x[0-9a-f]+\\(([01])\\)\\s*,\\s*old:\\s*0x[0-9a-f]+\\(\\d+\\)"
+            + "\\s*Value new:\\s*0x[0-9a-f]+\\(([01])\\)\\s*,\\s*old:\\s*0x[0-9a-f]+\\((\\d+)\\)"
             + "\\s*,\\s*are[ad]Id:\\s*0x0\\(0\\)", Pattern.CASE_INSENSITIVE);
 
     // Stable Android-car property IDs used by the original vehicle parser.
@@ -81,6 +87,8 @@ public final class CarState {
     private boolean headlightSwitchKnown;
     private Boolean turnLeftOn;
     private Boolean turnRightOn;
+    private long leftEdgeAt = -1, rightEdgeAt = -1, hazardEdgeAt = -1;
+    private static final long CALLBACK_PAIR_MS = 500L;
     private Boolean hazardOn;
     private Boolean acOn;
     private Boolean lastAcSwitchEvent;
@@ -183,7 +191,12 @@ public final class CarState {
 
     public synchronized Snapshot snapshot() { return makeSnapshot(); }
 
+    synchronized boolean closureOpen(String key) { return closures.isOpen(key); }
+
     synchronized void resetSession() {
+        closures.reset();
+        turnLeftOn = turnRightOn = null;
+        leftEdgeAt = rightEdgeAt = hazardEdgeAt = -1;
         power = lastConfirmedPower = Power.UNKNOWN;
         stockPowerSeen = false;
         gear = lastConfirmedGear = null;
@@ -196,6 +209,10 @@ public final class CarState {
     }
 
     synchronized Update apply(String original, boolean allowLogHeadlight) {
+        return apply(original, allowLogHeadlight, -1L);
+    }
+
+    synchronized Update apply(String original, boolean allowLogHeadlight, long stamp) {
         if (original == null || original.isEmpty()) return null;
         String closureEvent = closures.apply(original);
         if (closureEvent == null && !relevant(original)) return null;
@@ -208,6 +225,7 @@ public final class CarState {
         parseAc(line);
         boolean hazardReport = parseHazard(line);
         parseLights(line, allowLogHeadlight);
+        long leverEdge = parseStoreSample(line);
         if (closureEvent != null || !sameSnapshot(before, makeSnapshot())) {
             updatedAt = System.currentTimeMillis();
         }
@@ -223,6 +241,31 @@ public final class CarState {
         }
         if (acSwitched) addEvent(events, Events.get(after.acOn ? "ac_on" : "ac_off"));
         events.addAll(eventsFor(before, after, previousConfirmedGear));
+        // A native 1 -> 2 (or switch 0 -> 1) edge proves a new operation even
+        // when the preceding release was lost. A repeated level never does.
+        if (stamp >= 0) {
+            if (Boolean.TRUE.equals(after.turnLeftOn)) {
+                if (!Boolean.TRUE.equals(before.turnLeftOn)) leftEdgeAt = stamp;
+                else if (leverEdge == TURN_LEFT && stamp - leftEdgeAt > CALLBACK_PAIR_MS) {
+                    leftEdgeAt = stamp;
+                    addEvent(events, Events.get("turn_left_on"));
+                }
+            }
+            if (Boolean.TRUE.equals(after.turnRightOn)) {
+                if (!Boolean.TRUE.equals(before.turnRightOn)) rightEdgeAt = stamp;
+                else if (leverEdge == TURN_RIGHT && stamp - rightEdgeAt > CALLBACK_PAIR_MS) {
+                    rightEdgeAt = stamp;
+                    addEvent(events, Events.get("turn_right_on"));
+                }
+            }
+            if (hazardReport && Boolean.TRUE.equals(after.hazardOn)) {
+                if (!Boolean.TRUE.equals(before.hazardOn)) hazardEdgeAt = stamp;
+                else if (stamp - hazardEdgeAt > CALLBACK_PAIR_MS && isFreshHazardEdge(line)) {
+                    hazardEdgeAt = stamp;
+                    addEvent(events, Events.get("hazard_on"));
+                }
+            }
+        }
         return new Update(before, after, events, stockGearReport, hazardReport, powerReport);
     }
 
@@ -246,7 +289,8 @@ public final class CarState {
                 || lower.contains("headlight") || lower.contains("head_light") || lower.contains("近光")
                 || lower.contains("远光") || lower.contains("turn_") || lower.contains("hazard")
                 || lower.contains("双闪") || lower.contains("propi") || lower.contains("propid")
-                || lower.contains("0x2940341b") || lower.contains("0x15400505");
+                || lower.contains("0x2940341b") || lower.contains("0x15400505")
+                || lower.contains("0x21400a3") || lower.contains("0x15400514");
     }
 
     private boolean parsePower(String line) {
@@ -345,6 +389,37 @@ public final class CarState {
         }
         Matcher mode = AC_MODE.matcher(line);
         if (mode.find()) acMode = mode.group(1);
+    }
+
+    private long parseStoreSample(String line) {
+        if (!line.startsWith("I/VehPropStore#")) return 0;
+        Matcher m = STORE_SAMPLE.matcher(line);
+        if (!m.matches()) return 0;
+        long prop = number("0x" + m.group(1));
+        int value = intValue(m.group(3), -1), old = intValue(m.group(5), -1);
+        int area = intValue(m.group(7), -1);
+        if (number("0x" + m.group(2)) != value || number("0x" + m.group(4)) != old
+                || number("0x" + m.group(6)) != area) return 0;
+        if (prop == HVAC_FAN) {
+            // Only a change supplies an adjustment. A heartbeat must not announce startup.
+            if (area == 15 && value <= 12 && old <= 12 && value != old) acFan = value;
+            return 0;
+        }
+        if (area != 0 || (value != 1 && value != 2) || (old != 1 && old != 2)) return 0;
+        if (value == 1) {
+            if (prop == TURN_LEFT) turnLeftOn = false;
+            if (prop == TURN_RIGHT) turnRightOn = false;
+        } else if (old == 1) {
+            if (prop == TURN_LEFT) turnLeftOn = true;
+            if (prop == TURN_RIGHT) turnRightOn = true;
+            return prop;
+        }
+        return 0;
+    }
+
+    private static boolean isFreshHazardEdge(String line) {
+        Matcher m = HAZARD_CHANGE.matcher(line);
+        return m.find() && "1".equals(m.group(1)) && "0".equals(m.group(2));
     }
 
     private boolean parseHazard(String line) {

@@ -33,8 +33,8 @@ public final class Engine {
     private static final long RECONNECT_DELAY_MS = 1_000L;
     private static final long RECONNECT_MAX_MS = 30_000L;
     private static final long STABLE_READER_MS = 30_000L;
-    private static final long AC_ADJUSTMENT_SETTLE_MS = 200L;
-    private static final long AC_SWITCH_SETTLE_MS = 700L;
+    private static final long AC_ADJUSTMENT_SETTLE_MS = 150L;
+    private static final long AC_SWITCH_SETTLE_MS = 300L;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final CarState state = new CarState();
     private final Context app;
@@ -48,7 +48,6 @@ public final class Engine {
     private volatile DriveRadarLog driveLog;
     private final RadarPropertyReader radarReader;
     private final Runnable refreshRadar = this::refreshRadarReader;
-    private boolean radarRequested;
     private final CopyOnWriteArrayList<Listener> listeners = new CopyOnWriteArrayList<Listener>();
     private final CarLog log;
     private final ContentResolver settings;
@@ -85,7 +84,7 @@ public final class Engine {
         Context application = context.getApplicationContext();
         app = application == null ? context : application;
         preferences = LauncherPreferences.prefs(app);
-        radarReader = new RadarPropertyReader(app, this::onRadarSectors);
+        radarReader = new RadarPropertyReader(app, this::onRadarSectors, this::recordRadar);
         settings = app.getContentResolver();
         reverseLog = new CarLog(context, new CarLog.Listener() {
             @Override public void onLine(String line) { reverseLine(line); }
@@ -109,6 +108,7 @@ public final class Engine {
     public void addListener(Listener listener) { if (listener != null) listeners.addIfAbsent(listener); }
     public void removeListener(Listener listener) { if (listener != null) listeners.remove(listener); }
     public CarState.Snapshot snapshot() { return state.snapshot(); }
+    boolean closureOpen(String key) { return state.closureOpen(key); }
     public String status() { return status; }
     public boolean isRunning() { return listening && log.isRunning(); }
 
@@ -142,7 +142,6 @@ public final class Engine {
         pendingGear = null;
         lastAcSwitchAt = -1L;
         main.removeCallbacks(refreshRadar);
-        radarRequested = false;
         radarReader.stop();
         log.stop();
         main.removeCallbacks(restartReverse);
@@ -209,6 +208,8 @@ public final class Engine {
             if (!listening || generation != currentGeneration || log.isRunning()) return;
             main.removeCallbacks(flushGear);
             pendingGear = null;
+            clearAcAdjustments();
+            lastAcSwitchAt = -1L;
             Log.w(TAG, value);
             if (!retryable || !log.hasPermission()) {
                 publishStatus(value);
@@ -260,14 +261,14 @@ public final class Engine {
                 if (!active && sensors.avmActive(now)) clearCameraOverlay(currentGeneration);
                 return;
             }
-            update = state.apply(line, !vehicleHeadlightKnown);
+            update = state.apply(line, !vehicleHeadlightKnown, source.stamp);
             if (update != null && (update.stockGearReport || update.hazardReport || update.powerReport)) {
                 boolean reversing = rear.inReverse(now);
                 rear.observe(now, update);
                 if (update.stockGearReport || update.powerReport) {
-                    boolean wasDriving = radar.active(now);
+                    boolean wasDriving = radar.monitoring(now);
                     radar.state(now, source.age, update);
-                    if (wasDriving != radar.active(now) || update.stockGearReport) main.post(refreshRadar);
+                    if (wasDriving != radar.monitoring(now) || update.stockGearReport) main.post(refreshRadar);
                 }
                 boolean active = rear.inReverse(now);
                 sensors.setReverse(active);
@@ -280,16 +281,12 @@ public final class Engine {
     private void refreshRadarReader() {
         main.removeCallbacks(refreshRadar);
         if (isRunning() && DesktopStartupController.vehicleProfile()
-                && radar.active(SystemClock.elapsedRealtime()) && (drivePrompt(true) || drivePrompt(false))) {
-            // Don't repeatedly bind a missing or restricted OEM service on every heartbeat.
-            if (!radarRequested) {
-                radarRequested = true;
-                radarReader.start();
-            }
+                && radar.monitoring(SystemClock.elapsedRealtime()) && (drivePrompt(true) || drivePrompt(false))) {
+            // The reader owns connection state, backoff and timeout handling.
+            radarReader.start();
             recordRadar("D_SUBSCRIBED", 0L, radarReader.registered() ? "1" : "0");
             main.postDelayed(refreshRadar, 9000L);
         } else {
-            radarRequested = false;
             radarReader.stop();
         }
     }
@@ -331,7 +328,7 @@ public final class Engine {
         long now = SystemClock.elapsedRealtime();
         String status = radar.status(now);
         if (!radar.active(now)) return status;
-        return status + (radarReader.registered() ? "\n16 区已订阅 · 车辆日志监听中" : "\n车辆日志监听中");
+        return status + "\n" + radarReader.status() + " · 车辆日志监听中";
     }
 
     private void onRadarSectors(long ns, int[] values) {
@@ -446,7 +443,15 @@ public final class Engine {
             clearAcAdjustments();
             lastAcSwitchAt = now;
         } else if ("ac_temp".equals(key) || "ac_fan".equals(key)) {
-            if ("ac_fan".equals(key) && lastAcSwitchAt >= 0 && now - lastAcSwitchAt < AC_SWITCH_SETTLE_MS) return;
+            if ("ac_fan".equals(key)) {
+                if (Boolean.FALSE.equals(update.after.acOn)) return;
+                if (lastAcSwitchAt >= 0 && now - lastAcSwitchAt < AC_SWITCH_SETTLE_MS) {
+                    // Ignore the automatic fan restore, not a second deliberate adjustment.
+                    lastAcSwitchAt = -1L;
+                    Log.d(TAG, "fan restored on AC switch");
+                    return;
+                }
+            }
             if ("ac_temp".equals(key)) pendingAcTemperature = update;
             else pendingAcFan = update;
             main.removeCallbacks(flushAcAdjustments);

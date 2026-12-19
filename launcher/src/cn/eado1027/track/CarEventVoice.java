@@ -29,20 +29,20 @@ import java.util.HashMap;
 import java.util.Locale;
 import java.util.Properties;
 
+import cn.eado1027.track.VoiceQueuePolicy.Result;
+
 /**
  * Local Chinese voice cues for vehicle events.
  *
  * Uses a single native voice on the supported Chang'an head unit.
- * Bundled recordings are available on other devices.
+ * Bundled clips can back up a failed start when the selected phrase matches.
  */
 public final class CarEventVoice {
     private static final String TAG = "EadoCarEventVoice";
-    private static final long SAME_EVENT_GAP_MS = 1200L;
     private static final long SPEED_EVENT_GAP_MS = 5000L;
     private static final long FOCUS_TIMEOUT_MS = 8000L;
     private static final long TTS_INIT_TIMEOUT_MS = 1500L;
     private static final long TTS_START_TIMEOUT_MS = 1200L;
-    private static final long QUEUE_MAX_AGE_MS = 4800L;
     private static final int RECORDING_RATE = 48000;
     private static final int RECORDING_FRAME_BYTES = 4;  // stereo PCM16
     private static final int MAX_RECORDING_BYTES = 4 * RECORDING_RATE * RECORDING_FRAME_BYTES;
@@ -74,6 +74,7 @@ public final class CarEventVoice {
     private static long recordingLastFrames;
     private static long recordingLastProgress;
     private static Runnable pendingPlaybackRetry;
+    private static Announcement retryAnnouncement;
     private static PlaybackDucking recordingDucking;
     private static int recordingFrames;
     private static long recordingDeadline;
@@ -98,8 +99,7 @@ public final class CarEventVoice {
     private static String activeUtterance;
     private static long nextUtterance;
     private static int ttsGeneration;
-    private static String lastKey = "";
-    private static long lastAt;
+    private static long lastSpeedAt = -SPEED_EVENT_GAP_MS;
     private static final Runnable releaseFocusTask = new Runnable() {
         @Override public void run() {
             if (starting != null) {
@@ -122,22 +122,22 @@ public final class CarEventVoice {
     private static final class Announcement {
         final Events.Event event;
         final String text;
-        final Float acTemperature;
-        final Integer acFan;
+        final CarState.Snapshot state;
         final boolean customText;
         final CarEventVoicePack previewPack;
         final SpeechStart speechStart;
         final PlaybackDucking playbackDucking;
         final int volume;
-        final long queuedAt = SystemClock.uptimeMillis();
+        final long queuedAt;
         boolean reportedStart;
 
-        Announcement(Events.Event event, String text, Float acTemperature, Integer acFan, boolean customText,
-                SpeechStart speechStart, PlaybackDucking playbackDucking, CarEventVoicePack previewPack, int volume) {
+        Announcement(Events.Event event, String text, CarState.Snapshot state, boolean customText,
+                SpeechStart speechStart, PlaybackDucking playbackDucking, CarEventVoicePack previewPack, int volume,
+                long queuedAt) {
             this.event = event;
             this.text = text;
-            this.acTemperature = acTemperature;
-            this.acFan = acFan;
+            this.state = state;
+            this.queuedAt = queuedAt;
             this.customText = customText;
             this.speechStart = speechStart;
             this.playbackDucking = playbackDucking;
@@ -166,30 +166,31 @@ public final class CarEventVoice {
     public static void speak(final Context context, final Events.Event event,
             final CarState.Snapshot state, final SpeechStart speechStart, final PlaybackDucking playbackDucking) {
         if (context == null || event == null) return;
-        final long now = SystemClock.uptimeMillis();
-        synchronized (CarEventVoice.class) {
-            long gap = Events.G_SPEED.equals(event.group) ? SPEED_EVENT_GAP_MS : SAME_EVENT_GAP_MS;
-            if (Events.G_LIGHT.equals(event.group) || Events.G_CLOSURE.equals(event.group)
-                    || isAcAdjustment(event)) gap = 0L;
-            if (event.key.equals(lastKey) && now - lastAt < gap) return;
-            lastKey = event.key;
-            lastAt = now;
-        }
-        MAIN.post(new Runnable() {
-            @Override public void run() {
-                Context application = context.getApplicationContext();
-                Context target = application == null ? context : application;
-                loadConfig(target);
-                String text = phrase(event, state);
-                if (!text.isEmpty()) {
-                    Float acTemperature = state == null ? null : state.acTemperature;
-                    Integer acFan = state == null ? null : state.acFan;
-                    boolean custom = !templateFor(event, phrases).equals(templateFor(event, defaultPhrases));
-                    speakOnMain(target, new Announcement(event, text, acTemperature, acFan, custom,
-                            speechStart, playbackDucking, null, configuredVolume(target)));
+        final long now = SystemClock.elapsedRealtime();
+        Runnable dispatch = () -> {
+            // State changes have already been debounced by Engine. A second shift to
+            // the same gear may be genuine even if an intermediate gear was brief.
+            if (Events.G_SPEED.equals(event.group)) {
+                if (now - lastSpeedAt < SPEED_EVENT_GAP_MS) {
+                    Log.i(TAG, "Voice skipped reason=rate event=" + event.key);
+                    return;
                 }
+                lastSpeedAt = now;
             }
-        });
+            Context application = context.getApplicationContext();
+            Context target = application == null ? context : application;
+            loadConfig(target);
+            String text = phrase(event, state);
+            if (text.isEmpty()) {
+                Log.i(TAG, "Voice skipped reason=empty event=" + event.key);
+                return;
+            }
+            boolean custom = !templateFor(event, phrases).equals(templateFor(event, defaultPhrases));
+            speakOnMain(target, new Announcement(event, text, state, custom,
+                    speechStart, playbackDucking, null, configuredVolume(target), now));
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) dispatch.run();
+        else MAIN.post(dispatch);
     }
 
     static void previewBuiltIn(Context context, CarEventVoicePack pack, PlaybackDucking ducking, int volume) {
@@ -200,7 +201,8 @@ public final class CarEventVoice {
             boolean factoryVoice = usesVehicleVoice();
             Events.Event example = Events.get(factoryVoice ? "ac_fan" : "engine_start");
             String text = factoryVoice ? "风量三档。" : example.offlineText;
-            speakOnMain(appContext, new Announcement(example, text, null, null, false, null, ducking, pack, volume));
+            speakOnMain(appContext, new Announcement(example, text, null, false, null, ducking, pack, volume,
+                    SystemClock.elapsedRealtime()));
         });
     }
 
@@ -226,55 +228,83 @@ public final class CarEventVoice {
     }
 
     public static void release() {
-        MAIN.post(new Runnable() {
-            @Override public void run() {
-                pending = null;
-                starting = null;
-                activeUtterance = null;
-                if (pendingPlaybackRetry != null) MAIN.removeCallbacks(pendingPlaybackRetry);
-                pendingPlaybackRetry = null;
-                vehicleAnnouncement = null;
-                if (vehicleSpeech != null) {
-                    vehicleSpeech.release();
-                    vehicleSpeech = null;
-                }
-                recordingQueue.clear();
-                ttsGeneration++;
-                MAIN.removeCallbacks(ttsInitTimeout);
-                stopRecording();
-                MAIN.removeCallbacks(releaseFocusTask);
-                abandonFocus();
-                if (tts != null) {
-                    try { tts.stop(); } catch (RuntimeException ignored) { }
-                    try { tts.shutdown(); } catch (RuntimeException ignored) { }
-                }
-                tts = null;
-                app = null;
-                audio = null;
-                focusListener = null;
-                focusRequest = null;
-                phrases = null;
-                defaultPhrases = null;
-                configLoaded = false;
-                audioStream = DEFAULT_AUDIO_STREAM;
-                fallbackAudioStream = DEFAULT_FALLBACK_STREAM;
-                speechRate = 1.0f;
-                speechPitch = 1.0f;
-                initializing = false;
-                ready = false;
-                unavailable = false;
-            }
-        });
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            MAIN.post(CarEventVoice::release);
+            return;
+        }
+        if (hasActivePlayback() || !recordingQueue.isEmpty()) Log.i(TAG, "Voice queue cleared reason=release");
+        pending = null;
+        starting = null;
+        activeUtterance = null;
+        if (pendingPlaybackRetry != null) MAIN.removeCallbacks(pendingPlaybackRetry);
+        pendingPlaybackRetry = null;
+        retryAnnouncement = null;
+        vehicleAnnouncement = null;
+        if (vehicleSpeech != null) {
+            vehicleSpeech.release();
+            vehicleSpeech = null;
+        }
+        recordingQueue.clear();
+        ttsGeneration++;
+        MAIN.removeCallbacks(ttsInitTimeout);
+        stopRecording();
+        MAIN.removeCallbacks(releaseFocusTask);
+        abandonFocus();
+        if (tts != null) {
+            try { tts.stop(); } catch (RuntimeException ignored) { }
+            try { tts.shutdown(); } catch (RuntimeException ignored) { }
+        }
+        tts = null;
+        app = null;
+        audio = null;
+        focusListener = null;
+        focusRequest = null;
+        phrases = null;
+        defaultPhrases = null;
+        configLoaded = false;
+        audioStream = DEFAULT_AUDIO_STREAM;
+        fallbackAudioStream = DEFAULT_FALLBACK_STREAM;
+        speechRate = 1.0f;
+        speechPitch = 1.0f;
+        initializing = false;
+        ready = false;
+        unavailable = false;
     }
 
     private static void speakOnMain(Context context, Announcement announcement) {
         if (context == null || !isCurrent(context, announcement)) return;
         if (app == null) app = context;
         loadConfig(context);
-        if (hasActivePlayback()) {
-            queueRecording(announcement);
-            return;
+        Log.i(TAG, "Voice request event=" + announcement.event.key);
+        if (announcement.state != null) {
+            for (int i = recordingQueue.size() - 1; i >= 0; i--) {
+                Announcement old = recordingQueue.get(i);
+                if (VoiceQueuePolicy.replaces(announcement.event, old.event) || !isCurrent(context, old)) {
+                    recordingQueue.remove(i);
+                    Log.i(TAG, "Voice removed reason=superseded event=" + old.event.key);
+                }
+            }
+            if (retryAnnouncement != null && (VoiceQueuePolicy.replaces(announcement.event, retryAnnouncement.event)
+                    || VoiceQueuePolicy.interrupt(announcement.event, retryAnnouncement.event))) {
+                MAIN.removeCallbacks(pendingPlaybackRetry);
+                pendingPlaybackRetry = null;
+                retryAnnouncement = null;
+            }
+            Announcement active = vehicleAnnouncement != null ? vehicleAnnouncement : recordingAnnouncement;
+            if (active != null && VoiceQueuePolicy.interrupt(announcement.event, active.event)) {
+                Log.i(TAG, "Voice preempted event=" + active.event.key + " by=" + announcement.event.key);
+                if (vehicleAnnouncement != null) {
+                    vehicleAnnouncement = null;
+                    vehicleSpeech.cancelCurrent();
+                }
+                stopRecording();
+            }
         }
+        queueRecording(announcement);
+        playNextRecording();
+    }
+
+    private static void startPlayback(Context context, Announcement announcement) {
         if (usesVehicleVoice()) {
             playVehicleVoice(context, announcement, false);
             return;
@@ -305,44 +335,20 @@ public final class CarEventVoice {
         return DesktopStartupController.vehicleProfile();
     }
 
-    private static boolean isAcAdjustment(Events.Event event) {
-        return "ac_temp".equals(event.key) || "ac_fan".equals(event.key);
-    }
-
     private static void queueRecording(Announcement announcement) {
-        boolean isGear = Events.G_GEAR.equals(announcement.event.group);
-        int lowestPriority = Integer.MAX_VALUE;
-        int oldestAtLowestPriority = 0;
-        for (int index = 0; index < recordingQueue.size(); index++) {
-            Announcement pending = recordingQueue.get(index);
-            if ((isAcAdjustment(announcement.event) && pending.event.key.equals(announcement.event.key))
-                    || (isGear && Events.G_GEAR.equals(pending.event.group))) {
-                recordingQueue.set(index, announcement);
+        if (recordingQueue.size() >= MAX_PENDING_RECORDINGS) {
+            int lowest = 0;
+            for (int i = 1; i < recordingQueue.size(); i++) {
+                if (VoiceQueuePolicy.priority(recordingQueue.get(i).event)
+                        < VoiceQueuePolicy.priority(recordingQueue.get(lowest).event)) lowest = i;
+            }
+            if (VoiceQueuePolicy.priority(announcement.event) < VoiceQueuePolicy.priority(recordingQueue.get(lowest).event)) {
+                Log.i(TAG, "Voice skipped reason=queue_full event=" + announcement.event.key);
                 return;
             }
-            int priority = recordingPriority(pending.event);
-            if (priority < lowestPriority) {
-                lowestPriority = priority;
-                oldestAtLowestPriority = index;
-            }
-        }
-        if (recordingQueue.size() == MAX_PENDING_RECORDINGS) {
-            if (recordingPriority(announcement.event) < lowestPriority) {
-                Log.d(TAG, "Offline voice queue full; dropped event=" + announcement.event.key);
-                return;
-            }
-            Announcement evicted = recordingQueue.remove(oldestAtLowestPriority);
-            Log.d(TAG, "Offline voice queue full; evicted event=" + evicted.event.key);
+            Log.i(TAG, "Voice evicted event=" + recordingQueue.remove(lowest).event.key);
         }
         recordingQueue.add(announcement);
-    }
-
-    private static int recordingPriority(Events.Event event) {
-        if (Events.G_ENGINE.equals(event.group) || Events.G_SPEED.equals(event.group)
-                || Events.G_REAR.equals(event.group) || Events.G_CLOSURE.equals(event.group)) return 3;
-        if (Events.G_LIGHT.equals(event.group) || Events.G_GEAR.equals(event.group)) return 2;
-        if (isAcAdjustment(event)) return 0;
-        return 1;
     }
 
     private static void ensureTts(Context context) {
@@ -520,7 +526,7 @@ public final class CarEventVoice {
         vehicleAnnouncement = announcement;
         if (vehicleSpeech.speak(announcement.text, announcement.volume, new VehicleTextSpeech.Listener() {
             @Override public boolean canStart() {
-                return !Events.G_REAR.equals(announcement.event.group) || isCurrent(context, announcement);
+                return isCurrent(context, announcement);
             }
 
             @Override public void onStarted() {
@@ -529,36 +535,36 @@ public final class CarEventVoice {
                 notifyStarted(announcement, announcement.text, "vehicle TTS");
             }
 
-            @Override public void onFinished(boolean started) {
-                if (vehicleAnnouncement != announcement) return;
-                if (started) {
-                    vehicleAnnouncement = null;
-                    stopRecording();
-                    Log.i(TAG, "Native vehicle TTS finished event=" + announcement.event.key);
-                    playNextRecording();
-                } else {
-                    handleVehicleVoiceFailure(context, announcement, retried);
-                }
+            @Override public void onFinished(Result result, boolean started) {
+                if (vehicleAnnouncement == announcement)
+                    finishVehicleVoice(context, announcement, result, started, retried);
             }
         })) return;
-        handleVehicleVoiceFailure(context, announcement, retried);
+        finishVehicleVoice(context, announcement, Result.FAILED, false, retried);
     }
 
-    private static void handleVehicleVoiceFailure(Context context, Announcement announcement, boolean retried) {
+    private static void finishVehicleVoice(Context context, Announcement announcement, Result result,
+            boolean started, boolean retried) {
         vehicleAnnouncement = null;
         stopRecording();
-        if (Events.G_REAR.equals(announcement.event.group) && !isCurrent(context, announcement)) {
+        if (result == Result.COMPLETE) {
+            Log.i(TAG, "Native vehicle TTS finished event=" + announcement.event.key + " started=" + started);
             playNextRecording();
             return;
         }
-        if (!retried) {
+        Log.w(TAG, "Native vehicle TTS stopped event=" + announcement.event.key
+                + " reason=" + result + " started=" + started + " retry=" + retried);
+        if (started || result == Result.STALE || !isCurrent(context, announcement)) {
+            playNextRecording();
+            return;
+        }
+        if (VoiceQueuePolicy.mayRetry(result, started, retried)) {
             scheduleRetry(context, announcement, () -> playVehicleVoice(context, announcement, true));
             return;
         }
-        Log.w(TAG, "Native vehicle TTS unavailable after retry event=" + announcement.event.key);
-        if (RadarSignals.EVENT.equals(announcement.event.key)) fallbackCue(context, announcement.event.key);
-        showCaption(announcement, announcement.text);
-        playNextRecording();
+        // Only a failed start is eligible for a recording. Never repeat a phrase
+        // that had a BEGIN callback, even if it was interrupted or timed out.
+        playRecording(context, announcement);
     }
 
     private static void playRecording(Context context, Announcement announcement) {
@@ -567,13 +573,13 @@ public final class CarEventVoice {
 
     private static void playRecording(Context context, Announcement announcement, boolean useFallbackStream) {
         if (context == null) return;
-        // The new event uses native speech or system TTS. No recorded clip exists.
-        if (Events.G_REAR.equals(announcement.event.group)) {
-            if (isCurrent(context, announcement)) {
-                showCaption(announcement, announcement.text);
-                fallbackCue(context, announcement.event.key);
-            }
+        if (!isCurrent(context, announcement)) {
             playNextRecording();
+            return;
+        }
+        // Custom prompts and rear warnings have no matching recorded clip.
+        if (announcement.customText || Events.G_REAR.equals(announcement.event.group)) {
+            captionFallback(context, announcement);
             return;
         }
         if (app == null) app = context;
@@ -585,6 +591,10 @@ public final class CarEventVoice {
         String asset = announcement.event.key + ".pcm";
         try {
             Recording clip = loadRecording(context, announcement, pack, asset);
+            if (!announcement.text.equals(clip.caption)) {
+                captionFallback(context, announcement);
+                return;
+            }
             byte[] pcm = clip.pcm;
             AudioAttributes attributes = Build.VERSION.SDK_INT >= 21 ? recordingAttributes(stream) : null;
             boolean playerDucking = beginRecordingDucking(announcement.playbackDucking);
@@ -602,6 +612,11 @@ public final class CarEventVoice {
             int written = track.write(pcm, 0, pcm.length);
             if (written != pcm.length || track.getState() != AudioTrack.STATE_INITIALIZED) {
                 throw new IllegalStateException("AudioTrack write returned " + written);
+            }
+            if (!isCurrent(context, announcement)) {
+                stopRecording();
+                playNextRecording();
+                return;
             }
             track.play();
             if (track.getPlayState() != AudioTrack.PLAYSTATE_PLAYING) {
@@ -624,9 +639,7 @@ public final class CarEventVoice {
         } catch (IOException missingAsset) {
             Log.w(TAG, "Offline voice asset unavailable: " + asset);
             stopRecording();
-            abandonFocus();
-            fallbackCue(context, announcement.event.key);
-            playNextRecording();
+            captionFallback(context, announcement);
         } catch (RuntimeException unsupportedPlayer) {
             Log.w(TAG, "Offline PCM voice could not start event=" + announcement.event.key
                     + " stream=" + stream, unsupportedPlayer);
@@ -637,7 +650,7 @@ public final class CarEventVoice {
     private static Recording loadRecording(Context context, Announcement announcement,
             CarEventVoicePack pack, String defaultAsset)
             throws IOException {
-        Float temperature = announcement.acTemperature;
+        Float temperature = announcement.state == null ? null : announcement.state.acTemperature;
         if ("ac_temp".equals(announcement.event.key) && temperature != null
                 && temperature >= 16f && temperature <= 32f) {
             int tenths = Math.round(temperature * 10);
@@ -650,7 +663,7 @@ public final class CarEventVoice {
                 }
             }
         }
-        Integer fan = announcement.acFan;
+        Integer fan = announcement.state == null ? null : announcement.state.acFan;
         if ("ac_fan".equals(announcement.event.key) && fan != null && fan >= 0 && fan <= 12) {
             String asset = "fan/" + fan + ".pcm";
             return readVoicePackRecording(context, pack, asset, "风量 " + fan + " 档。");
@@ -744,7 +757,7 @@ public final class CarEventVoice {
         announcement.reportedStart = true;
         Log.i(TAG, "Voice started event=" + announcement.event.key + " backend=" + backend
                 + " volumeLevel=" + announcement.volume
-                + " waitMs=" + (SystemClock.uptimeMillis() - announcement.queuedAt));
+                + " waitMs=" + (SystemClock.elapsedRealtime() - announcement.queuedAt));
         showCaption(announcement, caption);
     }
 
@@ -763,18 +776,30 @@ public final class CarEventVoice {
 
     private static void retryRecording(Context context, Announcement announcement, boolean alreadyRetried) {
         stopRecording();
-        if (!alreadyRetried && context != null) {
+        if (announcement.reportedStart) {
+            playNextRecording();
+        } else if (!alreadyRetried && context != null) {
             scheduleRetry(context, announcement, () -> playRecording(context, announcement, true));
         } else {
             Log.w(TAG, "Voice playback unavailable after retry event=" + announcement.event.key);
-            fallbackCue(context, announcement.event.key);
-            playNextRecording();
+            captionFallback(context, announcement);
         }
     }
 
+    private static void captionFallback(Context context, Announcement announcement) {
+        if (context != null && !announcement.reportedStart && isCurrent(context, announcement)) {
+            Log.i(TAG, "Voice caption fallback event=" + announcement.event.key);
+            showCaption(announcement, announcement.text);
+            fallbackCue(context, announcement.event.key);
+        }
+        playNextRecording();
+    }
+
     private static void scheduleRetry(Context context, Announcement announcement, Runnable retry) {
+        retryAnnouncement = announcement;
         pendingPlaybackRetry = () -> {
             pendingPlaybackRetry = null;
+            retryAnnouncement = null;
             if (isCurrent(context, announcement)) retry.run();
             else playNextRecording();
         };
@@ -786,36 +811,38 @@ public final class CarEventVoice {
         while (!recordingQueue.isEmpty()) {
             int pick = 0;
             for (int i = 1; i < recordingQueue.size(); i++) {
-                if (recordingPriority(recordingQueue.get(i).event)
-                        > recordingPriority(recordingQueue.get(pick).event)) pick = i;
+                if (VoiceQueuePolicy.priority(recordingQueue.get(i).event)
+                        > VoiceQueuePolicy.priority(recordingQueue.get(pick).event)) pick = i;
             }
             Announcement queued = recordingQueue.remove(pick);
             if (isCurrent(app, queued)) {
-                speakOnMain(app, queued);
+                startPlayback(app, queued);
                 return;
             }
         }
     }
 
     private static boolean isCurrent(Context context, Announcement announcement) {
-        if (SystemClock.uptimeMillis() - announcement.queuedAt > QUEUE_MAX_AGE_MS) {
-            Log.i(TAG, "Voice event expired before playback event=" + announcement.event.key);
+        long age = SystemClock.elapsedRealtime() - announcement.queuedAt;
+        Events.Event event = announcement.event;
+        if (age > VoiceQueuePolicy.lifetimeMs(event)) {
+            Log.i(TAG, "Voice skipped reason=expired event=" + event.key + " ageMs=" + age);
             return false;
         }
-        if (RadarSignals.EVENT.equals(announcement.event.key)) {
-            return SystemClock.uptimeMillis() - announcement.queuedAt <= RadarSignals.PROMPT_MS
-                    && Engine.get(context).driveRadarCurrent();
-        }
-        if (Events.G_REAR.equals(announcement.event.group)) {
-            return SystemClock.uptimeMillis() - announcement.queuedAt <= RearProximity.FRESH_MS
-                    && Engine.get(context).rearWarningCurrent();
-        }
-        if (!Events.G_GEAR.equals(announcement.event.group)) return true;
+        if (announcement.state == null) return true;
         Engine engine = Engine.get(context);
-        String gear = engine.snapshot().gear;
-        boolean current = engine.isRunning() && gear != null
-                && announcement.event.key.equalsIgnoreCase("gear_" + gear);
-        if (!current) Log.i(TAG, "Gear announcement superseded event=" + announcement.event.key);
+        boolean current;
+        if (RadarSignals.EVENT.equals(event.key)) {
+            current = age <= RadarSignals.PROMPT_MS && engine.driveRadarCurrent();
+        } else if (Events.G_REAR.equals(event.group)) {
+            current = age <= RearProximity.FRESH_MS && engine.rearWarningCurrent();
+        } else if (Events.G_CLOSURE.equals(event.group)) {
+            current = engine.closureOpen(event.key);
+        } else {
+            current = (!Events.G_GEAR.equals(event.group) || engine.isRunning())
+                    && VoiceQueuePolicy.matches(event, announcement.state, engine.snapshot(), age);
+        }
+        if (!current) Log.i(TAG, "Voice skipped reason=superseded event=" + event.key + " ageMs=" + age);
         return current;
     }
 
