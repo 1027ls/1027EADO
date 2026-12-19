@@ -80,6 +80,7 @@ public final class LauncherActivity extends Activity {
     private SteeringWheelController steering;
     private Engine carEngine;
     private TextView rearObservation;
+    private TextView driveRadarStatus;
     private ReverseFlashSwitch reverseFlashSwitch;
     private CarEventFlashView eventFlash;
     private ForegroundSpeedBadge speedBadge;
@@ -154,6 +155,7 @@ public final class LauncherActivity extends Activity {
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             updateStatus();
+            if (driveRadarStatus != null) setTextIfChanged(driveRadarStatus, carEngine.driveRadarStatus());
             if (rearObservation != null) setTextIfChanged(rearObservation, carEngine.rearObservation());
             if (reverseFlashSwitch != null) reverseFlashSwitch.refresh();
             if (resumed) main.postDelayed(this, 1000L - System.currentTimeMillis() % 1000L);
@@ -1157,6 +1159,7 @@ public final class LauncherActivity extends Activity {
                 break;
             case CONTROLS:
                 addSetting(box, "后车监测与倒车双闪", this::showRearAssist);
+                addSetting(box, "D 挡雷达提醒", this::showDriveRadar);
                 addSetting(box, "方向盘按键", () -> SteeringWheelSettingsView.show(this, steering));
                 addSetting(box, AccessibilitySvc.enabled(this)
                         ? "导航与方向盘辅助 · 已开启" : "开启导航与方向盘辅助", () ->
@@ -1187,6 +1190,19 @@ public final class LauncherActivity extends Activity {
                 break;
         }
         showSettingsSheet(category.title, box, this::showSettings);
+    }
+
+    private void showDriveRadar() {
+        LinearLayout box = column();
+        driveRadarStatus = text(carEngine.driveRadarStatus(), 15, WHITE);
+        driveRadarStatus.setPadding(dp(8), dp(6), dp(8), dp(8));
+        box.addView(driveRadarStatus);
+        addSettingsSwitch(box, "行驶时提醒", RadarSignals.MOVING_PREF, true, carEngine::driveRadarSettingsChanged);
+        addSettingsSwitch(box, "停车等候时提醒", RadarSignals.STOPPED_PREF, true, carEngine::driveRadarSettingsChanged);
+        TextView detail = text("仅提示雷达信号变化，无法判断车距或来车方向。", 14, MUTED);
+        detail.setPadding(dp(8), dp(4), dp(8), dp(8));
+        box.addView(detail);
+        showSettingsSheet("D 挡雷达提醒", box, () -> showSettingsCategory(SettingsCategory.CONTROLS));
     }
 
     private void showRearAssist() {
@@ -1339,6 +1355,7 @@ public final class LauncherActivity extends Activity {
     }
     private void clearSheetBindings() {
         rearObservation = null;
+        driveRadarStatus = null;
         reverseFlashSwitch = null;
         if (themeBindings.size() > permanentThemeBindings)
             themeBindings.subList(permanentThemeBindings, themeBindings.size()).clear();

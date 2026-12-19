@@ -44,6 +44,10 @@ public final class Engine {
     private final CarLog reverseLog;
     private final Runnable restartReverse = this::startReverse;
     private final RearSensors sensors = new RearSensors();
+    private final RadarSignals radar = new RadarSignals();
+    private final RadarPropertyReader radarReader;
+    private final Runnable refreshRadar = this::refreshRadarReader;
+    private boolean radarRequested;
     private final CopyOnWriteArrayList<Listener> listeners = new CopyOnWriteArrayList<Listener>();
     private final CarLog log;
     private final ContentResolver settings;
@@ -80,6 +84,7 @@ public final class Engine {
         Context application = context.getApplicationContext();
         app = application == null ? context : application;
         preferences = LauncherPreferences.prefs(app);
+        radarReader = new RadarPropertyReader(app, this::onRadarSectors);
         settings = app.getContentResolver();
         reverseLog = new CarLog(context, new CarLog.Listener() {
             @Override public void onLine(String line) { reverseLine(line); }
@@ -131,6 +136,9 @@ public final class Engine {
         main.removeCallbacks(flushGear);
         pendingGear = null;
         lastAcSwitchAt = -1L;
+        main.removeCallbacks(refreshRadar);
+        radarRequested = false;
+        radarReader.stop();
         log.stop();
         main.removeCallbacks(restartReverse);
         reverseLog.stop();
@@ -143,6 +151,8 @@ public final class Engine {
             state.resetSession();
             rear.reset();
             sensors.reset();
+            radar.reset();
+            if (listening) main.post(refreshRadar);
         }
     }
 
@@ -234,6 +244,9 @@ public final class Engine {
         synchronized (state) {
             if (!listening || generation != currentGeneration) return;
             long now = SystemClock.elapsedRealtime();
+            if (RadarSignals.handles(line)) {
+                postRadar(currentGeneration, radar.log(now, source.age, line));
+            }
             if (line.startsWith("I/EvsService(")
                     || (line.startsWith("I/Ps-Ver@230625(") && line.contains("0x21703406"))) {
                 boolean active = sensors.avmActive(now);
@@ -246,12 +259,68 @@ public final class Engine {
             if (update != null && (update.stockGearReport || update.hazardReport || update.powerReport)) {
                 boolean reversing = rear.inReverse(now);
                 rear.observe(now, update);
+                if (update.stockGearReport || update.powerReport) {
+                    boolean wasDriving = radar.active(now);
+                    radar.state(now, source.age, update);
+                    if (wasDriving != radar.active(now) || update.stockGearReport) main.post(refreshRadar);
+                }
                 boolean active = rear.inReverse(now);
                 sensors.setReverse(active);
                 if (!reversing && active) clearCameraOverlay(currentGeneration);
             }
         }
         dispatchUpdate(update, currentGeneration);
+    }
+
+    private void refreshRadarReader() {
+        main.removeCallbacks(refreshRadar);
+        if (isRunning() && DesktopStartupController.vehicleProfile()
+                && radar.active(SystemClock.elapsedRealtime()) && (drivePrompt(true) || drivePrompt(false))) {
+            // Don't repeatedly bind a missing or restricted OEM service on every heartbeat.
+            if (!radarRequested) {
+                radarRequested = true;
+                radarReader.start();
+            }
+            main.postDelayed(refreshRadar, 9000L);
+        } else {
+            radarRequested = false;
+            radarReader.stop();
+        }
+    }
+
+    private boolean drivePrompt(boolean moving) {
+        return preferences.getBoolean(moving ? RadarSignals.MOVING_PREF : RadarSignals.STOPPED_PREF, true);
+    }
+
+    void driveRadarSettingsChanged() {
+        radar.cancel();
+        refreshRadarReader();
+    }
+
+    String driveRadarStatus() {
+        if (!isRunning()) return listening ? status : "车辆日志监听已停止";
+        if (!drivePrompt(true) && !drivePrompt(false)) return "D 挡雷达提醒已关闭";
+        long now = SystemClock.elapsedRealtime();
+        String status = radar.status(now);
+        if (!radar.active(now)) return status;
+        return status + (radarReader.registered() ? "\n16 区已订阅 · 车辆日志监听中" : "\n车辆日志监听中");
+    }
+
+    private void onRadarSectors(long ns, int[] values) {
+        if (isRunning()) postRadar(generation, radar.onSectors(SystemClock.elapsedRealtime(), ns, values));
+    }
+
+    boolean driveRadarCurrent() {
+        return isRunning() && radar.current(SystemClock.elapsedRealtime(), drivePrompt(true), drivePrompt(false));
+    }
+
+    private void postRadar(int session, boolean changed) {
+        if (!changed) return;
+        main.post(() -> {
+            if (session != generation || !driveRadarCurrent()) return;
+            CarState.Snapshot snapshot = state.snapshot();
+            emitVehicleUpdate(new CarState.Update(snapshot, snapshot, Events.get(RadarSignals.EVENT)));
+        });
     }
 
     private void startReverse() {

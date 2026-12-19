@@ -63,6 +63,7 @@ public final class Events {
         add("door_rear_right_open", G_CLOSURE, "右后门未关", "右后门未关。", "右后车门还没关好。");
         add("window_open", G_CLOSURE, "车窗未关", "车窗未关。", "车窗还没关好。");
         add("sunroof_open", G_CLOSURE, "天窗未关", "天窗未关。", "天窗还没关好。");
+        add("radar_drive", G_REAR, "D 挡雷达变化", "雷达信号有变化。", "雷达信号有变化。");
         ALL = Collections.unmodifiableList(Arrays.asList(BY_KEY.values().toArray(new Event[BY_KEY.size()])));
     }
 

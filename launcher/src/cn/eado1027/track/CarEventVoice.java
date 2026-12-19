@@ -556,6 +556,7 @@ public final class CarEventVoice {
             return;
         }
         Log.w(TAG, "Native vehicle TTS unavailable after retry event=" + announcement.event.key);
+        if (RadarSignals.EVENT.equals(announcement.event.key)) fallbackCue(context, announcement.event.key);
         showCaption(announcement, announcement.text);
         playNextRecording();
     }
@@ -749,7 +750,9 @@ public final class CarEventVoice {
 
     private static void showCaption(Announcement announcement, String caption) {
         if (announcement.speechStart == null) return;
-        if (Events.G_REAR.equals(announcement.event.group)
+        if (RadarSignals.EVENT.equals(announcement.event.key)) {
+            if (app == null || !Engine.get(app).driveRadarCurrent()) return;
+        } else if (Events.G_REAR.equals(announcement.event.group)
                 && (app == null || !Engine.get(app).rearWarningCurrent())) return;
         try {
             announcement.speechStart.onSpeechStart(caption);
@@ -798,6 +801,10 @@ public final class CarEventVoice {
         if (SystemClock.uptimeMillis() - announcement.queuedAt > QUEUE_MAX_AGE_MS) {
             Log.i(TAG, "Voice event expired before playback event=" + announcement.event.key);
             return false;
+        }
+        if (RadarSignals.EVENT.equals(announcement.event.key)) {
+            return SystemClock.uptimeMillis() - announcement.queuedAt <= RadarSignals.PROMPT_MS
+                    && Engine.get(context).driveRadarCurrent();
         }
         if (Events.G_REAR.equals(announcement.event.group)) {
             return SystemClock.uptimeMillis() - announcement.queuedAt <= RearProximity.FRESH_MS

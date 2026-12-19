@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="cn.eado1027.track" android:versionCode="315" android:versionName="2.5.65">
+    package="cn.eado1027.track" android:versionCode="316" android:versionName="2.5.66">
     <uses-sdk android:minSdkVersion="17" android:targetSdkVersion="32" />
     <supports-screens android:smallScreens="true" android:normalScreens="true"
         android:largeScreens="true" android:xlargeScreens="true" android:anyDensity="true" />
@@ -25,6 +25,7 @@
     <application android:name=".DesktopApplication" android:allowBackup="false" android:label="1027EADO 车机桌面"
         android:icon="@mipmap/ic_eado_launcher" android:roundIcon="@mipmap/ic_eado_launcher" android:theme="@style/AppTheme"
         android:resizeableActivity="true" android:hardwareAccelerated="true">
+        <uses-library android:name="android.car" android:required="false" />
         <activity android:name=".LauncherActivity" android:exported="true" android:launchMode="singleTask"
             android:screenOrientation="sensorLandscape" android:configChanges="keyboardHidden|orientation|screenSize">
             <intent-filter>
