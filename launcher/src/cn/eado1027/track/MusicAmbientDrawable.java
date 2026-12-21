@@ -168,7 +168,7 @@ public final class MusicAmbientDrawable extends Drawable {
         if (shadersDirty) rebuild(bounds);
         paint.setColorFilter(colorFilter); paint.setAlpha(alpha); paint.setShader(null); paint.setStyle(Paint.Style.FILL);
         if (!coverOnly) {
-            paint.setColor(night ? 0xff10272d : 0xfff7faf5); paint.setAlpha(alpha);
+            paint.setColor(night ? 0xff0a1724 : 0xfff7faf5); paint.setAlpha(alpha);
             canvas.drawRect(bounds, paint);
             drawFlow(canvas, bounds);
         }
@@ -193,15 +193,15 @@ public final class MusicAmbientDrawable extends Drawable {
                         new float[]{0f, .52f, 1f}, Shader.TileMode.CLAMP);
                 flowMatrices[i] = new Matrix();
             }
-            int veil = night ? 0xe010272d : 0xeef7faf5;
-            int middle = night ? 0xc0183034 : 0xd4f0f7f1;
+            int veil = night ? 0xea0b1726 : 0xeef7faf5;
+            int middle = night ? 0xc0112436 : 0xd4f0f7f1;
             readingVeil = new LinearGradient(bounds.left, 0f, bounds.left + bounds.width() * .72f, 0f,
-                    new int[]{veil, middle, night ? 0x001b2e3b : 0x00dceee6},
+                    new int[]{veil, middle, night ? 0x001b3048 : 0x00dceee6},
                     new float[]{0f, .62f, 1f}, Shader.TileMode.CLAMP);
         }
         float width = bounds.width(), height = bounds.height(), size = Math.min(width, height);
         double phase = flowPhase * TAU;
-        int flowAlpha = Math.round((night ? 82 : 106) + (night ? 33 : 30) * (level / 12f));
+        int flowAlpha = Math.round((night ? 68 : 106) + (night ? 26 : 30) * (level / 12f));
         paint.setColor(Color.WHITE); paint.setAlpha(alpha * flowAlpha / 255);
         for (int i = 0; i < flowShaders.length; i++) {
             double angle = phase + i * TAU / flowShaders.length;

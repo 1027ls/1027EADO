@@ -134,9 +134,9 @@ final class CarEventFlashView extends FrameLayout {
         void bind(Events.Event e,String text,boolean night,int w,int h,LayoutParams out) {
             mark = EventCaption.mark(e);
             gear = mark == EventCaption.Mark.GEAR ? e.key.substring(5).toUpperCase(java.util.Locale.ROOT) : "";
-            accent = EventCaption.caution(e) ? 0xffffc671 : night ? 0xff79d9ba : 0xff8ff3ce;
+            accent = EventCaption.caution(e) ? 0xffffc671 : night ? CockpitTheme.accent(true) : 0xff8ff3ce;
             unit = EventCaption.font(w,h,getResources().getConfiguration().fontScale);
-            type.setColor(night ? 0xffe3f5ee : 0xfff7fffc);
+            type.setColor(night ? CockpitTheme.foreground(true) : 0xfff7fffc);
             type.setTextSize(unit);
             // Keep both lanes clear outside the notice; reduce type only for a long custom phrase.
             int limit = Math.max(1,Math.round(w*.70f - 4.45f*unit));
@@ -161,8 +161,8 @@ final class CarEventFlashView extends FrameLayout {
             }
             out.width = lines.getWidth() + Math.round(4.45f*unit);
             out.height = Math.round(Math.max(2.95f*unit,lines.getHeight()+1.24f*unit));
-            surface = new LinearGradient(0,0,out.width,out.height,night ? 0xff123832 : 0xff075746,
-                    night ? 0xff091f1d : 0xff032f2a, Shader.TileMode.CLAMP);
+            surface = new LinearGradient(0,0,out.width,out.height,night ? 0xff193747 : 0xff075746,
+                    night ? 0xff091827 : 0xff032f2a, Shader.TileMode.CLAMP);
         }
 
         @Override protected void onDraw(Canvas c) {

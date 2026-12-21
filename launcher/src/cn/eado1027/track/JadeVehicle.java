@@ -17,6 +17,9 @@ final class JadeVehicle extends View {
     private final Path outline = new Path();
 
     private final RadialGradient shadow = new RadialGradient(0,0,1,0xbe03110f,0x0003110f,Shader.TileMode.CLAMP);
+    private final ColorFilter moonlight = new ColorMatrixColorFilter(new float[]{
+            .65f,0,0,0,1, 0,.735f,0,0,5, 0,0,.83f,0,10, 0,0,0,1,0});
+    private boolean night;
     private final JadeVehicleEffects effects = new JadeVehicleEffects();
     private final boolean compact;
     private int flags;
@@ -85,8 +88,10 @@ final class JadeVehicle extends View {
         glow(c,shadow,683,703,160,22);
         glow(c,shadow,298,683,130,21);
         glow(c,shadow,1082,650,92,14);
+        brush.setColorFilter(night ? moonlight : null);
         brush.setShader(car);
         c.drawPath(outline,brush);
+        brush.setColorFilter(null);
         brush.setShader(null);
         c.restore();
     }
@@ -103,6 +108,7 @@ final class JadeVehicle extends View {
     }
 
     void setNight(boolean night) {
+        this.night=night;
         effects.wheels.setNight(night);
         invalidate();
     }

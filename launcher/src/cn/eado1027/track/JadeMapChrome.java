@@ -108,7 +108,7 @@ final class JadeMapChrome extends FrameLayout {
         if (w < 1 || h < 1) return;
         seam=Math.min(w*.048f,h*.064f);
         edge=new LinearGradient(0,0,seam,0,night ?
-                new int[]{0xd211342e,0x65173830,0x00173830} : new int[]{0xe0f1f2e9,0x72eff4e9,0x00eff4e9},
+                new int[]{0xd2102334,0x65142739,0x00142739} : new int[]{0xe0f1f2e9,0x72eff4e9,0x00eff4e9},
                 new float[]{0,.45f,1},Shader.TileMode.CLAMP);
     }
     @Override protected void onDraw(Canvas c) {
@@ -166,18 +166,19 @@ final class JadeMapChrome extends FrameLayout {
         @Override protected void drawableStateChanged() { super.drawableStateChanged(); invalidate(); }
         @Override protected void onDraw(Canvas c) {
             float w=getWidth(),h=getHeight(),d=Math.min(w,h),x=w*.5f,y=h*.5f;
-            int fg=night?0xffdbfff3:0xff003d32;
-            int surface=night?0xf315352f:0xfafffffb;
+            int fg=night?CockpitTheme.foreground(true):0xff003d32;
+            int surface=night?0xf7112536:0xfafffffb;
             boolean head=kind==BANNER;
             float radius=kind==EXPAND?d*.5f:d*.26f;
             {
-                int fill=head?0xfa004e3c:kind==CREDIT?0xbb002f28:surface;
-                paint.setColor(isPressed()||isFocused() ? head?0xff09785c:night?0xff266252:0xffc5f3e3 : fill);
+                int fill = head ? (night ? 0xfc113842 : 0xfa004e3c)
+                        : kind==CREDIT ? (night ? 0xdd102131 : 0xbb002f28) : surface;
+                paint.setColor(isPressed()||isFocused() ? head?0xff09785c:night?0xff265365:0xffc5f3e3 : fill);
                 paint.setStyle(Paint.Style.FILL);
                 bounds.set(0,0,w,h);
                 c.drawRoundRect(bounds,radius,radius,paint);
                 if (kind!=CREDIT) {
-                    stroke(Math.max(1,d*.014f),night||head?0x55cfede0:0x33095542);
+                    stroke(Math.max(1,d*.014f),night?0x5378c2c6:head?0x55cfede0:0x33095542);
                     bounds.inset(1,1);
                     c.drawRoundRect(bounds,radius,radius,paint);
                 }
@@ -192,15 +193,15 @@ final class JadeMapChrome extends FrameLayout {
                     maneuver.setBounds(previous);
                     stroke(d*.014f,0x65ffffff);
                     line(c,d*.85f,d*.17f,d*.85f,d*.83f);
-                    label(c,primary,d,.31f*h,w-d*1.12f,h*.405f,Color.WHITE,true);
-                    label(c,secondary,d,.745f*h,w-d*1.12f,h*.244f,0xffebfff6,false);
+                    label(c,primary,d,.31f*h,w-d*1.12f,h*.405f,night ? CockpitTheme.accent(true) : Color.WHITE,true);
+                    label(c,secondary,d,.745f*h,w-d*1.12f,h*.244f,night ? 0xffd7e8ef : 0xffebfff6,false);
                 } else {
                     c.save(); c.translate(d*.52f,y);
                     stroke(d*.055f,Color.WHITE);
                     c.drawCircle(-d*.039f,-d*.04f,d*.177f,paint);
                     line(c,d*.098f,d*.102f,d*.24f,d*.245f);
                     c.restore();
-                    label(c,primary,d*.99f,y,w-d*1.42f,h*.395f,Color.WHITE,true);
+                    label(c,primary,d*.99f,y,w-d*1.42f,h*.395f,night ? CockpitTheme.foreground(true) : Color.WHITE,true);
                     stroke(d*.035f,0xbaffffff);
                     line(c,w-d*.41f,y-d*.103f,w-d*.31f,y);
                     line(c,w-d*.31f,y,w-d*.41f,y+d*.103f);
@@ -209,7 +210,7 @@ final class JadeMapChrome extends FrameLayout {
                 boolean guide=maneuver!=null;
                 float margin=d*.26f;
                 if (!guide) {
-                    stroke(d*.046f,night?0xff76e8c1:0xff008464);
+                    stroke(d*.046f,night?CockpitTheme.accent(true):0xff008464);
                     c.drawCircle(d*.45f,y-d*.035f,d*.143f,paint);
                     line(c,d*.45f,y+d*.11f,d*.45f,y+d*.212f);
                     margin=d*.8f;

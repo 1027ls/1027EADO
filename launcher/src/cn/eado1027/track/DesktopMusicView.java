@@ -162,12 +162,17 @@ public final class DesktopMusicView extends ViewGroup {
         night = value;
         boolean dark = value || palette != 0;
         cover.applyNight(dark);
-        setBackgroundColor(palette == 1 ? 0xe42f2824 : palette == 2 ? 0xe21b4036 :
-                palette == 3 ? 0xec211d18 : night ? 0xdc0b3129 : 0xcffaf8ef);
-        foreground = dark ? 0xffeffff9 : 0xff00281f;
-        muted = dark ? 0xffb4d8cb : 0xff344c42;
-        accent = palette == 1 ? 0xffffbe89 : palette == 3 ? 0xffffcf65 : dark ? 0xff78edc7 : 0xff007761;
-        line = dark ? 0xff436158 : 0xffb9cdc2;
+        if (night) {
+            int tint = palette==1 ? 0xe52e272c : palette==2 ? 0xe5143436 :
+                    palette==3 ? 0xe52b2520 : 0xea112b3c;
+            setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                    new int[]{tint,0xee0e1e2e,0xef0a1723}));
+        } else setBackgroundColor(palette == 1 ? 0xe42f2824 : palette == 2 ? 0xe21b4036 :
+                palette == 3 ? 0xec211d18 : 0xcffaf8ef);
+        foreground = night ? CockpitTheme.foreground(true) : dark ? 0xffeffff9 : 0xff00281f;
+        muted = night ? CockpitTheme.secondary(true) : dark ? 0xffb4d8cb : 0xff344c42;
+        accent = palette == 1 ? 0xffffbe89 : palette == 3 ? 0xffffcf65 : night ? CockpitTheme.accent(true) : dark ? 0xff78edc7 : 0xff007761;
+        line = night ? 0xff354e63 : dark ? 0xff436158 : 0xffb9cdc2;
         controlSurface = Color.TRANSPARENT;
         primaryIconColor = dark ? 0xff003828 : Color.WHITE;
         lyricDivider.setColor(line);

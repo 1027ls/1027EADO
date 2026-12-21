@@ -430,7 +430,7 @@ public final class LauncherActivity extends Activity {
         });
         final FrameLayout map = new FrameLayout(this);
         mapPanel = map;
-        themeBindings.add(() -> map.setBackgroundColor(night ? 0xff102b26 : 0xffe6efe7));
+        themeBindings.add(() -> map.setBackgroundColor(night ? 0xff0e1d2b : 0xffe6efe7));
         boolean amapOverlay = supportsMountedAmapOverlay();
         if (amapOverlay && floatingMapEnabled()) {
             // Leave this card clear until Amap draws its own window at the settled bounds.
@@ -482,7 +482,7 @@ public final class LauncherActivity extends Activity {
         LinearLayout dock = column();
         themeBindings.add(() -> {
             int choice = clockPanel.backdrop();
-            dock.setBackgroundColor(choice == 1 ? 0xff392625 : choice == 2 ? 0xff113a35 :
+            dock.setBackgroundColor(night ? 0xff07131f : choice == 1 ? 0xff392625 : choice == 2 ? 0xff113a35 :
                     choice == 3 ? 0xff191510 : 0xff00261e);
             musicPanel.setPalette(choice);
         });
@@ -896,9 +896,9 @@ public final class LauncherActivity extends Activity {
         Runnable style = () -> {
             icon.setColorFilter(CYAN,android.graphics.PorterDuff.Mode.SRC_IN);
             StateListDrawable tile = new StateListDrawable();
-            tile.addState(new int[]{android.R.attr.state_pressed},round(night ? 0xff255249 : 0xffc2e9d9,12));
-            tile.addState(new int[]{android.R.attr.state_focused},round(night ? 0xff30584b : 0xffccebe0,12));
-            tile.addState(new int[0],round(night ? 0x38117f68 : 0x1608765a,12));
+            tile.addState(new int[]{android.R.attr.state_pressed},round(night ? 0xff214859 : 0xffc2e9d9,12));
+            tile.addState(new int[]{android.R.attr.state_focused},round(night ? 0xff285761 : 0xffccebe0,12));
+            tile.addState(new int[0],round(night ? 0x80405f76 : 0x1608765a,12));
             button.setBackground(tile);
         };
         themeBindings.add(style);
@@ -1108,8 +1108,8 @@ public final class LauncherActivity extends Activity {
         });
     }
     private void updatePalette() {
-        BG = night ? 0xFF223A37 : 0xFFDFEFE5;
-        CARD = night ? 0x80456158 : 0x80F2FAEF;
+        BG = night ? 0xFF0C1B2A : 0xFFDFEFE5;
+        CARD = night ? 0xA02C4559 : 0x80F2FAEF;
         WHITE = CockpitTheme.foreground(night); MUTED = CockpitTheme.secondary(night);
         CYAN = CockpitTheme.accent(night);
     }
@@ -1349,8 +1349,8 @@ public final class LauncherActivity extends Activity {
     }
     private StateListDrawable pressBackground() {
         StateListDrawable result = new StateListDrawable();
-        result.addState(new int[]{android.R.attr.state_pressed}, round(night ? 0x3EA4DBCF : 0x2C36836C, 12));
-        result.addState(new int[]{android.R.attr.state_focused}, round(night ? 0x2EA4DBCF : 0x2236836C, 12));
+        result.addState(new int[]{android.R.attr.state_pressed}, round(night ? 0x414b98a5 : 0x2C36836C, 12));
+        result.addState(new int[]{android.R.attr.state_focused}, round(night ? 0x335cbfbd : 0x2236836C, 12));
         result.addState(new int[]{}, round(Color.TRANSPARENT, 12));
         return result;
     }
@@ -1391,6 +1391,7 @@ public final class LauncherActivity extends Activity {
 
     private View dockItem(String kind, String title, Runnable action) {
         JadeRailItem item = new JadeRailItem(this, kind, title);
+        themeBindings.add(() -> item.setNight(night));
         item.setLayoutParams(new LinearLayout.LayoutParams(-1, 0, 1));
         item.setOnClickListener(v -> action.run());
         return item;
@@ -1536,7 +1537,7 @@ public final class LauncherActivity extends Activity {
         heading.addView(done, new LinearLayout.LayoutParams(actionWidth, -1));
         surface.addView(heading, new LinearLayout.LayoutParams(-1, dp(48)));
         View separator = new View(this);
-        themeBindings.add(() -> separator.setBackgroundColor(night?0x25c0ffeb:0x22003d2c));
+        themeBindings.add(() -> separator.setBackgroundColor(night?0x316ca8be:0x22003d2c));
         LinearLayout.LayoutParams rule=new LinearLayout.LayoutParams(-1,Math.max(1,dp(1)));
         rule.setMargins(dp(4),dp(6),dp(4),dp(4));
         surface.addView(separator,rule);

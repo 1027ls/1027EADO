@@ -21,9 +21,9 @@ final class JadeActions {
 
     static void style(TextView button,boolean night,boolean primary) {
         float d=button.getResources().getDisplayMetrics().density;
-        int fg=primary ? night?0xff062e24:Color.WHITE : night?0xffbdf6e5:0xff00563f;
-        int base=primary ? night?0xff7fe5c2:0xff006b54 : night?0xff22493f:0xffd5eee5;
-        int down=primary ? night?0xff49c49c:0xff004c39 : night?0xff315e51:0xffa9dfcc;
+        int fg=primary ? night?0xff09222d:Color.WHITE : night?0xffc6e9ee:0xff00563f;
+        int base=primary ? night?CockpitTheme.accent(true):0xff006b54 : night?0xff213f53:0xffd5eee5;
+        int down=primary ? night?0xff4fbea9:0xff004c39 : night?0xff31566c:0xffa9dfcc;
         StateListDrawable bg = new StateListDrawable();
         for (int state : new int[]{android.R.attr.state_pressed,android.R.attr.state_focused,0}) {
             GradientDrawable chip=new GradientDrawable();

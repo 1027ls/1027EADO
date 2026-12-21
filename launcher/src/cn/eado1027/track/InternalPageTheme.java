@@ -120,7 +120,7 @@ final class InternalPageTheme implements SharedPreferences.OnSharedPreferenceCha
     }
     private StateListDrawable buttonBackground(boolean night) {
         StateListDrawable drawable = new StateListDrawable();
-        drawable.addState(new int[]{android.R.attr.state_pressed}, rounded(night ? 0x606680A4 : 0xB8DAE6FA));
+        drawable.addState(new int[]{android.R.attr.state_pressed}, rounded(night ? 0x606087a4 : 0xB8DAE6FA));
         drawable.addState(new int[]{-android.R.attr.state_enabled}, rounded(night ? 0x303C4659 : 0x40EDF1F8));
         drawable.addState(new int[]{}, CockpitTheme.card(activity, night, 14));
         return drawable;
@@ -131,6 +131,6 @@ final class InternalPageTheme implements SharedPreferences.OnSharedPreferenceCha
         return drawable;
     }
     private static int background(boolean night) {
-        return night ? 0xFF1E242C : 0xFFDEE4F0;
+        return night ? 0xFF0C1B2A : 0xFFDEE4F0;
     }
 }

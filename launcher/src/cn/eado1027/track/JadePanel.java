@@ -37,6 +37,10 @@ final class JadePanel extends FrameLayout {
     private final Bitmap cloud;
     private Bitmap art;
     private final JadeVehicle car;
+    private final JadeStudio lighting = new JadeStudio();
+    private final JadeDaylight sunlight = new JadeDaylight();
+    private JadeDaylight.Phase phase = JadeDaylight.Phase.UNKNOWN;
+    private double latitude = Double.NaN, longitude = Double.NaN;
     private int index;
     private boolean night, digital, blink, active, custom;
     private String date="", time="", weather="", temp="--°C", place="定位中", status="", stats="";
@@ -93,6 +97,7 @@ final class JadePanel extends FrameLayout {
     }
 
     void setDate(Date now) {
+        phase = sunlight.at(now.getTime(), latitude, longitude);
         date = dayFormat.format(now);
         time = hourFormat.format(now);
         blink = now.getTime()/1000 % 2 == 0;
@@ -123,6 +128,9 @@ final class JadePanel extends FrameLayout {
 
     void setConditions(LocalConditionsController.State state) {
         if (state == null) return;
+        latitude = state.latitude;
+        longitude = state.longitude;
+        phase = sunlight.at(System.currentTimeMillis(), latitude, longitude);
         temp = state.weatherAvailable ? String.format(Locale.CHINA, "%.0f°C",state.temperatureC) : "--°C";
         weather = state.weatherAvailable ? state.weatherLabel.replace(temp,"").replace("今日","").trim() : "天气";
         place = JadeRoute.place(state.locationLabel, "");
@@ -168,7 +176,8 @@ final class JadePanel extends FrameLayout {
 
     int backdrop() { return index; }
 
-    void applyNight(boolean value) { night = value; car.setNight(value); analog.applyNight(value); invalidate(); }
+    void applyNight(boolean value) { night = value; car.setNight(value); analog.applyNight(value);
+        rhythm.setAlpha(value ? .82f : 1f); ribbon.setAlpha(value ? .55f : 1f); invalidate(); }
 
     private void box(View child, float x, float y, float width, float height) {
         int w = Math.max(1,Math.round(getWidth()*width)), h = Math.max(1,Math.round(getHeight()*height));
@@ -188,7 +197,7 @@ final class JadePanel extends FrameLayout {
         box(rhythm,.65f,.86f,.31f,.12f);
         box(ribbon,.025f,.991f,.95f,.009f);
     }
-    private Shader shade;
+    private Shader shade, nightVeil;
     private BitmapShader scene;
     private final Matrix sceneScale = new Matrix();
     private void fitScene(float w, float h) {
@@ -209,6 +218,9 @@ final class JadePanel extends FrameLayout {
         super.onSizeChanged(w,h,oldW,oldH);
         car.fit(w,h);
         fitScene(w,h);
+        nightVeil = new LinearGradient(0,0,0,Math.max(1,h),
+                new int[]{0xed081523,0xd5091828,0x6b0b1b2c,0x7d091828,0xed0b1926},
+                new float[]{0,.23f,.48f,.73f,1},Shader.TileMode.CLAMP);
         shade = new LinearGradient(0,0,0,Math.max(1,h),
                 new int[]{0xe600271e,0xb800271e,0x2500271e,0x2800271e,0xe800271e},
                 new float[]{0f,.24f,.44f,.76f,1f},Shader.TileMode.CLAMP);
@@ -229,18 +241,26 @@ final class JadePanel extends FrameLayout {
         c.clipRect(0, 0, w, h);
         boolean studio = !custom && index == 0;
         boolean lightText = night || !studio;
-        int fg = lightText ? 0xffeffff7 : 0xff002b20;
-        int muted = lightText ? 0xffdaefe8 : 0xff204438;
-        if (scene != null) {
+        int fg = night ? CockpitTheme.foreground(true) : lightText ? 0xffeffff7 : 0xff002b20;
+        int muted = night ? CockpitTheme.secondary(true) : lightText ? 0xffdaefe8 : 0xff204438;
+        if (studio && night) {
+            lighting.backdrop(c,w,h);
+        } else if (scene != null) {
             ink.setShader(scene);
             ink.setAlpha(233);
             c.drawRect(0,0,w,h,ink);
             ink.setShader(null);
         }
-        if (!studio) car.drawBody(c);
+        if (night && !studio) {
+            ink.setShader(nightVeil); ink.setAlpha(255);
+            c.drawRect(0,0,w,h,ink);
+            ink.setShader(null);
+        }
+        if (!studio || night) car.drawBody(c);
+        lighting.runningLights(c,car.transform,night);
         paintPlate(c);
-        if (lightText) {
-            c.drawColor(night ? 0x6700211d : 0x38001916);
+        if (!night && !studio) {
+            c.drawColor(0x38001916);
             ink.setShader(shade);
             ink.setAlpha(255);
             c.drawRect(0,0,w,h,ink);
@@ -254,25 +274,30 @@ final class JadePanel extends FrameLayout {
             ink.setColor(fg);
             c.drawText(hh,left,baseline,ink);
             left+=ink.measureText(hh);
+            if (night) ink.setColor(CockpitTheme.accent(true));
             ink.setAlpha(blink ? 255 : 60);
             c.drawText(":",left,baseline,ink);
-            ink.setAlpha(255);
+            ink.setColor(fg);
             c.drawText(time.substring(3),left+ink.measureText(":"),baseline,ink);
-            text(c,date,.063f*w,.274f*h,31*unit,.44f*w,fg,medium);
+            text(c,date,.063f*w,.274f*h,31*unit,.44f*w,night ? muted : fg,medium);
         }
-        ink.setColor(lightText ? 0x55ffffff : 0x44002b20);
+        ink.setColor(night ? 0x384f93ae : lightText ? 0x55ffffff : 0x44002b20);
         c.drawRect(w*.525f,h*.075f,w*.525f+Math.max(1,unit),h*.245f,ink);
-        if (weather.contains("多云") && cloud != null) {
+        if (weather.equals("晴") && phase != JadeDaylight.Phase.UNKNOWN) {
+            if (phase == JadeDaylight.Phase.DAY) lighting.sun(c,.594f*w,.125f*h,28*unit,lightText);
+            else lighting.moon(c,.594f*w,.125f*h,28*unit,lightText);
+            text(c,weather,.646f*w,.148f*h,32*unit,.068f*w,fg,medium);
+        } else if (weather.contains("多云") && cloud != null) {
             float d=124*unit;
             dst.set(.635f*w-d/2,.136f*h-d/2,.635f*w+d/2,.136f*h+d/2);
             ink.setAlpha(255);
             c.drawBitmap(cloud,null,dst,ink);
         } else text(c,weather,.555f*w,.148f*h,32*unit,.15f*w,muted,medium);
         text(c,temp,.72f*w,.15f*h,53*unit,.26f*w,fg,heavy);
-        text(c,place,.56f*w,.245f*h,29*unit,.41f*w,fg,medium);
-        ink.setColor(active ? 0xff00a688 : 0xff87988e);
+        text(c,place,.56f*w,.245f*h,29*unit,.41f*w,night ? muted : fg,medium);
+        ink.setColor(active ? night ? 0xff62dcc6 : 0xff00a688 : night ? 0xff7491aa : 0xff87988e);
         c.drawCircle(.073f*w,.928f*h,10*unit,ink);
-        ink.setColor(lightText ? 0xff0c3b30 : Color.WHITE);
+        ink.setColor(night ? 0xff102333 : lightText ? 0xff0c3b30 : Color.WHITE);
         c.drawCircle(.073f*w,.928f*h,4*unit,ink);
         text(c,status,.098f*w,.947f*h,25*unit,.215f*w,fg,medium);
         text(c,stats,.322f*w,.947f*h,26*unit,.32f*w,fg,medium);

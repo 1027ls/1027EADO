@@ -25,19 +25,19 @@ public final class CockpitTheme {
 
     public static Drawable background(boolean night) {
         return new GradientDrawable(GradientDrawable.Orientation.TL_BR, night
-                ? new int[]{0xff06231f, 0xff102f2b, 0xff1f4139}
+                ? new int[]{0xff091522, 0xff102334, 0xff142e40}
                 : new int[]{0xffc8e8db, 0xffedf4ec, 0xfffaf6e9});
     }
 
     public static Drawable card(Context context, boolean night, float radiusDp) {
         float density = context.getResources().getDisplayMetrics().density;
         GradientDrawable glass = new GradientDrawable(GradientDrawable.Orientation.TL_BR, night
-                ? new int[]{0xee12362e, 0xef173930, 0xee17322d}
+                ? new int[]{0xf0162d40, 0xf014283b, 0xf0102132}
                 : new int[]{0xecf6faf5, 0xeff1f7ee, 0xecfffbee});
         float safeRadius = Float.isNaN(radiusDp) || Float.isInfinite(radiusDp) ? 20f : Math.max(0f, Math.min(80f, radiusDp));
         glass.setCornerRadius(safeRadius * density);
         glass.setStroke(Math.max(1, Math.round(density * .75f)), night
-                ? Color.argb(66, 169, 217, 201) : Color.argb(224, 252, 255, 248));
+                ? Color.argb(54, 148, 195, 217) : Color.argb(224, 252, 255, 248));
         return glass;
     }
 
@@ -121,16 +121,16 @@ public final class CockpitTheme {
     public static Drawable dialog(Context context, boolean night, float radiusDp) {
         float density = context.getResources().getDisplayMetrics().density;
         GradientDrawable surface = new GradientDrawable(GradientDrawable.Orientation.TL_BR, night
-                ? new int[]{0xfa314947, 0xf8243b3b}
+                ? new int[]{0xfd152b3e, 0xfd0e1d2c}
                 : new int[]{0xfaf8fcf5, 0xf8e6f3ed});
         float safeRadius = Float.isNaN(radiusDp) || Float.isInfinite(radiusDp) ? 20f : Math.max(0f, Math.min(80f, radiusDp));
         surface.setCornerRadius(safeRadius * density);
         surface.setStroke(Math.max(1, Math.round(density * .75f)), night
-                ? Color.argb(74, 172, 218, 203) : Color.argb(232, 252, 255, 248));
+                ? Color.argb(66, 150, 204, 222) : Color.argb(232, 252, 255, 248));
         return surface;
     }
 
-    public static int foreground(boolean night) { return night ? 0xffe9f6f1 : 0xff1d3936; }
-    public static int secondary(boolean night) { return night ? 0xffb1c8c0 : 0xff4a625b; }
-    public static int accent(boolean night) { return night ? 0xff7befc5 : 0xff006c56; }
+    public static int foreground(boolean night) { return night ? 0xffdeebf4 : 0xff1d3936; }
+    public static int secondary(boolean night) { return night ? 0xffa1b8ca : 0xff4a625b; }
+    public static int accent(boolean night) { return night ? 0xff70dfc5 : 0xff006c56; }
 }

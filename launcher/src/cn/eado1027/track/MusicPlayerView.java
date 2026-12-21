@@ -256,14 +256,14 @@ public final class MusicPlayerView extends LinearLayout {
 
     public void applyNight(boolean value) {
         night = value;
-        page = value ? 0xff10272d : 0xfff7faf5;
-        card = value ? 0xff1b3338 : 0xffeef6ee;
+        page = value ? 0xff0a1724 : 0xfff7faf5;
+        card = value ? 0xff152c40 : 0xffeef6ee;
         foreground = CockpitTheme.foreground(value);
         secondary = CockpitTheme.secondary(value);
         accent = CockpitTheme.accent(value);
-        line = value ? 0x885a7f7a : 0x99bcd0c5;
+        line = value ? 0x99516e86 : 0x99bcd0c5;
         ambient.applyNight(value); coverAmbient.applyNight(value); cover.applyNight(value);
-        coverAmbient.setAlpha(value ? 184 : 255);
+        coverAmbient.setAlpha(value ? 155 : 255);
         setBackground(ambient);
         for (int i = 0; i < header.getChildCount(); i++) if (header.getChildAt(i) instanceof TextView)
             ((TextView) header.getChildAt(i)).setTextColor(foreground);

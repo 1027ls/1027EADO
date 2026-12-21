@@ -41,9 +41,9 @@ public final class AnalogClockView extends View {
         tick = value ? 0xFFD1EAE0 : 0xFF536E65;
         minorTick = value ? 0xFF83A89C : 0xFF8DABA0;
         hourColor = CockpitTheme.foreground(value);
-        minuteColor = value ? 0xFFB6D8CB : 0xFF466E63;
+        minuteColor = value ? 0xFFB6D8EA : 0xFF466E63;
         secondColor = CockpitTheme.accent(value);
-        pivotColor = value ? 0xFF294744 : Color.WHITE;
+        pivotColor = value ? 0xFF18374B : Color.WHITE;
         rebuildGeometry();
         invalidate();
     }
@@ -61,7 +61,7 @@ public final class AnalogClockView extends View {
         radius = Math.min(width, height) * .465f;
         if (radius <= 0) { face = null; return; }
         face = new RadialGradient(cx - radius * .28f, cy - radius * .42f, radius * 1.55f,
-                night ? new int[]{0xD044635C, 0xC527453F, 0xBB203635}
+                night ? new int[]{0xD0305066, 0xC5183146, 0xBB0C1D2F}
                         : new int[]{0xF8FDFFF7, 0xEDF0F8EF, 0xD1CFE6DA},
                 new float[]{0f, .67f, 1f}, Shader.TileMode.CLAMP);
         ring.set(cx - radius, cy - radius, cx + radius, cy + radius);

@@ -83,10 +83,10 @@ final class AmapMapPreview extends FrameLayout {
 
     void setLocation(String place) { chrome.setLocation(place); }
     void setNight(boolean night) {
-        setBackgroundColor(night ? 0xff0c2925 : 0xffe6f0e9);
+        setBackgroundColor(night ? 0xff0c1a28 : 0xffe6f0e9);
         // Subtle channel balance, without replacing road or congestion colours.
         pixels.setColorFilter(new ColorMatrixColorFilter(night ? new float[]{
-                .91f,.02f,0,0,0,  .02f,1.02f,.06f,0,6,  0,.10f,.86f,0,2,  0,0,0,1,0
+                .96f,.01f,0,0,1,  0,.96f,.01f,0,2,  0,.02f,.99f,0,6,  0,0,0,1,0
         } : new float[]{
                 .95f,.02f,0,0,3,  0,.98f,.02f,0,3,  0,.06f,.91f,0,1,  0,0,0,1,0
         }));
