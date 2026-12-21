@@ -16,13 +16,9 @@ final class JadeVehicle extends View {
     private final Path outline = new Path();
 
     private final RadialGradient shadow = new RadialGradient(0,0,1,0xbe03110f,0x0003110f,Shader.TileMode.CLAMP);
-    private final RadialGradient red = new RadialGradient(0,0,1,0xfffe4628,0x00fa1620,Shader.TileMode.CLAMP);
-    private final RadialGradient amber = new RadialGradient(0,0,1,0xffffee86,0x00ff9200,Shader.TileMode.CLAMP);
-    private final RadialGradient white = new RadialGradient(0,0,1,0xffefffff,0x00d8ffff,Shader.TileMode.CLAMP);
+    private final JadeVehicleEffects effects = new JadeVehicleEffects();
     private final boolean compact;
     private int flags;
-    private long blinkStart, lastFrame;
-    private float rotation;
     private boolean active;
     private final int interval;
     private final Runnable advance = this::advance;
@@ -32,7 +28,7 @@ final class JadeVehicle extends View {
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         ActivityManager am = (ActivityManager)host.getContext().getSystemService(Context.ACTIVITY_SERVICE);
         compact = am != null && (am.getMemoryClass()<=128 || (Build.VERSION.SDK_INT>=19 && am.isLowRamDevice()));
-        interval = compact ? 125 : 83;
+        interval = compact ? 50 : 34;
         image = decode(R.drawable.jade_car);
         car = new BitmapShader(image,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
         Matrix m = new Matrix();
@@ -92,81 +88,39 @@ final class JadeVehicle extends View {
         long now=SystemClock.elapsedRealtime();
         int next=TrackService.visualMotion.flags(now, state.gear,state.turnLeftOn,state.turnRightOn,state.hazardOn);
         if (active && flags==next) return;
-        if ((next & JadeSignal.BOTH)!=(flags & JadeSignal.BOTH)) blinkStart=now;
         active=true;
         flags=next;
         removeCallbacks(advance);
-        lastFrame=now;
         advance();
     }
+
+    void setNight(boolean night) {
+        effects.wheels.setNight(night);
+        invalidate();
+    }
+
     void stop() {
         active=false;
         flags=0;
         removeCallbacks(advance);
+        effects.pause();
         invalidate();
     }
+
     private void advance() {
         if (!active) return;
-        long now=SystemClock.elapsedRealtime();
-        boolean moving=(flags & JadeSignal.MOVING)!=0;
-        if (moving) {
-            float step=Math.min(now-lastFrame,180)*.105f;
-            rotation=(rotation+((flags & JadeSignal.REVERSE)!=0 ? -step : step))%360;
-        }
-        lastFrame=now;
+        effects.step(SystemClock.elapsedRealtime(),flags);
         invalidate();
-        if (moving) postDelayed(advance,interval);
-        else if ((flags & JadeSignal.BOTH)!=0) postDelayed(advance,360);
+        int delay=effects.delay(interval);
+        if (delay>0) postDelayed(advance,delay);
     }
+
     @Override protected void onDetachedFromWindow() { stop(); super.onDetachedFromWindow(); }
 
-    // Unproject each elliptical rim, rotate it, then restore its perspective. No per-frame bitmaps.
-    private void rim(Canvas c,float x,float y,float rx,float ry) {
-        c.save();
-        c.translate(x,y); c.scale(rx/ry,1); c.rotate(rotation);
-        c.scale(ry/rx,1); c.translate(-x,-y);
-        brush.setShader(car);
-        wheel.set(x-rx,y-ry,x+rx,y+ry);
-        c.drawOval(wheel,brush);
-        brush.setShader(null);
-        c.restore();
-    }
-    private final RectF wheel=new RectF();
     @Override protected void onDraw(Canvas c) {
-        if (!active || flags==0) return;
-        c.save(); c.concat(transform);
-        brush.setColor(Color.WHITE);
-        if ((flags & JadeSignal.MOVING)!=0) {
-            rim(c,705,603,54,87);
-            rim(c,1102,573,29,61);
-        }
-        int lit = ((lastFrame-blinkStart)/360)%2==0 ? flags & JadeSignal.BOTH : 0;
-        if ((flags & JadeSignal.STOPPED)!=0) {
-            brush.setColor(0xfffe2110);
-            glow(c,red,162,430,75,43);
-            glow(c,red,484,424,135,53);
-            brush.setStrokeWidth(6); c.drawLine(156,426,453,421,brush);
-            brush.setColor(0xffffb48c);
-            c.drawLine(383,421,456,420,brush); c.drawLine(472,417,573,407,brush);
-        }
-        if ((flags & JadeSignal.REVERSE)!=0) {
-            brush.setColor(0xffecffff);
-            glow(c,white,169,438,52,22); glow(c,white,427,435,72,22);
-            brush.setStrokeWidth(6);
-            c.drawLine(150,438,180,438,brush); c.drawLine(403,434,451,435,brush);
-        }
-        if ((lit & JadeSignal.LEFT)!=0) {
-            brush.setColor(0xffffae23);
-            glow(c,amber,163,425,73,50);
-            brush.setStrokeWidth(12); c.drawLine(141,425,199,425,brush);
-            brush.setColor(0xfffff6ad); brush.setStrokeWidth(5); c.drawLine(141,424,199,424,brush);
-        }
-        if ((lit & JadeSignal.RIGHT)!=0) {
-            brush.setColor(0xffffae23);
-            glow(c,amber,524,422,119,58);
-            brush.setStrokeWidth(14); c.drawLine(477,424,574,412,brush);
-            brush.setColor(0xfffff6ad); brush.setStrokeWidth(6); c.drawLine(477,423,574,411,brush);
-        }
+        c.save();
+        c.concat(transform);
+        effects.draw(c);
         c.restore();
     }
 }

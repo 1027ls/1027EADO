@@ -168,7 +168,7 @@ final class JadePanel extends FrameLayout {
 
     int backdrop() { return index; }
 
-    void applyNight(boolean value) { night = value; analog.applyNight(value); invalidate(); }
+    void applyNight(boolean value) { night = value; car.setNight(value); analog.applyNight(value); invalidate(); }
 
     private void box(View child, float x, float y, float width, float height) {
         int w = Math.max(1,Math.round(getWidth()*width)), h = Math.max(1,Math.round(getHeight()*height));

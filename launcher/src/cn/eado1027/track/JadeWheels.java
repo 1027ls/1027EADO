@@ -1,0 +1,91 @@
+package cn.eado1027.track;
+
+import android.graphics.*;
+
+/** One cached pair-spoke pattern projected onto the two wheel faces in the studio artwork. */
+final class JadeWheels {
+    private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+    private final Bitmap spokes = Bitmap.createBitmap(224, 224, Bitmap.Config.ARGB_8888);
+    private final Matrix rear = pose(723,607,42.4f,76.5f,.073f,.029f,-.027f);
+    private final Matrix front = pose(1125.5f,572,29f,61.8f,.111f,.025f,-.056f);
+    private final ColorFilter dim = new ColorMatrixColorFilter(new float[]{
+            .51f,0,0,0,0, 0,.51f,0,0,15, 0,0,.51f,0,10, 0,0,0,1,0});
+
+    // Local disk radius 100. The projected axle sits just off the centre of the rim's ellipse.
+    private static Matrix pose(float x,float y,float rx,float ry,float k,float j,float lean) {
+        Matrix m = new Matrix();
+        float sx=rx/100, sy=ry/100, a=-k/100, b=-j/100;
+        m.setValues(new float[]{sx+x*a,lean*sx+x*b,x-rx*k, y*a,sy+y*b,y-ry*j, a,b,1});
+        return m;
+    }
+
+    JadeWheels() {
+        spokes.setDensity(Bitmap.DENSITY_NONE);
+        Canvas c = new Canvas(spokes);
+        c.translate(112,112);
+        Path blade = new Path();
+        blade.moveTo(1.6f,-18);
+        blade.cubicTo(6,-42,11,-77,6,-101);
+        blade.lineTo(21.5f,-101);
+        blade.cubicTo(12,-79,10,-52,6,-23);
+        blade.quadTo(4,-17,1.6f,-18);
+        blade.close();
+        Shader metal = new LinearGradient(3,-80,21,-79,0xffaabab8,0xffedf1e8,Shader.TileMode.CLAMP);
+        for (int n=0; n<5; n++) {
+            for (int i=0; i<2; i++) {
+                c.save();
+                if (i==1) c.scale(-1,1);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(4.5f);
+                paint.setColor(0xff080c0c);
+                c.drawPath(blade,paint);
+                paint.setStyle(Paint.Style.FILL);
+                paint.setShader(metal);
+                c.drawPath(blade,paint);
+                paint.setShader(null);
+                c.restore();
+            }
+            c.rotate(72);
+        }
+    }
+
+    void setNight(boolean night) { paint.setColorFilter(night ? dim : null); }
+
+    void draw(Canvas c,float phase) {
+        render(c,rear,phase);
+        render(c,front,phase);
+    }
+
+    private void render(Canvas c,Matrix pose,float phase) {
+        c.save();
+        c.concat(pose);
+        paint.setColor(0xff070a0a);
+        c.drawCircle(0,0,99,paint);
+        paint.setColor(0xff1b1f20);
+        c.drawCircle(0,0,77,paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(4);
+        paint.setColor(0xff0f1414);
+        c.drawCircle(0,0,64,paint);
+        c.drawCircle(0,0,53,paint);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(0xff070a0a);
+        c.drawCircle(0,0,42,paint);
+        c.save();
+        c.rotate(phase);
+        paint.setColor(Color.WHITE);
+        c.drawBitmap(spokes,-112,-112,paint);
+        c.restore();
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(3);
+        paint.setColor(0xffbcbeb9);
+        c.drawCircle(0,0,98.5f,paint);
+        paint.setColor(0xffc6cbc6);
+        c.drawCircle(0,0,12,paint);
+        paint.setStrokeWidth(2.2f);
+        c.drawLine(-6,-5,0,6,paint);
+        c.drawLine(6,-5,0,6,paint);
+        paint.setStyle(Paint.Style.FILL);
+        c.restore();
+    }
+}
