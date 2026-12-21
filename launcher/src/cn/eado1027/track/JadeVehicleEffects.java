@@ -5,6 +5,7 @@ import android.graphics.*;
 /** Shared wheel and lamp layer, in the fixed coordinate space of the car artwork. */
 final class JadeVehicleEffects {
     final JadeWheels wheels = new JadeWheels();
+    private final JadeRearLights rear = new JadeRearLights();
     private final JadeWheelMotion motion = new JadeWheelMotion();
     private final Paint brush = new Paint(Paint.ANTI_ALIAS_FLAG);
     private long lastFrame, blinkStart;
@@ -41,31 +42,22 @@ final class JadeVehicleEffects {
     void draw(Canvas c) {
         wheels.draw(c,motion.angle());
         int lit = ((lastFrame-blinkStart)/360)%2==0 ? flags & JadeSignal.BOTH : 0;
-        if ((flags & JadeSignal.STOPPED)!=0) {
-            brush.setColor(0xfffe2110);
-            glow(c,red,162,430,75,43);
-            glow(c,red,484,424,135,53);
-            brush.setStrokeWidth(6); c.drawLine(156,426,453,421,brush);
-            brush.setColor(0xffffb48c);
-            c.drawLine(383,421,456,420,brush); c.drawLine(472,417,573,407,brush);
+        boolean braking = (flags & JadeSignal.STOPPED)!=0;
+        boolean reversing = (flags & JadeSignal.REVERSE)!=0;
+        if (braking) {
+            glow(c,red,163,427,48,20);
+            glow(c,red,427,425,54,19);
+            glow(c,red,496,421,55,20);
         }
-        if ((flags & JadeSignal.REVERSE)!=0) {
-            brush.setColor(0xffecffff);
-            glow(c,white,169,438,52,22); glow(c,white,427,435,72,22);
-            brush.setStrokeWidth(6);
-            c.drawLine(150,438,180,438,brush); c.drawLine(403,434,451,435,brush);
+        if (reversing) {
+            glow(c,white,169,437,29,10);
+            glow(c,white,429,434,42,10);
         }
-        if ((lit & JadeSignal.LEFT)!=0) {
-            brush.setColor(0xffffae23);
-            glow(c,amber,163,425,73,50);
-            brush.setStrokeWidth(12); c.drawLine(141,425,199,425,brush);
-            brush.setColor(0xfffff6ad); brush.setStrokeWidth(5); c.drawLine(141,424,199,424,brush);
-        }
+        if ((lit & JadeSignal.LEFT)!=0) glow(c,amber,163,427,48,19);
         if ((lit & JadeSignal.RIGHT)!=0) {
-            brush.setColor(0xffffae23);
-            glow(c,amber,524,422,119,58);
-            brush.setStrokeWidth(14); c.drawLine(477,424,574,412,brush);
-            brush.setColor(0xfffff6ad); brush.setStrokeWidth(6); c.drawLine(477,423,574,411,brush);
+            glow(c,amber,427,425,47,17);
+            glow(c,amber,496,421,46,18);
         }
+        rear.signals(c,brush,braking,reversing,lit);
     }
 }

@@ -19,7 +19,8 @@ final class JadeStudio {
     private final Shader spill = glow(0x727cceff);
     private final Shader beam = new LinearGradient(1150,454,1370,474,
             new int[]{0xcce9feff,0x538acaff,0x008acaff},null,Shader.TileMode.CLAMP);
-    private final Path cone = new Path(), head = new Path(), rear = new Path(), lens = new Path();
+    private final Path cone = new Path(), head = new Path();
+    private final JadeRearLights rear = new JadeRearLights();
     private final Path moon = new Path();
 
     JadeStudio() {
@@ -27,18 +28,6 @@ final class JadeStudio {
         cone.moveTo(1146,445); cone.lineTo(1390,435); cone.lineTo(1390,534);
         cone.lineTo(1164,474); cone.close();
         head.moveTo(1141,443); head.quadTo(1161,449,1163,459); head.lineTo(1166,474);
-        rear.moveTo(138,419); rear.lineTo(195,424); rear.lineTo(268,422);
-        rear.moveTo(294,421); rear.lineTo(385,420); rear.lineTo(459,416);
-        rear.moveTo(472,414); rear.lineTo(551,408); rear.lineTo(588,405);
-        rear.moveTo(540,409); rear.quadTo(530,432,522,433); rear.lineTo(473,432);
-        rear.moveTo(141,423); rear.lineTo(142,436); rear.lineTo(181,434); rear.lineTo(195,425);
-        // Shade the red lenses printed in the source photograph when running lights are off.
-        lens.moveTo(136,416); lens.lineTo(204,420); lens.lineTo(185,440);
-        lens.lineTo(136,441); lens.close();
-        lens.moveTo(378,420); lens.lineTo(463,411); lens.lineTo(459,437);
-        lens.lineTo(401,435); lens.close();
-        lens.moveTo(467,410); lens.lineTo(593,403); lens.lineTo(552,418);
-        lens.lineTo(535,439); lens.lineTo(466,437); lens.close();
         moon.moveTo(.28f,-.96f);
         moon.cubicTo(-1.22f,-1.24f,-1.5f,.72f,-.22f,.98f);
         moon.cubicTo(.34f,1.12f,.89f,.77f,1,.24f);
@@ -83,6 +72,15 @@ final class JadeStudio {
         c.restore();
     }
 
+    // Ground reflections belong behind the tyres, not on the tread.
+    void reflectedLights(Canvas c, Matrix transform) {
+        c.save();
+        c.concat(transform);
+        pool(c,crimson,162,692,142,17);
+        pool(c,crimson,464,706,146,17);
+        c.restore();
+    }
+
     void runningLights(Canvas c,Matrix transform,boolean night) {
         c.save();
         c.concat(transform);
@@ -90,13 +88,10 @@ final class JadeStudio {
         paint.setStrokeCap(Paint.Cap.ROUND);
         paint.setStrokeJoin(Paint.Join.ROUND);
         if (!night) {
-            paint.setColor(0xa3510412); c.drawPath(lens,paint);
+            rear.position(c,paint,false);
             paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(6);
-            paint.setColor(0x7d470812); c.drawPath(rear,paint);
             paint.setColor(0x703e5262); c.drawPath(head,paint);
         } else {
-            pool(c,crimson,175,672,186,19);
-            pool(c,crimson,426,687,128,19);
             pool(c,spill,1318,638,202,41);
             paint.setShader(beam); c.drawPath(cone,paint); paint.setShader(null);
             pool(c,spill,1180,463,120,60);
@@ -105,12 +100,10 @@ final class JadeStudio {
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(7); paint.setColor(0xffeeffff); c.drawPath(head,paint);
             paint.setStrokeWidth(2); paint.setColor(0xc4c1ecff); c.drawLine(1152,454,1320,452,paint);
-            pool(c,tail,167,427,59,31);
-            pool(c,tail,462,420,132,33);
-            pool(c,crimson,523,419,79,43);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(10); paint.setColor(0xbbff1426); c.drawPath(rear,paint);
-            paint.setStrokeWidth(4); paint.setColor(0xffff6457); c.drawPath(rear,paint);
+            pool(c,tail,163,426,50,20);
+            pool(c,tail,429,423,53,17);
+            pool(c,crimson,505,421,61,24);
+            rear.position(c,paint,true);
         }
         c.restore();
     }

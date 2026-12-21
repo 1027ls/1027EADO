@@ -5,6 +5,11 @@ import android.graphics.*;
 /** One cached pair-spoke pattern projected onto the two wheel faces in the studio artwork. */
 final class JadeWheels {
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+    // A separate paint keeps the chrome and the V readable under the night wheel filter.
+    private final Paint cap = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path badge = new Path();
+    private final Shader chrome = new LinearGradient(0,-20,0,20,
+            new int[]{0xfff6fcff,0xff91aaba,0xffd0dfe6}, null, Shader.TileMode.CLAMP);
     private final Bitmap spokes = Bitmap.createBitmap(224, 224, Bitmap.Config.ARGB_8888);
     private final Matrix rear = pose(723,607,42.4f,76.5f,.073f,.029f,-.027f);
     private final Matrix front = pose(1125.5f,572,29f,61.8f,.111f,.025f,-.056f);
@@ -20,6 +25,14 @@ final class JadeWheels {
     }
 
     JadeWheels() {
+        badge.moveTo(-12,-10);
+        badge.lineTo(-5.5f,-10);
+        badge.lineTo(0,3);
+        badge.lineTo(5.5f,-10);
+        badge.lineTo(12,-10);
+        badge.lineTo(2,12);
+        badge.lineTo(-2,12);
+        badge.close();
         spokes.setDensity(Bitmap.DENSITY_NONE);
         Canvas c = new Canvas(spokes);
         c.translate(112,112);
@@ -52,11 +65,11 @@ final class JadeWheels {
     void setNight(boolean night) { paint.setColorFilter(night ? dim : null); }
 
     void draw(Canvas c,float phase) {
-        render(c,rear,phase);
-        render(c,front,phase);
+        render(c,rear,phase,1.24f,1f);
+        render(c,front,phase,1.46f,1.08f);
     }
 
-    private void render(Canvas c,Matrix pose,float phase) {
+    private void render(Canvas c,Matrix pose,float phase,float capWidth,float capHeight) {
         c.save();
         c.concat(pose);
         paint.setColor(0xff070a0a);
@@ -80,12 +93,20 @@ final class JadeWheels {
         paint.setStrokeWidth(3);
         paint.setColor(0xffbcbeb9);
         c.drawCircle(0,0,98.5f,paint);
-        paint.setColor(0xffc6cbc6);
-        c.drawCircle(0,0,12,paint);
-        paint.setStrokeWidth(2.2f);
-        c.drawLine(-6,-5,0,6,paint);
-        c.drawLine(6,-5,0,6,paint);
         paint.setStyle(Paint.Style.FILL);
+
+        // Stay centred on the same axle as the rotating spokes. The front wheel
+        // has more foreshortening, so its lettering needs extra horizontal room.
+        c.scale(capWidth,capHeight);
+        cap.setColor(0xff050a10);
+        c.drawCircle(0,0,22,cap);
+        cap.setShader(chrome);
+        c.drawCircle(0,0,19.5f,cap);
+        cap.setShader(null);
+        cap.setColor(0xff0b1c30);
+        c.drawCircle(0,0,16,cap);
+        cap.setColor(0xfff5fcff);
+        c.drawPath(badge,cap);
         c.restore();
     }
 }

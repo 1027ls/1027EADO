@@ -45,22 +45,51 @@ final class JadeVehicle extends View {
         Matrix m = new Matrix();
         m.setScale(1333f/image.getWidth(),1180f/image.getHeight());
         car.setLocalMatrix(m);
-        // Follow the silhouette rather than masking out similarly coloured windows or bodywork.
-        Path p = outline;
-        p.moveTo(121,561); p.lineTo(119,507); p.lineTo(139,477); p.lineTo(141,447);
-        p.lineTo(136,421); p.lineTo(156,412); p.lineTo(171,392);
-        p.quadTo(175,386,226,378); p.cubicTo(326,328,433,293,533,279);
-        p.lineTo(525,261); p.quadTo(537,253,564,274);
-        p.cubicTo(657,261,787,269,837,287); p.quadTo(927,322,993,396);
-        p.lineTo(1004,397); p.lineTo(1008,373); p.quadTo(1041,369,1047,404);
-        p.lineTo(1035,406); p.quadTo(1155,429,1176,510);
-        p.lineTo(1184,539); p.lineTo(1176,588); p.lineTo(1167,602); p.lineTo(1135,607);
-        p.quadTo(1123,649,1107,652); p.lineTo(1060,653); p.quadTo(1041,649,1031,614);
-        p.lineTo(777,645); p.quadTo(757,704,725,709); p.lineTo(654,709);
-        p.quadTo(616,708,600,646); p.lineTo(362,637); p.quadTo(347,682,326,686);
-        p.lineTo(261,687); p.quadTo(228,687,216,630); p.lineTo(158,625);
-        p.lineTo(128,612); p.lineTo(121,586); p.close();
+        traceBody(outline);
+    }
 
+    // Trace the 1333 x 1180 studio asset in the same space as the wheel poses.
+    // In particular, the windscreen sits above the mirror and the tyre extends
+    // much farther right than the lower bumper seam.
+    private static void traceBody(Path p) {
+        p.moveTo(119,507);
+        p.cubicTo(128,493,139,482,139,466);
+        p.lineTo(140,451); p.lineTo(145,450);
+        p.quadTo(135,449,135,421); p.quadTo(135,416,142,416);
+        p.lineTo(151,414); p.quadTo(164,408,168,393);
+        p.quadTo(170,385,188,384);
+        p.cubicTo(204,381,226,380,238,375);
+        // Rear glass, shark-fin aerial, roof crown, windscreen and mirror.
+        p.cubicTo(306,338,370,306,416,294);
+        p.cubicTo(450,285,491,279,524,276);
+        p.lineTo(528,269); p.lineTo(526,261);
+        p.quadTo(526,257,535,259); p.quadTo(541,259,551,268);
+        p.lineTo(557,270); p.lineTo(559,273);
+        p.cubicTo(655,266,789,263,859,285);
+        p.cubicTo(926,304,967,347,1007,379);
+        p.quadTo(1007,367,1015,367.5f);
+        p.cubicTo(1036,368,1052,380,1052,389);
+        p.quadTo(1052,399,1044,403);
+        p.cubicTo(1081,409,1110,421,1135,439);
+        p.quadTo(1165,446,1167,477);
+        p.lineTo(1182,503); p.lineTo(1182,561);
+        p.quadTo(1187,569,1182,585); p.quadTo(1181,599,1161,602);
+        // Front tyre, sill, near rear tyre and far rear tyre.
+        p.cubicTo(1155,624,1145,652,1121,654);
+        p.quadTo(1101,656,1078,655);
+        p.quadTo(1057,654,1043,617);
+        p.lineTo(778,639);
+        p.cubicTo(772,676,751,704,724,708);
+        p.cubicTo(700,711,674,711,659,708);
+        p.quadTo(627,704,614,651);
+        p.quadTo(488,643,369,640);
+        p.cubicTo(361,662,342,686,322,688);
+        p.quadTo(290,690,264,687);
+        p.quadTo(233,683,216,633);
+        p.quadTo(176,630,145,622);
+        p.quadTo(123,621,121,593); p.lineTo(123,585);
+        p.quadTo(116,573,121,559); p.quadTo(117,538,119,507);
+        p.close();
     }
 
     Bitmap decode(int id) {
@@ -85,9 +114,9 @@ final class JadeVehicle extends View {
         c.save(); c.concat(transform);
         brush.setColor(Color.WHITE);
         glow(c,shadow,629,652,645,105);
-        glow(c,shadow,683,703,160,22);
-        glow(c,shadow,298,683,130,21);
-        glow(c,shadow,1082,650,92,14);
+        glow(c,shadow,689,707,158,25);
+        glow(c,shadow,292,687,130,21);
+        glow(c,shadow,1100,654,102,17);
         brush.setColorFilter(night ? moonlight : null);
         brush.setShader(car);
         c.drawPath(outline,brush);

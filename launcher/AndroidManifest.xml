@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="cn.eado1027.track" android:versionCode="337" android:versionName="2.5.87">
+    package="cn.eado1027.track" android:versionCode="338" android:versionName="2.5.88">
     <uses-sdk android:minSdkVersion="17" android:targetSdkVersion="32" />
     <supports-screens android:smallScreens="true" android:normalScreens="true"
         android:largeScreens="true" android:xlargeScreens="true" android:anyDensity="true" />
