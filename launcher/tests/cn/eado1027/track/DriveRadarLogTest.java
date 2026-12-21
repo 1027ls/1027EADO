@@ -55,10 +55,48 @@ public final class DriveRadarLogTest {
             log.record("ALIVE", 0, "0");
             await(current, ",ALIVE,0,\"0\"\r\n");
             check(read(foreign).equals("unrelated"), "preserve unrelated file");
-            System.out.println("DriveRadarLogTest: validation, ordered CSV, rotation and storage failure passed");
+            testCleanup(root);
+            System.out.println("DriveRadarLogTest: CSV, rotation, storage failure, safe cleanup and resume passed");
         } finally {
             clean(root);
         }
+    }
+
+    private static void testCleanup(File root) throws Exception {
+        File ext = new File(root, "external");
+        File local = new File(root, "drive-radar"), other = new File(ext, "drive-radar");
+        DriveRadarLog.Storage paths = external -> external ? ext : root;
+        DriveRadarLog writer = new DriveRadarLog(local);
+        writer.record("START", 0, "");
+        new DriveRadarLog(other).record("RADAR", 1, "3");
+        check(manage(paths, false).bytes > 0, "queued behind writes");
+        File current = new File(local, "drive.csv"), previous = new File(local, "previous.csv");
+        Files.copy(current.toPath(), previous.toPath());
+        File remote = new File(other, "drive.csv");
+        File keep = new File(local, "trip.gpx");
+        Files.copy(current.toPath(), keep.toPath());
+        long expected = current.length() + previous.length() + remote.length();
+        check(manage(paths, false).bytes == expected, "count only both owned generations");
+        DriveRadarLog.Usage cleared = manage(paths, true);
+        check(!cleared.incomplete && cleared.removed == expected && cleared.bytes == 0, "freed size");
+        check(keep.exists() && !remote.exists() && !current.exists() && !previous.exists(), "scope");
+        check(manage(paths, true).removed == 0, "repeat safely");
+        writer.record("RESUME", 0, "1");
+        check(manage(paths, false).bytes > 0 && read(current).contains("RESUME"), "resume");
+        Files.write(previous.toPath(), "unrelated".getBytes(StandardCharsets.US_ASCII));
+        Files.createSymbolicLink(remote.toPath(), keep.toPath());
+        check(manage(paths, true).incomplete && keep.exists() && Files.isSymbolicLink(remote.toPath())
+                && read(previous).equals("unrelated"), "skip symlinks and unowned CSV");
+        check(manage(external -> external ? null : ext, false).incomplete, "missing volume");
+    }
+
+    private static DriveRadarLog.Usage manage(DriveRadarLog.Storage paths, boolean clear) throws Exception {
+        java.util.concurrent.ArrayBlockingQueue<DriveRadarLog.Usage> result =
+                new java.util.concurrent.ArrayBlockingQueue<>(1);
+        check(DriveRadarLog.manage(paths, clear, result::add), "accepted");
+        DriveRadarLog.Usage usage = result.poll(5, java.util.concurrent.TimeUnit.SECONDS);
+        check(usage != null, "maintenance callback");
+        return usage;
     }
 
     private static String repeat(int length) {

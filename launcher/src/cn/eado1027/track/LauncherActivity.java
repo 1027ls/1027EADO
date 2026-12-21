@@ -9,10 +9,6 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
-import android.graphics.Canvas;
-import android.graphics.Paint;
-import android.graphics.Path;
-import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
@@ -33,9 +29,7 @@ import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.FrameLayout;
 import android.widget.GridLayout;
-import android.graphics.PorterDuff;
 import android.graphics.drawable.Drawable;
-import android.graphics.ColorFilter;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -49,7 +43,7 @@ import java.util.Locale;
 public final class LauncherActivity extends Activity {
     private static final int FG_LOCATION = 1028;
     private static final int AUDIO_RHYTHM = 1029;
-    private int BG = 0xFFF2F5F8, CARD = Color.WHITE;
+    private int BG = 0xFFF2F5F8;
     private int WHITE = 0xFF1D2E3A, MUTED = 0xFF6B808D, CYAN = 0xFF167E82;
     private boolean night;
     private ThemeController themes;
@@ -136,7 +130,6 @@ public final class LauncherActivity extends Activity {
     private DockRibbonDrawable dockRibbon;
     private HomeAmbientDrawable homeAmbient;
     private WidgetWorkspace workspace;
-    private View desktopStage;
     private LinearLayout editHeader;
     private JadePanel clockPanel;
     private DesktopMusicView musicPanel;
@@ -540,8 +533,7 @@ public final class LauncherActivity extends Activity {
             floatingMapBounds.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             root.addView(floatingMapBounds, new FrameLayout.LayoutParams(1, 1));
         }
-        desktopStage = stage;
-        root.addView(desktopStage, new FrameLayout.LayoutParams(-1, -1));
+        root.addView(stage, new FrameLayout.LayoutParams(-1, -1));
         eventFlash = new CarEventFlashView(this);
         root.addView(eventFlash, new FrameLayout.LayoutParams(-1, -1));
         if (floatingMapRequired) {
@@ -931,7 +923,6 @@ public final class LauncherActivity extends Activity {
                 addSettingsSwitch(box, "主页背景变色", "home-color-motion-enabled", true, this::updateHomeAmbient);
                 addSettingsSwitch(box, "底栏彩带", "dock-ribbon-enabled", true, this::updateDockSelection);
                 addSetting(box, "编辑组件布局", this::startLayout);
-                addSetting(box, "预设布局", this::showLayoutPresets);
                 break;
             case NAVIGATION:
                 addSetting(box, "选择地图 · " + LauncherPreferences.appName(this, configuredMap, "高德地图"), () -> chooseApp(true, false));
@@ -971,12 +962,7 @@ public final class LauncherActivity extends Activity {
             case STARTUP:
                 addSetting(box, LauncherPreferences.defaultHome(this) ? "默认桌面 · 已设置" : "设为默认桌面", this::requestDefaultHome);
                 addSetting(box, "开机应用顺序", () -> startActivity(new Intent(this, BootAppsActivity.class)));
-                addSetting(box, "小白球 · 透明度设置", () -> DesktopReturnBallSettingsView.show(this));
-                addSetting(box, DesktopReturnBallService.hasPermission(this)
-                        ? "小白球 · 已开启" : "开启小白球与后台启动权限", () -> {
-                    if (DesktopReturnBallService.hasPermission(this)) DesktopReturnBallService.startIfAllowed(this);
-                    else launchSettings(DesktopReturnBallService.permissionIntent(this));
-                });
+                addSetting(box, "小白球 · 权限与透明度", () -> DesktopReturnBallSettingsView.show(this));
                 addSetting(box, "重新执行启动流程", () -> { pendingStartupAgain = true; main.post(this::tryStartupAgain); });
                 break;
             case APP_BINDINGS:
@@ -988,11 +974,54 @@ public final class LauncherActivity extends Activity {
             case SYSTEM:
                 TextView version = text("1027EADO  /  " + versionName(), 12, MUTED);
                 version.setPadding(dp(8), dp(4), 0, dp(12)); box.addView(version);
+                addSetting(box, "日志清理", this::showLogCleanup);
                 addSetting(box, "车机系统设置", () -> launchSettings(new Intent(Settings.ACTION_SETTINGS)));
                 addSetting(box, "退出桌面并停止轨迹", this::exitDesktop);
                 break;
         }
         showSettingsSheet(category.title, box, this::showSettings);
+    }
+
+    private void showLogCleanup() {
+        LinearLayout box = column();
+        TextView usage = text("正在统计路测日志…", 17, WHITE);
+        usage.setPadding(dp(8), dp(8), dp(8), dp(4));
+        box.addView(usage);
+        TextView detail = text("每个存储目录最多保留两份，每份 512 KB。清理不影响行程、配对或车辆设置。", 14, MUTED);
+        detail.setPadding(dp(8), dp(2), dp(8), dp(8));
+        box.addView(detail);
+        Button clear = button("清理路测日志", () -> {});
+        box.addView(clear, new LinearLayout.LayoutParams(-1, dp(50)));
+        showSettingsSheet("日志清理", box, () -> showSettingsCategory(SettingsCategory.SYSTEM));
+        updateLogCleanup(usage, clear, false);
+    }
+
+    private void updateLogCleanup(TextView usage, Button action, boolean clear) {
+        AlertDialog owner = settingsDialog;
+        Context app = getApplicationContext();
+        action.setEnabled(false);
+        action.setAlpha(.55f);
+        usage.setText(clear ? "正在清理…" : "正在统计路测日志…");
+        boolean queued = DriveRadarLog.manage(external -> external ? app.getExternalFilesDir(null)
+                : app.getFilesDir(), clear, result -> main.post(() -> {
+            if (owner != settingsDialog || !owner.isShowing() || isFinishing() || isDestroyed()) return;
+            String message = "路测日志  " + android.text.format.Formatter.formatFileSize(app, result.bytes);
+            if (clear) message += "  ·  已释放 " + android.text.format.Formatter.formatFileSize(app, result.removed);
+            if (result.incomplete) message += "  ·  部分文件或存储不可用";
+            usage.setText(message);
+            enableLogAction(usage, action, result.bytes > 0);
+        }));
+        if (!queued) {
+            usage.setText("日志写入繁忙，请稍后重试");
+            enableLogAction(usage, action, false);
+        }
+    }
+
+    private void enableLogAction(TextView usage, Button action, boolean hasLogs) {
+        action.setText(hasLogs ? "清理路测日志" : "重新统计");
+        action.setEnabled(true);
+        action.setAlpha(1f);
+        action.setOnClickListener(v -> updateLogCleanup(usage, action, hasLogs));
     }
 
     private void showDriveRadar() {
@@ -1028,11 +1057,6 @@ public final class LauncherActivity extends Activity {
         rearObservation = text(carEngine.rearObservation(), 14, WHITE);
         rearObservation.setPadding(dp(8), dp(4), dp(8), dp(8));
         box.addView(rearObservation);
-        TextView source = text("前进时的后车测距未接入，以下开关仅保存偏好", 14, MUTED);
-        source.setPadding(dp(8), dp(6), dp(8), dp(4));
-        box.addView(source);
-        addSettingsSwitch(box, "行驶中后车过近", RearAssist.DRIVE_PREF, true, carEngine::clearRearTarget);
-        addSettingsSwitch(box, "等红灯与低速跟车", RearAssist.QUEUE_PREF, true, carEngine::clearRearTarget);
         showSettingsSheet("后车监测与倒车双闪", box, () -> showSettingsCategory(SettingsCategory.CONTROLS));
     }
 
@@ -1109,7 +1133,6 @@ public final class LauncherActivity extends Activity {
     }
     private void updatePalette() {
         BG = night ? 0xFF0C1B2A : 0xFFDFEFE5;
-        CARD = night ? 0xA02C4559 : 0x80F2FAEF;
         WHITE = CockpitTheme.foreground(night); MUTED = CockpitTheme.secondary(night);
         CYAN = CockpitTheme.accent(night);
     }
@@ -1321,7 +1344,6 @@ public final class LauncherActivity extends Activity {
     }
     private LinearLayout row() { LinearLayout v = new LinearLayout(this); v.setGravity(Gravity.CENTER_VERTICAL); return v; }
     private LinearLayout column() { LinearLayout v = new LinearLayout(this); v.setOrientation(LinearLayout.VERTICAL); return v; }
-    private LinearLayout card() { LinearLayout v = column(); v.setPadding(dp(12), dp(8), dp(12), dp(10)); v.setBackground(round(CARD, 18)); return v; }
     private GradientDrawable round(int color, int radius) { GradientDrawable d = new GradientDrawable(); d.setColor(color); d.setCornerRadius(dp(radius)); return d; }
     private TextView text(String value, int sp, int color) {
         TextView t = new TextView(this); t.setText(value); t.setTextSize(cockpitTextSize(sp));
@@ -1336,16 +1358,9 @@ public final class LauncherActivity extends Activity {
         themeBindings.add(() -> { b.setTextColor(WHITE); b.setBackground(pressBackground()); });
         b.setOnClickListener(v -> click.run()); return b;
     }
-    private LinearLayout.LayoutParams margin(int w, int h, int left) { LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(w), dp(h)); p.leftMargin = dp(left); return p; }
     private String versionName() {
         try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
-        catch (PackageManager.NameNotFoundException ignored) { return "2.3.0"; }
-    }
-    private Drawable panel(int color, int radius) {
-        if (color == CARD) return CockpitTheme.card(this, night, radius);
-        GradientDrawable drawable = round(color, radius);
-        drawable.setStroke(dp(1), night ? 0x18D8E9EE : 0xFFDDE6EC);
-        return drawable;
+        catch (PackageManager.NameNotFoundException ignored) { return "版本未知"; }
     }
     private StateListDrawable pressBackground() {
         StateListDrawable result = new StateListDrawable();
@@ -1354,16 +1369,9 @@ public final class LauncherActivity extends Activity {
         result.addState(new int[]{}, round(Color.TRANSPARENT, 12));
         return result;
     }
-    private void clipPanel(View view, int radius) {
-        if (Build.VERSION.SDK_INT >= 21) view.setClipToOutline(true);
-    }
     private TextView editAction(String label, Runnable action) {
         TextView view = text(label, 11, WHITE); view.setGravity(Gravity.CENTER);
         themeBindings.add(() -> view.setBackground(pressBackground())); view.setOnClickListener(v -> action.run()); return view;
-    }
-    private GlyphButton iconButton(String kind, String title, Runnable action) {
-        GlyphButton button = new GlyphButton(kind); button.setContentDescription(title);
-        themeBindings.add(() -> button.setBackground(pressBackground())); button.setOnClickListener(v -> action.run()); return button;
     }
     private void updateDockSelection() {
         boolean home = (pager == null || !pager.isPlayerVisible());
@@ -1465,29 +1473,6 @@ public final class LauncherActivity extends Activity {
                 i -> { if (i == 4) chooseJadeWallpaper(); else { clockPanel.selectBackdrop(i); refreshThemeBindings(); } });
     }
 
-    private final class GlyphButton extends ImageView {
-        GlyphButton(String kind) {
-            super(LauncherActivity.this); setScaleType(ScaleType.FIT_CENTER);
-            setPadding(dp(12), dp(11), dp(12), dp(11));
-            themeBindings.add(() -> setColorFilter(WHITE, PorterDuff.Mode.SRC_IN)); setKind(kind);
-        }
-        void setKind(String kind) {
-            if (kind.equals("nav") || kind.equals("music") || kind.equals("apps") || kind.equals("settings")) {
-                setImageDrawable(new NavigationMenuIconDrawable(kind)); return;
-            }
-            int resource = kind.equals("previous") ? android.R.drawable.ic_media_previous
-                    : kind.equals("next") ? android.R.drawable.ic_media_next
-                    : kind.equals("pause") ? android.R.drawable.ic_media_pause
-                    : kind.equals("nav") ? android.R.drawable.ic_menu_compass
-                    : kind.equals("apps") ? android.R.drawable.ic_menu_sort_by_size
-                    : kind.equals("track") ? android.R.drawable.ic_menu_mylocation
-                    : kind.equals("sync") ? android.R.drawable.ic_popup_sync
-                    : kind.equals("layout") ? android.R.drawable.ic_menu_crop
-                    : kind.equals("settings") ? android.R.drawable.ic_menu_preferences
-                    : android.R.drawable.ic_media_play;
-            setImageResource(resource);
-        }
-    }
     private interface Choice { void selected(int index); }
     private void showChoices(String title, String[] choices, Choice callback) {
         LinearLayout list = column();

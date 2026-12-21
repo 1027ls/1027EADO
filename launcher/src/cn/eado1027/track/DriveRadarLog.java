@@ -28,9 +28,10 @@ final class DriveRadarLog {
                 Thread thread = new Thread(task, "eado-radar-log");
                 thread.setDaemon(true);
                 return thread;
-            }, new ThreadPoolExecutor.DiscardPolicy());
+            }, new ThreadPoolExecutor.AbortPolicy());
     static { WRITER.allowCoreThreadTimeOut(true); }
 
+    private static final String CURRENT = "drive.csv", PREVIOUS = "previous.csv";
     private final File directory;
 
     DriveRadarLog(File directory) {
@@ -56,6 +57,51 @@ final class DriveRadarLog {
         } catch (RuntimeException ignored) { }
     }
 
+    interface Storage { File root(boolean external); }
+    interface Callback { void done(Usage result); }
+    static final class Usage {
+        long bytes, removed;
+        boolean incomplete;
+    }
+
+    // Queue maintenance behind prior writes, including writes from a previous service instance.
+    static boolean manage(Storage storage, boolean clear, Callback callback) {
+        try {
+            WRITER.execute(() -> {
+                Usage usage = new Usage();
+                for (boolean external : new boolean[]{false, true}) {
+                    try {
+                        File root = storage.root(external);
+                        if (root == null) { usage.incomplete = true; continue; }
+                        File dir = new File(root.getCanonicalFile(), "drive-radar");
+                        if (!dir.exists()) continue;
+                        if (!dir.equals(dir.getCanonicalFile()) || !dir.isDirectory() || !dir.canRead()) {
+                            usage.incomplete = true;
+                            continue;
+                        }
+                        for (String name : new String[]{PREVIOUS, CURRENT}) {
+                            File log = new File(dir, name);
+                            if (!log.exists()) continue;
+                            if (!ours(log)) { usage.incomplete = true; continue; }
+                            long size = log.length();
+                            if (clear && log.delete()) usage.removed += size;
+                            else {
+                                usage.bytes += size;
+                                if (clear) usage.incomplete = true;
+                            }
+                        }
+                    } catch (IOException | RuntimeException unavailable) {
+                        usage.incomplete = true;
+                    }
+                }
+                callback.done(usage);
+            });
+            return true;
+        } catch (RuntimeException busy) {
+            return false;
+        }
+    }
+
     private static boolean validValue(String value) {
         if (value == null || value.length() > 512) return false;
         if (value.isEmpty()) return true;
@@ -69,12 +115,12 @@ final class DriveRadarLog {
     private void append(byte[] row) throws IOException {
         File dir = directory.getCanonicalFile();
         if (!dir.isDirectory() && !dir.mkdirs()) return;
-        File current = new File(dir, "drive.csv");
+        File current = new File(dir, CURRENT);
         boolean create = !current.exists();
         if (!create) {
             if (!ours(current)) return;
             if (current.length() + row.length > LIMIT) {
-                File previous = new File(dir, "previous.csv");
+                File previous = new File(dir, PREVIOUS);
                 if (previous.exists() && !ours(previous)) return;
                 if (!current.renameTo(previous)) return;
                 create = true;

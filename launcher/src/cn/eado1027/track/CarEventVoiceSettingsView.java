@@ -107,6 +107,8 @@ public final class CarEventVoiceSettingsView extends LinearLayout {
 
         addView(section("事件提示词"), row(18));
         for (Events.Event event : Events.ALL) {
+            // No calibrated target feed yet. The independent D-gear radar prompt stays editable.
+            if ("rear_close".equals(event.key)) continue;
             EditText input = new EditText(activity);
             input.setSingleLine(true);
             input.setTextSize(16);
@@ -155,7 +157,7 @@ public final class CarEventVoiceSettingsView extends LinearLayout {
 
     private void reset() {
         SharedPreferences.Editor editor = values.edit();
-        for (Events.Event event : Events.ALL) editor.remove(CarEventVoice.PREF_PHRASE_PREFIX + event.key);
+        for (String key : phrases.keySet()) editor.remove(CarEventVoice.PREF_PHRASE_PREFIX + key);
         editor.remove(CarEventVoice.PREF_VOLUME);
         editor.remove(CarEventVoice.PREF_AUDIO_STREAM).remove(CarEventVoice.PREF_FALLBACK_STREAM)
                 .remove(CarEventVoice.PREF_SPEECH_RATE).remove(CarEventVoice.PREF_SPEECH_PITCH).apply();
