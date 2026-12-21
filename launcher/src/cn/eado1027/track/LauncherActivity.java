@@ -57,7 +57,7 @@ public final class LauncherActivity extends Activity {
     private MusicPlayerView playerPage;
     private final java.util.ArrayList<Runnable> themeBindings = new java.util.ArrayList<>();
     private int permanentThemeBindings;
-    private static final int LYRICS_FILE = 3101, LYRICS_DIRECTORY = 3102, SHOWCASE_WALLPAPER = 3103;
+    private static final int LYRICS_FILE = 3101, LYRICS_DIRECTORY = 3102, JADE_WALLPAPER = 3103;
     private final Handler main = new Handler(Looper.getMainLooper());
     private EmbeddedNavigationView navigation;
     private AmapHomeWidget amapHomeWidget;
@@ -127,22 +127,15 @@ public final class LauncherActivity extends Activity {
         @Override public void onStatus(String status) { }
     };
     private DesktopStartupController startup;
-    private TextView trackStatus, editHint;
-    private AnalogClockView clock;
+    private TextView editHint;
     private TextView conditionsInfo, conditionsSource;
     private LocalConditionsController conditions;
-    private final java.util.ArrayList<Runnable> dockBindings = new java.util.ArrayList<>();
-    private final java.util.ArrayList<DockIconView> dockIcons = new java.util.ArrayList<>();
-    private LinearLayout globalDock;
     private DockRibbonDrawable dockRibbon;
     private HomeAmbientDrawable homeAmbient;
     private WidgetWorkspace workspace;
     private View desktopStage;
-    private HomeShowcaseView showcaseHome;
-    private DesktopMusicView showcaseMusic;
-    private boolean showcaseVisible;
     private LinearLayout editHeader;
-    private ClockPanel clockPanel;
+    private JadePanel clockPanel;
     private DesktopMusicView musicPanel;
     private boolean resumed;
     private boolean embeddingStartedAfterSequence;
@@ -214,12 +207,6 @@ public final class LauncherActivity extends Activity {
         steering.start();
         carEngine.start();
         if (!forcedHome && saved != null && saved.getBoolean("music-page", false)) showPlayer();
-        if (saved != null && saved.getBoolean("showcase-home", false)) {
-            showcaseVisible = true;
-            if (desktopStage != null) { desktopStage.setVisibility(View.VISIBLE); desktopStage.setAlpha(0f); }
-            if (showcaseHome != null) showcaseHome.setVisibility(View.VISIBLE);
-            syncFloatingMapBounds();
-        }
         if (saved == null && !cn.eado1027.track.Settings.fine(this) && Build.VERSION.SDK_INT >= 23
                 && !LauncherPreferences.prefs(this).getBoolean("asked-location", false)) {
             LauncherPreferences.prefs(this).edit().putBoolean("asked-location", true).apply();
@@ -234,7 +221,6 @@ public final class LauncherActivity extends Activity {
         DesktopFullscreen.setVehicleBarHidden(this, true);
         DesktopReturnBallService.setLauncherVisible(true);
         DesktopReturnBallService.startIfAllowed(this);
-        for (DockIconView icon : dockIcons) icon.setHostResumed(true);
         applyApps();
         music.start();
         rhythm.setState(music.getState()); rhythm.start();
@@ -244,17 +230,16 @@ public final class LauncherActivity extends Activity {
         if (playerPage != null) playerPage.onVisible(pager != null && pager.isPlayerVisible());
         if (musicPanel != null) musicPanel.onVisible(pager == null || !pager.isPlayerVisible());
         if (homeRhythm != null) homeRhythm.onVisible(pager == null || !pager.isPlayerVisible());
-        if (showcaseHome != null) {
-            showcaseHome.onVisible(showcaseVisible);
-            if (showcaseVisible && rhythm != null) showcaseHome.setRhythmFrame(rhythm.getFrame());
-        }
         if (amapHomeWidget != null) {
             amapHomeWidget.start();
             onNavigationReady();
         }
         updateDockSelection();
         updateSpeedBadge();
-        if (conditions != null) conditions.start();
+        if (conditions != null) {
+            conditions.start();
+            if (clockPanel != null) clockPanel.setConditions(conditions.getState());
+        }
         if (cn.eado1027.track.Settings.prefs(this).getBoolean(cn.eado1027.track.Settings.ENABLED, true)
                 && cn.eado1027.track.Settings.fine(this)) cn.eado1027.track.Settings.start(this);
         startup.onDesktopResumed(this);
@@ -277,11 +262,9 @@ public final class LauncherActivity extends Activity {
         DesktopFullscreen.setVehicleBarHidden(this, false);
         if (homeAmbient != null) homeAmbient.setRunning(false);
         if (rhythm != null) rhythm.stop();
-        for (DockIconView icon : dockIcons) icon.setHostResumed(false);
         if (playerPage != null) playerPage.onVisible(false);
         if (musicPanel != null) musicPanel.onVisible(false);
         if (homeRhythm != null) homeRhythm.onVisible(false);
-        if (showcaseHome != null) showcaseHome.onVisible(false);
         if (amapHomeWidget != null) amapHomeWidget.stop();
         if (dockRibbon != null) dockRibbon.setRunning(false);
         if (conditions != null) conditions.stop();
@@ -323,7 +306,6 @@ public final class LauncherActivity extends Activity {
         main.removeCallbacksAndMessages(null);
         if (floatingMap != null) floatingMap.release();
         if (speedBadge != null) speedBadge.setActive(false);
-        for (DockIconView icon : dockIcons) icon.release();
         if (themes != null) themes.stop();
         if (steering != null) steering.stop();
         if (carEngine != null) { carEngine.removeListener(carEngineListener); carEngine.stop(); }
@@ -333,7 +315,7 @@ public final class LauncherActivity extends Activity {
         if (playerPage != null) playerPage.release();
         if (musicPanel != null) musicPanel.release();
         if (homeRhythm != null) homeRhythm.release();
-        if (showcaseHome != null) showcaseHome.release();
+        if (clockPanel != null) clockPanel.release();
         if (dockRibbon != null) dockRibbon.release();
         if (homeAmbient != null) homeAmbient.release();
         if (conditions != null) conditions.release();
@@ -390,13 +372,11 @@ public final class LauncherActivity extends Activity {
         return super.dispatchTouchEvent(event);
     }
     @Override public void onBackPressed() {
-        if (showcaseVisible) { closeShowcaseHome(); return; }
         if (pager != null && pager.isPlayerVisible()) { pager.showDesktop(); return; }
         if (workspace != null && workspace.isEditing()) finishLayout();
     }
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putBoolean("music-page", pager != null && pager.isPlayerVisible());
-        state.putBoolean("showcase-home", showcaseVisible);
         super.onSaveInstanceState(state);
     }
     @Override public void onRequestPermissionsResult(int request, String[] names, int[] grants) {
@@ -412,10 +392,8 @@ public final class LauncherActivity extends Activity {
     }
 
     private void makeView() {
-        boolean car = DesktopFullscreen.hasVehicleBar();
         LinearLayout desktop = column();
         themeBindings.add(() -> desktop.setBackgroundColor(Color.TRANSPARENT));
-        desktop.setPadding(dp(8), dp(8), dp(8), dp(8));
         final FrameLayout editBar = new FrameLayout(this);
         editBar.setVisibility(View.GONE);
         editHeader = row(); editHeader.setPadding(dp(8), 0, dp(4), 0);
@@ -448,7 +426,7 @@ public final class LauncherActivity extends Activity {
         });
         final FrameLayout map = new FrameLayout(this);
         mapPanel = map;
-        themeBindings.add(() -> map.setBackground(CockpitTheme.homeCard(this, night, 23, false))); clipPanel(map, 23);
+        themeBindings.add(() -> map.setBackgroundColor(night ? 0xff102b26 : 0xffe6efe7));
         boolean amapOverlay = supportsMountedAmapOverlay();
         if (amapOverlay && floatingMapEnabled()) {
             // Leave this card clear until Amap draws its own window at the settled bounds.
@@ -476,7 +454,15 @@ public final class LauncherActivity extends Activity {
             @Override public void onConnectMusic() { launchSettings(music.getNotificationAccessIntent()); }
         });
         workspace.addWidget(WidgetLayoutPolicy.MUSIC, musicPanel, "音乐");
-        clockPanel = new ClockPanel();
+        homeRhythm = new MusicRhythmView(this);
+        homeRhythm.setAmplitudeScale(1.35f);
+        dockRibbon = new DockRibbonDrawable(this, night);
+        clockPanel = new JadePanel(this, homeRhythm, dockRibbon, this::openTrips, this::chooseJadeBackground, this::userAction);
+        themeBindings.add(() -> {
+            clockPanel.applyNight(night);
+            homeRhythm.applyNight(night);
+            dockRibbon.applyNight(night);
+        });
         workspace.addWidget(WidgetLayoutPolicy.CLOCK, clockPanel, "时间与天气");
         desktop.addView(workspace, new LinearLayout.LayoutParams(-1, 0, 1));
         playerPage = new MusicPlayerView(this, music, new MusicPlayerView.Host() {
@@ -488,7 +474,40 @@ public final class LauncherActivity extends Activity {
             @Override public void onOpenRhythmSettings() { showRhythmSettings(); }
             @Override public void onRequestRhythmPermission() { requestRhythmPermission(); }
         });
-        pager = new DesktopPager(this); pager.setPages(playerPage, desktop);
+        LinearLayout body = row();
+        LinearLayout dock = column();
+        themeBindings.add(() -> {
+            int choice = clockPanel.backdrop();
+            dock.setBackgroundColor(choice == 1 ? 0xff392625 : choice == 2 ? 0xff113a35 :
+                    choice == 3 ? 0xff191510 : 0xff00261e);
+            musicPanel.setPalette(choice);
+        });
+        View home = dockItem("home", "首页", () -> {
+            if (workspace.isEditing()) finishLayout();
+            else pager.showDesktop();
+        });
+        home.setOnLongClickListener(v -> { startLayout(); return true; });
+        dock.addView(home);
+        View mapShortcut = dockItem("map", "地图", () -> {
+            userAction();
+            if (navigation != null && VehiclePageLauncher.mapUsesEmbeddedPackage(this)) navigation.openFullscreen();
+            else VehiclePageLauncher.openMap(this);
+        });
+        mapShortcut.setOnLongClickListener(v -> { userAction(); VehiclePageLauncher.chooseMap(this); return true; });
+        dock.addView(mapShortcut);
+        View climate = dockItem("climate", "空调", () -> { userAction(); VehiclePageLauncher.openClimate(this); });
+        climate.setOnLongClickListener(v -> { userAction(); VehiclePageLauncher.chooseClimate(this); return true; });
+        dock.addView(climate);
+        View entertainment = dockItem("entertainment", "车娱", () -> { userAction(); VehiclePageLauncher.openEntertainment(this); });
+        entertainment.setOnLongClickListener(v -> { userAction(); VehiclePageLauncher.chooseEntertainment(this); return true; });
+        dock.addView(entertainment);
+        View original = dockItem("original", "原车", () -> { userAction(); VehiclePageLauncher.openOriginal(this); });
+        original.setOnLongClickListener(v -> { userAction(); VehiclePageLauncher.chooseOriginal(this); return true; });
+        dock.addView(original);
+        dock.addView(dockItem("settings", "设置", this::showSettings));
+        body.addView(dock, new LinearLayout.LayoutParams(0, -1, .066f));
+        body.addView(desktop, new LinearLayout.LayoutParams(0, -1, .934f));
+        pager = new DesktopPager(this); pager.setPages(playerPage, body);
         pager.setListener(visible -> {
             if (visible) userAction();
             playerPage.onVisible(visible && resumed);
@@ -505,37 +524,6 @@ public final class LauncherActivity extends Activity {
         shell.setBackground(homeAmbient);
         themeBindings.add(() -> homeAmbient.applyNight(night));
         shell.addView(pager, new LinearLayout.LayoutParams(-1, 0, 1));
-        homeRhythm = new MusicRhythmView(this);
-        homeRhythm.setPadding(dp(19), dp(2), dp(19), dp(2));
-        homeRhythm.setAmplitudeScale(1.35f);
-        themeBindings.add(() -> homeRhythm.applyNight(night));
-        shell.addView(homeRhythm, new LinearLayout.LayoutParams(-1, dp(car ? 46 : 36)));
-        LinearLayout dock = row(); dock.setPadding(dp(10), 0, dp(10), 0);
-        globalDock = dock;
-        dockRibbon = new DockRibbonDrawable(this, night);
-        dock.setBackground(dockRibbon);
-        dockRibbon.setEnabled(LauncherPreferences.prefs(this).getBoolean("dock-ribbon-enabled", true));
-        themeBindings.add(() -> dockRibbon.applyNight(night));
-        View original = dockItem("original", "桌面", () -> { userAction(); VehiclePageLauncher.openOriginal(this); });
-        original.setOnLongClickListener(v -> { userAction(); VehiclePageLauncher.chooseOriginal(this); return true; });
-        dock.addView(original);
-        dock.addView(dockItem("home", "首页", this::showShowcaseHome));
-        View mapShortcut = dockItem("map", "地图", () -> {
-            userAction();
-            if (navigation != null && VehiclePageLauncher.mapUsesEmbeddedPackage(this)) navigation.openFullscreen();
-            else VehiclePageLauncher.openMap(this);
-        });
-        mapShortcut.setOnLongClickListener(v -> { userAction(); VehiclePageLauncher.chooseMap(this); return true; });
-        dock.addView(mapShortcut);
-        View climate = dockItem("climate", "空调", () -> { userAction(); VehiclePageLauncher.openClimate(this); });
-        climate.setOnLongClickListener(v -> { userAction(); VehiclePageLauncher.chooseClimate(this); return true; });
-        dock.addView(climate);
-        View entertainment = dockItem("entertainment", "车娱", () -> { userAction(); VehiclePageLauncher.openEntertainment(this); });
-        entertainment.setOnLongClickListener(v -> { userAction(); VehiclePageLauncher.chooseEntertainment(this); return true; });
-        dock.addView(entertainment);
-        dock.addView(dockItem("settings", "设置", this::showSettings));
-        LinearLayout.LayoutParams dockSpace = new LinearLayout.LayoutParams(-1, dp(car ? 82 : 52));
-        dockSpace.setMargins(dp(13), dp(2), dp(13), dp(8)); shell.addView(dock, dockSpace);
         LandscapeStage stage = new LandscapeStage(this, shell);
         themeBindings.add(() -> stage.setBackground(CockpitTheme.background(night)));
         FrameLayout root = new FrameLayout(this);
@@ -548,39 +536,12 @@ public final class LauncherActivity extends Activity {
         }
         desktopStage = stage;
         root.addView(desktopStage, new FrameLayout.LayoutParams(-1, -1));
-        showcaseMusic = new DesktopMusicView(this, music, new DesktopMusicView.Host() {
-            @Override public void onOpenPlayer() { closeShowcaseHome(); showPlayer(); }
-            @Override public void onOpenApp() { if (configuredMusic.isEmpty()) chooseApp(false, true); else openApp(configuredMusic); }
-            @Override public void onConnectMusic() { launchSettings(music.getNotificationAccessIntent()); }
-        });
-        showcaseHome = new HomeShowcaseView(this, showcaseMusic, new HomeShowcaseView.Host() {
-            @Override public void onReturnDesktop() { closeShowcaseHome(); }
-            @Override public void onVehicleHome() {
-                closeShowcaseHome(); userAction(); VehiclePageLauncher.openOriginal(LauncherActivity.this);
-            }
-            @Override public void onMap() {
-                closeShowcaseHome(); userAction();
-                if (navigation != null && VehiclePageLauncher.mapUsesEmbeddedPackage(LauncherActivity.this)) navigation.openFullscreen();
-                else VehiclePageLauncher.openMap(LauncherActivity.this);
-            }
-            @Override public void onClimate() { userAction(); VehiclePageLauncher.openClimate(LauncherActivity.this); }
-            @Override public void onEntertainment() { userAction(); VehiclePageLauncher.openEntertainment(LauncherActivity.this); }
-            @Override public void onChooseWallpaper() { chooseShowcaseWallpaper(); }
-            @Override public void onRefreshConditions() { if (conditions != null) conditions.refresh(); }
-            @Override public void onOpenPlayer() { closeShowcaseHome(); showPlayer(); }
-            @Override public void onOpenMusicApp() { if (configuredMusic.isEmpty()) chooseApp(false, true); else openApp(configuredMusic); }
-            @Override public void onConnectMusic() { launchSettings(music.getNotificationAccessIntent()); }
-        }, night);
-        if (amapHomeWidget != null) showcaseHome.setMapThumbnail(amapHomeWidget.createThumbnail(() -> { }));
-        showcaseHome.setVisibility(View.GONE);
-        root.addView(showcaseHome, new FrameLayout.LayoutParams(-1, -1));
-        eventFlash = new CarEventFlashView(this, car);
+        eventFlash = new CarEventFlashView(this, DesktopFullscreen.hasVehicleBar());
         root.addView(eventFlash, new FrameLayout.LayoutParams(-1, -1));
         if (floatingMapRequired) {
             floatingMap = new AmapFloatingMap(this, floatingMapBounds, this::onNavigationReady);
             root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> onFloatingMapBoundsChanged());
             if (mapPanel != null) mapPanel.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> onFloatingMapBoundsChanged());
-            showcaseHome.setMapBoundsChangedListener(this::onFloatingMapBoundsChanged);
             syncFloatingMapBounds();
         }
         setContentView(root); applyTheme(night); renderMusic(music.getState());
@@ -609,7 +570,7 @@ public final class LauncherActivity extends Activity {
     private void updateFloatingMap() {
         if (floatingMap == null) return;
         if (sheetOverMap != null && !sheetOverMap.isShowing()) sheetOverMap = null;
-        View target = showcaseVisible && showcaseHome != null ? showcaseHome.mapCardView() : mapPanel;
+        View target = mapPanel;
         if (target == null || target.getWidth() < 2 || target.getHeight() < 2) {
             floatingMap.setVisible(false);
             return;
@@ -628,7 +589,7 @@ public final class LauncherActivity extends Activity {
 
     private void syncFloatingMapBounds() {
         if (floatingMapBounds == null || contentRoot == null || mapPanel == null) return;
-        View target = showcaseVisible && showcaseHome != null ? showcaseHome.mapCardView() : mapPanel;
+        View target = mapPanel;
         if (target.getWidth() < 2 || target.getHeight() < 2) return;
         int[] targetLocation = new int[2];
         int[] rootLocation = new int[2];
@@ -677,210 +638,6 @@ public final class LauncherActivity extends Activity {
         android.util.Log.i("EadoNavigation", "blank virtual display; restored approved Amap widget");
     }
 
-    private final class ClockPanel extends FrameLayout {
-        private final LinearLayout trackRow;
-        private final TextView tracks, date, weather, location;
-        private final DigitalClockView digitalClock;
-        private boolean digitalClockMode;
-        private final android.graphics.Rect trackBox = new android.graphics.Rect();
-        private final android.graphics.Rect clockBox = new android.graphics.Rect();
-        private final android.graphics.Rect digitalClockBox = new android.graphics.Rect();
-        private final android.graphics.Rect dateBox = new android.graphics.Rect();
-        private final android.graphics.Rect weatherBox = new android.graphics.Rect();
-        private final android.graphics.Rect locationBox = new android.graphics.Rect();
-        private final Paint sizingPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint.FontMetrics sizingMetrics = new Paint.FontMetrics();
-        private final android.graphics.Rect glyphBounds = new android.graphics.Rect();
-        private final SimpleDateFormat calendarDate = new SimpleDateFormat("MM月dd日 '·' EEEE", Locale.CHINA);
-
-        ClockPanel() {
-            super(LauncherActivity.this);
-            setClipChildren(true);
-            trackRow = row(); trackRow.setGravity(Gravity.CENTER_VERTICAL);
-            trackRow.setPadding(dp(10), 0, dp(10), 0);
-            tracks = text("轨迹助手  ›", 15, WHITE);
-            tracks.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            tracks.setSingleLine(true); tracks.setEllipsize(TextUtils.TruncateAt.END);
-            trackRow.addView(tracks, new LinearLayout.LayoutParams(0, -1, .64f));
-            trackStatus = text("已开启", 11, CYAN);
-            trackStatus.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
-            trackStatus.setSingleLine(true); trackStatus.setEllipsize(TextUtils.TruncateAt.END);
-            trackRow.addView(trackStatus, new LinearLayout.LayoutParams(0, -1, .36f));
-            trackRow.setOnClickListener(v -> openTrips());
-            trackRow.setContentDescription("打开轨迹助手和行程记录");
-            addView(trackRow, new FrameLayout.LayoutParams(-1, -1));
-
-            clock = new AnalogClockView(LauncherActivity.this);
-            addView(clock, new FrameLayout.LayoutParams(-1, -1));
-            digitalClock = new DigitalClockView(LauncherActivity.this);
-            addView(digitalClock, new FrameLayout.LayoutParams(-1, -1));
-            clock.setOnClickListener(v -> toggleClock());
-            digitalClock.setOnClickListener(v -> toggleClock());
-            clock.setAccessibilityDelegate(new View.AccessibilityDelegate() {
-                @Override public void onInitializeAccessibilityNodeInfo(View view,
-                        android.view.accessibility.AccessibilityNodeInfo info) {
-                    super.onInitializeAccessibilityNodeInfo(view, info);
-                    CharSequence time = info.getContentDescription();
-                    info.setContentDescription((time == null ? "指针时钟" : time)
-                            + "，点按切换为数字时钟");
-                }
-            });
-            try { digitalClockMode = LauncherPreferences.prefs(LauncherActivity.this)
-                    .getBoolean("clock-digital-mode", false); }
-            catch (RuntimeException invalidPreference) { digitalClockMode = false; }
-            showClockMode();
-            date = text("", 20, WHITE);
-            date.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            date.setSingleLine(true);
-            date.setEllipsize(TextUtils.TruncateAt.END);
-            addView(date, new FrameLayout.LayoutParams(-1, -1));
-            weather = text("暂无天气", 16, WHITE);
-            weather.setEllipsize(TextUtils.TruncateAt.END);
-            addView(weather, new FrameLayout.LayoutParams(-1, -1));
-            location = text("定位中…", 13, MUTED);
-            location.setEllipsize(TextUtils.TruncateAt.END);
-            addView(location, new FrameLayout.LayoutParams(-1, -1));
-            for (TextView label : new TextView[]{tracks, trackStatus, date, weather, location}) {
-                // CJK fallback glyphs can extend beyond the primary font's
-                // ascent/descent; retain font padding and a small physical inset.
-                label.setIncludeFontPadding(true);
-                label.setPadding(0, dp(1), 0, dp(1));
-                label.setLineSpacing(0, 1f);
-                if (Build.VERSION.SDK_INT >= 28) label.setFallbackLineSpacing(true);
-                if (label != trackStatus) label.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
-            }
-            themeBindings.add(() -> {
-                setBackground(CockpitTheme.homeArtwork(LauncherActivity.this, night,
-                        R.drawable.card_clock_background));
-                trackRow.setBackground(round(night ? 0x3D779A8C : 0x70DAEBDF, 12));
-                clock.applyNight(night);
-                digitalClock.applyNight(night);
-            });
-            clipPanel(this, 23);
-        }
-
-        void setConditions(LocalConditionsController.State state) {
-            if (state == null) return;
-            setTextIfChanged(weather, state.weatherLabel);
-            setTextIfChanged(location, state.locationLabel);
-        }
-
-        void setDate(Date value) {
-            digitalClock.setTime(value.getTime());
-            setTextIfChanged(date, calendarDate.format(value));
-        }
-
-        private void toggleClock() {
-            userAction();
-            boolean next = !digitalClockMode;
-            boolean saved;
-            try { saved = LauncherPreferences.prefs(LauncherActivity.this).edit()
-                    .putBoolean("clock-digital-mode", next).commit(); }
-            catch (RuntimeException unavailable) { saved = false; }
-            if (!saved) {
-                toast("时钟样式未保存，请重试"); return;
-            }
-            digitalClockMode = next; showClockMode();
-        }
-
-        private void showClockMode() {
-            clock.setVisibility(digitalClockMode ? View.GONE : View.VISIBLE);
-            digitalClock.setVisibility(digitalClockMode ? View.VISIBLE : View.GONE);
-        }
-
-        @Override protected void onMeasure(int widthSpec, int heightSpec) {
-            int width = resolveSize(dp(340), widthSpec), height = resolveSize(dp(240), heightSpec);
-            setMeasuredDimension(width, height);
-            float density = getResources().getDisplayMetrics().density;
-            float wd = width / density, hd = height / density;
-            boolean micro = hd < 112 || wd < 180, compact = hd < 165 || wd < 260;
-            boolean large = wd >= 360 && hd >= 184;
-            int pad = Math.min(dp(micro ? 6 : large ? 16 : 10), Math.min(width, height) / 8);
-            int inner = Math.max(0, width - pad * 2), usable = Math.max(0, height - pad * 2);
-            int header = Math.min(dp(micro ? 24 : large ? 36 : 31), usable / 3);
-            int gap = Math.min(dp(micro ? 5 : large ? 12 : 8), Math.max(0, usable - header) / 5);
-            int bodyY = pad + header + gap, bodyHeight = Math.max(0, usable - header - gap);
-            int columnGap = Math.min(dp(micro ? 6 : large ? 16 : 10), inner / 10);
-            int clockColumn = Math.max(0, Math.round((inner - columnGap) * .43f));
-            int face = Math.min(clockColumn, bodyHeight);
-            box(trackBox, pad, pad, inner, header);
-            box(clockBox, pad + (clockColumn - face) / 2,
-                    bodyY + (bodyHeight - face) / 2, face, face);
-            box(digitalClockBox, pad, bodyY, clockColumn, bodyHeight);
-            int infoX = pad + clockColumn + columnGap;
-            int infoWidth = Math.max(0, width - pad - infoX);
-            int lineGap = Math.min(dp(micro ? 2 : 5), bodyHeight / 24);
-            int infoHeight = bodyHeight - lineGap * 2;
-            int dateHeight = Math.min(dp(micro ? 22 : large ? 36 : 29), Math.round(infoHeight * .36f));
-            int locationHeight = Math.min(dp(micro ? 20 : large ? 45 : 29), Math.round(infoHeight * .32f));
-            int weatherHeight = Math.max(0, infoHeight - dateHeight - locationHeight);
-            box(dateBox, infoX, bodyY, infoWidth, dateHeight);
-            box(weatherBox, infoX, dateBox.bottom + lineGap, infoWidth, weatherHeight);
-            box(locationBox, infoX, weatherBox.bottom + lineGap, infoWidth, locationHeight);
-
-            int headerInner = Math.max(0, inner - trackRow.getPaddingLeft() - trackRow.getPaddingRight());
-            fit(tracks, micro ? 11 : large ? 16 : 14, Math.round(headerInner * .64f), header, 1, true);
-            fit(trackStatus, micro ? 9 : large ? 12 : 11, Math.round(headerInner * .36f), header, 1, true);
-            fit(date, micro ? 12 : large ? 21 : compact ? 15 : 18,
-                    infoWidth, dateHeight, 1, true);
-            fit(weather, micro ? 11 : large ? 19 : 15,
-                    infoWidth, weatherHeight, compact ? 1 : 2, false);
-            fit(location, micro ? 10 : large ? 16 : 13, infoWidth, locationHeight, large ? 2 : 1, false);
-            measureBox(trackRow, trackBox); measureBox(clock, clockBox);
-            measureBox(digitalClock, digitalClockBox);
-            measureBox(date, dateBox);
-            measureBox(weather, weatherBox); measureBox(location, locationBox);
-        }
-
-        private void fit(TextView label, int sp, int width, int height, int lines, boolean fitWidth) {
-            if (label.getMaxLines() != lines) label.setMaxLines(lines);
-            float desired = cockpitTextSize(sp) * getResources().getDisplayMetrics().scaledDensity;
-            sizingPaint.setTypeface(label.getTypeface()); sizingPaint.setTextSize(Math.max(1, desired));
-            sizingPaint.getFontMetrics(sizingMetrics);
-            String value = label.getText().toString();
-            // Measure the actual Chinese glyphs too: a fallback font can be
-            // taller than the Latin font's nominal top/bottom on this car.
-            String sample = value.replace('\n', ' ');
-            if (sample.isEmpty()) sample = "国星期";
-            sizingPaint.getTextBounds(sample, 0, sample.length(), glyphBounds);
-            float glyphTop = Math.min(sizingMetrics.top, glyphBounds.top);
-            float glyphBottom = Math.max(sizingMetrics.bottom, glyphBounds.bottom);
-            float lineHeight = Math.max(1, glyphBottom - glyphTop);
-            int neededLines = lines > 1 && (value.indexOf('\n') >= 0
-                    || sizingPaint.measureText(value) > Math.max(0, width)) ? lines : 1;
-            float availableHeight = Math.max(0, height - label.getPaddingTop() - label.getPaddingBottom() - dp(2));
-            float factor = Math.min(1, availableHeight / (lineHeight * neededLines));
-            if (fitWidth) {
-                float widest = 0; int start = 0;
-                for (int line = 0; line < lines && start < value.length(); line++) {
-                    int end = value.indexOf('\n', start);
-                    if (end < 0) end = value.length();
-                    widest = Math.max(widest, sizingPaint.measureText(value, start, end));
-                    start = end + 1;
-                }
-                if (widest > 0) factor = Math.min(factor, Math.max(0, width) / widest);
-            }
-            float pixels = Math.max(1, desired * factor);
-            if (Math.abs(label.getTextSize() - pixels) > .1f)
-                label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, pixels);
-        }
-        private void box(android.graphics.Rect rect, int x, int y, int width, int height) {
-            rect.set(x, y, x + Math.max(0, width), y + Math.max(0, height));
-        }
-        private void measureBox(View view, android.graphics.Rect rect) {
-            view.measure(MeasureSpec.makeMeasureSpec(rect.width(), MeasureSpec.EXACTLY),
-                    MeasureSpec.makeMeasureSpec(rect.height(), MeasureSpec.EXACTLY));
-        }
-        private void place(View view, android.graphics.Rect rect) {
-            view.layout(rect.left, rect.top, rect.right, rect.bottom);
-        }
-        @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
-            place(trackRow, trackBox); place(clock, clockBox); place(digitalClock, digitalClockBox);
-            place(date, dateBox);
-            place(weather, weatherBox); place(location, locationBox);
-        }
-    }
-
     private void startLayout() {
         userAction(); workspace.setEditing(true);
     }
@@ -921,7 +678,6 @@ public final class LauncherActivity extends Activity {
     }
     private void updateStatus() {
         Date now = new Date();
-        if (clock != null) clock.setTime(now.getTime());
         if (clockPanel != null) clockPanel.setDate(now);
         SharedPreferences p = cn.eado1027.track.Settings.prefs(this);
         boolean on = p.getBoolean(cn.eado1027.track.Settings.ENABLED, true);
@@ -930,9 +686,8 @@ public final class LauncherActivity extends Activity {
                 : status.startsWith("正在记录") ? "● 轨迹记录中"
                 : status.contains("等待车辆") || status.contains("等待下一次") ? "● 等待行驶"
                 : status.contains("失败") ? "轨迹需检查" : "● 自动轨迹";
-        setTextIfChanged(trackStatus, on ? "已开启" : "已暂停");
-        trackStatus.setTextColor(on && cn.eado1027.track.Settings.fine(this) ? CYAN : MUTED);
-        trackStatus.setContentDescription(on ? "自动轨迹：" + status : "轨迹记录已暂停");
+        clockPanel.setTrip(recordLabel.replace("● ", ""), on && cn.eado1027.track.Settings.fine(this),
+                on && status.startsWith("正在记录") ? TrackService.currentTrip() : "");
         if (!startup.isRunning() && resumed && !embeddingStartedAfterSequence && navigation != null) {
             embeddingStartedAfterSequence = true;
             navigation.onHostResume();
@@ -945,8 +700,6 @@ public final class LauncherActivity extends Activity {
         if (playerPage != null) playerPage.setState(state);
         if (musicPanel != null) musicPanel.setState(state);
         if (homeRhythm != null) homeRhythm.setState(state);
-        if (showcaseHome != null) showcaseHome.setMusic(state);
-        for (DockIconView icon : dockIcons) icon.setPlaying(state != null && state.playingKnown && state.playing);
         if (rhythm != null && state != null) rhythm.setState(state);
         updateHomeAmbient();
     }
@@ -954,7 +707,7 @@ public final class LauncherActivity extends Activity {
         if (homeAmbient == null) return;
         ExternalMusicController.State state = music == null ? null : music.getState();
         boolean playing = state != null && state.playingKnown && state.playing;
-        homeAmbient.setRunning(resumed && !showcaseVisible && (pager == null || !pager.isPlayerVisible()) && playing
+        homeAmbient.setRunning(resumed && (pager == null || !pager.isPlayerVisible()) && playing
                 && LauncherPreferences.prefs(this).getBoolean("home-color-motion-enabled", true));
     }
     private void renderRhythm(MusicRhythmController.Frame frame) {
@@ -965,7 +718,6 @@ public final class LauncherActivity extends Activity {
         }
         if (musicPanel != null) musicPanel.setRhythmFrame(frame);
         if (homeRhythm != null) homeRhythm.setFrame(frame);
-        if (showcaseHome != null && showcaseVisible) showcaseHome.setRhythmFrame(frame);
     }
     private void requestRhythmPermission() {
         userAction();
@@ -1042,7 +794,6 @@ public final class LauncherActivity extends Activity {
     }
     private void renderConditions(LocalConditionsController.State state) {
         if (clockPanel != null) clockPanel.setConditions(state);
-        if (showcaseHome != null) showcaseHome.setConditions(state);
         if (conditionsInfo != null) setTextIfChanged(conditionsInfo, conditionsDetail(state));
         if (conditionsSource != null) {
             setTextIfChanged(conditionsSource, "天气数据：" + state.sourceLabel + "  ↗");
@@ -1111,8 +862,35 @@ public final class LauncherActivity extends Activity {
 
     private void addCategoryButton(LinearLayout row, SettingsCategory category) {
         Button button = settingButton(category.title + "  ›", () -> showSettingsCategory(category));
+        button.setPadding(dp(14), 0, dp(10), 0);
+        button.setCompoundDrawablePadding(dp(11));
+        button.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        Drawable icon;
+        switch (category) {
+            case NAVIGATION: icon = new NavigationMenuIconDrawable("nav"); break;
+            case MUSIC: icon = new NavigationMenuIconDrawable("music"); break;
+            case TRIPS: icon = new UnifiedDockIconDrawable("map"); break;
+            case APPEARANCE: icon = new UnifiedDockIconDrawable("original"); break;
+            case APP_BINDINGS: icon = new UnifiedDockIconDrawable("apps"); break;
+            case STARTUP: icon = new UnifiedDockIconDrawable("home"); break;
+            case VEHICLE_EVENTS: icon = new NavigationMenuIconDrawable("menu"); break;
+            case CONTROLS: icon = new UnifiedDockIconDrawable("entertainment"); break;
+            default: icon = new UnifiedDockIconDrawable("settings");
+        }
+        icon.setBounds(0,0,dp(21),dp(21));
+        button.setCompoundDrawables(icon,null,null,null);
+        Runnable style = () -> {
+            icon.setColorFilter(CYAN,android.graphics.PorterDuff.Mode.SRC_IN);
+            StateListDrawable tile = new StateListDrawable();
+            tile.addState(new int[]{android.R.attr.state_pressed},round(night ? 0xff255249 : 0xffc2e9d9,12));
+            tile.addState(new int[]{android.R.attr.state_focused},round(night ? 0xff30584b : 0xffccebe0,12));
+            tile.addState(new int[0],round(night ? 0x38117f68 : 0x1608765a,12));
+            button.setBackground(tile);
+        };
+        themeBindings.add(style);
+        style.run();
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -1, 1f);
-        params.setMargins(dp(3), dp(2), dp(3), dp(2));
+        params.setMargins(dp(3), dp(3), dp(3), dp(3));
         row.addView(button, params);
     }
 
@@ -1134,6 +912,7 @@ public final class LauncherActivity extends Activity {
                 break;
             case APPEARANCE:
                 addSetting(box, "白天与黑夜模式", this::showThemeSettings);
+                addSetting(box, "主页面主题与背景", this::chooseJadeBackground);
                 addSettingsSwitch(box, "主页背景变色", "home-color-motion-enabled", true, this::updateHomeAmbient);
                 addSettingsSwitch(box, "底栏彩带", "dock-ribbon-enabled", true, this::updateDockSelection);
                 addSetting(box, "编辑组件布局", this::startLayout);
@@ -1337,7 +1116,6 @@ public final class LauncherActivity extends Activity {
         if (workspace != null) workspace.applyNight(night);
         if (playerPage != null) playerPage.applyNight(night);
         if (musicPanel != null) musicPanel.applyNight(night);
-        if (showcaseHome != null) showcaseHome.applyNight(night);
         if (speedBadge != null) speedBadge.setNight(night);
         DesktopFullscreen.apply(this);
         syncNavigationTheme(false);
@@ -1413,9 +1191,9 @@ public final class LauncherActivity extends Activity {
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         if (amapHomeWidget != null && amapHomeWidget.onActivityResult(request, result, data)) return;
-        if (request == SHOWCASE_WALLPAPER) {
-            if (result == RESULT_OK && data != null && data.getData() != null && showcaseHome != null)
-                showcaseHome.loadWallpaper(data.getData(), true);
+        if (request == JADE_WALLPAPER) {
+            if (result == RESULT_OK && data != null && data.getData() != null && clockPanel != null)
+                clockPanel.loadWallpaper(data.getData(), true);
             return;
         }
         if ((request != LYRICS_FILE && request != LYRICS_DIRECTORY) || result != RESULT_OK
@@ -1571,14 +1349,8 @@ public final class LauncherActivity extends Activity {
         themeBindings.add(() -> button.setBackground(pressBackground())); button.setOnClickListener(v -> action.run()); return button;
     }
     private void updateDockSelection() {
-        boolean home = !showcaseVisible && (pager == null || !pager.isPlayerVisible());
+        boolean home = (pager == null || !pager.isPlayerVisible());
         updateHomeAmbient();
-        if (globalDock != null) {
-            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) globalDock.getLayoutParams();
-            int rhythmSpace = homeRhythm == null ? 0 : homeRhythm.getLayoutParams().height;
-            if (pager != null) pager.setDesktopBottomInset(home ? 0 : lp.height + lp.topMargin + lp.bottomMargin + rhythmSpace);
-            globalDock.setVisibility(home ? View.VISIBLE : View.GONE);
-        }
         if (homeRhythm != null) {
             homeRhythm.setVisibility(home ? View.VISIBLE : View.GONE);
             homeRhythm.onVisible(resumed && home);
@@ -1587,72 +1359,30 @@ public final class LauncherActivity extends Activity {
             dockRibbon.setEnabled(LauncherPreferences.prefs(this).getBoolean("dock-ribbon-enabled", true));
             dockRibbon.setRunning(resumed && home);
         }
-        for (DockIconView icon : dockIcons) icon.setHostResumed(resumed && home);
-        for (Runnable binding : dockBindings) binding.run();
-        if (showcaseHome != null) {
-            showcaseHome.setVisibility(showcaseVisible ? View.VISIBLE : View.GONE);
-            showcaseHome.onVisible(resumed && showcaseVisible);
-        }
     }
 
-    private void showShowcaseHome() {
-        userAction();
-        if (workspace != null && workspace.isEditing()) finishLayout();
-        showcaseVisible = true;
-        if (desktopStage != null) { desktopStage.setVisibility(View.VISIBLE); desktopStage.setAlpha(0f); }
-        if (showcaseHome != null) showcaseHome.setVisibility(View.VISIBLE);
-        if (musicPanel != null) musicPanel.onVisible(false);
-        if (homeRhythm != null) homeRhythm.onVisible(false);
-        if (homeAmbient != null) homeAmbient.setRunning(false);
-        syncFloatingMapBounds(); updateDockSelection(); updateFloatingMap(); updateSpeedBadge();
-        if (showcaseHome != null && rhythm != null) showcaseHome.setRhythmFrame(rhythm.getFrame());
-        if (showcaseHome != null) showcaseHome.requestFocus();
-    }
-
-    private void closeShowcaseHome() {
-        if (!showcaseVisible) return;
-        showcaseVisible = false;
-        if (showcaseHome != null) showcaseHome.setVisibility(View.GONE);
-        if (desktopStage != null) { desktopStage.setVisibility(View.VISIBLE); desktopStage.setAlpha(1f); }
-        syncFloatingMapBounds();
-        updateDockSelection(); updateFloatingMap(); updateSpeedBadge();
-    }
-
-    private void chooseShowcaseWallpaper() {
+    private void chooseJadeWallpaper() {
         userAction();
         Intent picker = new Intent(Build.VERSION.SDK_INT >= 19
                 ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_GET_CONTENT);
         picker.addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
         if (Build.VERSION.SDK_INT >= 19) picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
                 | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        try { startActivityForResult(picker, SHOWCASE_WALLPAPER); }
+        try { startActivityForResult(picker, JADE_WALLPAPER); }
         catch (RuntimeException unavailable) { toast("当前系统没有可用的图片选择器"); }
     }
 
     private View dockItem(String kind, String title, Runnable action) {
-        boolean car = DesktopFullscreen.hasVehicleBar();
-        LinearLayout item = row(); item.setGravity(Gravity.CENTER); item.setFocusable(true); item.setContentDescription(title);
-        themeBindings.add(() -> item.setBackground(pressBackground()));
-        DockIconView icon = new DockIconView(this, kind);
-        int iconInset = dp(car ? 6 : 4);
-        icon.setPadding(iconInset, iconInset, iconInset, iconInset);
-        dockIcons.add(icon);
-        int iconSize = dp(car ? 58 : 42);
-        item.addView(icon, new LinearLayout.LayoutParams(iconSize, iconSize));
-        TextView label = text(title, car ? 23 : 16, MUTED);
-        label.setGravity(Gravity.CENTER_VERTICAL); label.setSingleLine(true);
-        label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        label.setPadding(dp(car ? 9 : 6), 0, 0, 0);
-        item.addView(label, new LinearLayout.LayoutParams(-2, -1));
-        Runnable selection = () -> {
-            icon.setActive(false);
-            icon.setColorFilter(night ? 0xFFADDCCD : 0xFF336D61, PorterDuff.Mode.SRC_IN);
-            label.setTextColor(WHITE);
-        };
-        dockBindings.add(selection); themeBindings.add(selection);
-        item.setOnClickListener(v -> { icon.animateSelection(); action.run(); });
-        item.setLayoutParams(new LinearLayout.LayoutParams(0, -1, 1)); return item;
+        JadeRailItem item = new JadeRailItem(this, kind, title);
+        item.setLayoutParams(new LinearLayout.LayoutParams(-1, 0, 1));
+        item.setOnClickListener(v -> action.run());
+        return item;
     }
+    private void chooseJadeBackground() {
+        showChoices("主页面主题与背景", new String[]{"青瓷车影", "日照金峰", "云雾青岚", "暗夜金浪", "选择本地图片"},
+                i -> { if (i == 4) chooseJadeWallpaper(); else { clockPanel.selectBackdrop(i); refreshThemeBindings(); } });
+    }
+
     private final class GlyphButton extends ImageView {
         GlyphButton(String kind) {
             super(LauncherActivity.this); setScaleType(ScaleType.FIT_CENTER);

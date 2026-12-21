@@ -23,6 +23,32 @@ import java.io.File;
 import java.io.IOException;
 
 public final class TrackService extends Service {
+    // A volatile snapshot for the dashboard. Only accepted fixes contribute, never raw GPS callbacks.
+    private static volatile long tripStartElapsed;
+    private static volatile int tripMeters;
+    private Location tripLastFix;
+    private double tripDistance;
+
+    static String currentTrip() {
+        long start = tripStartElapsed;
+        if (start <= 0) return "";
+        long minutes = Math.max(0L, android.os.SystemClock.elapsedRealtime() - start) / 60000L;
+        return String.format(java.util.Locale.CHINA, "%.1f km  |  %d 分钟", tripMeters/1000.0, minutes);
+    }
+    private void tripPoint(Location point) {
+        if (tripLastFix != null) {
+            long gap = point.getElapsedRealtimeNanos() - tripLastFix.getElapsedRealtimeNanos();
+            if (gap > 0 && gap <= 90000000000L) tripDistance += tripLastFix.distanceTo(point);
+        }
+        tripMeters = (int)Math.round(tripDistance);
+        tripLastFix = new Location(point);
+    }
+    private void clearTripDisplay() {
+        tripStartElapsed = 0;
+        tripDistance = tripMeters = 0;
+        tripLastFix = null;
+    }
+
     public static final String ACTION_POWER_UP = "cn.eado1027.track.action.POWER_UP";
     private static final String ID = "track";
     private static final String TAG = "EADOTrackLifecycle";
@@ -253,12 +279,17 @@ public final class TrackService extends Service {
                     store.begin(prepend ? when - delta : when);
                     if (prepend) store.append(seed.getLatitude(), seed.getLongitude(), when - delta);
                     store.append(fix.getLatitude(), fix.getLongitude(), when);
+                    clearTripDisplay();
+                    if (prepend) tripPoint(seed);
+                    tripPoint(fix);
+                    tripStartElapsed = prepend ? elapsed - delta : elapsed;
                     seed = null;
                     status("正在记录行驶轨迹");
                     schedule(0L);
                     break;
                 case RECORD:
                     store.append(fix.getLatitude(), fix.getLongitude(), time(fix, now));
+                    tripPoint(fix);
                     break;
                 case STOP:
                     closeTrip(now);
@@ -287,7 +318,7 @@ public final class TrackService extends Service {
 
     private void closeTrip(long now, String message) throws IOException {
         if (store.isOpen()) {
-            store.finish();
+            store.finish(); clearTripDisplay();
             archiveChanged();
         }
         warmUntil = probeUntil = now;
@@ -303,7 +334,7 @@ public final class TrackService extends Service {
             if (store.isOpen()) {
                 // Keep a recoverable journal even if the OS cuts power during GPX finalization.
                 store.flushPending();
-                store.finish();
+                store.finish(); clearTripDisplay();
                 archiveChanged();
                 status("系统关机 · 行程已归档");
             }
@@ -321,6 +352,7 @@ public final class TrackService extends Service {
     }
 
     private void failStorage() {
+        clearTripDisplay();
         storageError = true;
         status("保存失败 · 请检查车机剩余空间并重新开启");
         running = false;
@@ -342,6 +374,7 @@ public final class TrackService extends Service {
     }
 
     @Override public void onDestroy() {
+        clearTripDisplay();
         running = false;
         if (ignition != null) ignition.stop();
         if (hotspot != null) hotspot.serviceActive(false);
@@ -352,7 +385,7 @@ public final class TrackService extends Service {
         }
         if (registered) unregisterReceiver(deviceEvents);
         if (!shuttingDown && !storageError && store != null && store.isOpen()) {
-            try { store.finish(); archiveChanged(); }
+            try { store.finish(); clearTripDisplay(); archiveChanged(); }
             catch (IOException ignored) { status("未能结束保存 · 下次启动会恢复已写入的点"); }
         }
         stopForeground(true);

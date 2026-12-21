@@ -51,7 +51,7 @@ public final class WidgetWorkspace extends ViewGroup {
         prefs = LauncherPreferences.prefs(context);
         migrateStoredLayout();
         setWillNotDraw(false);
-        setClipChildren(false);
+        setClipChildren(true);
         setClipToPadding(false);
     }
     public void applyNight(boolean value) { night = value; ACCENT = night ? 0xFF9ADBCB : 0xFF167E82; invalidate(); }
@@ -67,7 +67,7 @@ public final class WidgetWorkspace extends ViewGroup {
         WidgetLayoutPolicy.Rect fallback = WidgetLayoutPolicy.fallbackPreset(id, currentPreset, fallbackSchema);
         WidgetLayoutPolicy.Rect rect = WidgetLayoutPolicy.restore(id,
                 stored(id), fallback);
-        items.add(new Item(id, title, content, rect));
+        items.add(new Item(id, title, content, userCustom ? rect : jadePreset(id, currentPreset)));
         addView(content, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
     }
     public void setEditing(boolean value) {
@@ -75,6 +75,7 @@ public final class WidgetWorkspace extends ViewGroup {
         boolean pendingEdit = !value && gestureStart != null && selected >= 0
                 && !items.get(selected).rect.equals(gestureStart);
         editing = value;
+        requestLayout();
         gestureStart = null;
         if (value && selected < 0 && !items.isEmpty()) selected = 0;
         if (!value) {
@@ -92,9 +93,19 @@ public final class WidgetWorkspace extends ViewGroup {
             selected = i; invalidate(); notifySelection(); return;
         }
     }
+    private static WidgetLayoutPolicy.Rect jadePreset(String id, int preset) {
+        boolean left = preset == WidgetLayoutPolicy.MAP_LEFT;
+        if (WidgetLayoutPolicy.MAP.equals(id)) {
+            return preset == WidgetLayoutPolicy.MAP_FULL ? new WidgetLayoutPolicy.Rect(0,0,12,8)
+                    : new WidgetLayoutPolicy.Rect(left ? 0 : 5,0,7,8);
+        }
+        boolean clock = WidgetLayoutPolicy.CLOCK.equals(id);
+        return new WidgetLayoutPolicy.Rect(left ? 7 : 0, clock ? 0 : 5, 5, clock ? 5 : 3);
+    }
+
     public void applyPreset(int preset) {
         preset = WidgetLayoutPolicy.normalizePreset(preset);
-        for (Item item : items) item.rect = WidgetLayoutPolicy.preset(item.id, preset);
+        for (Item item : items) item.rect = jadePreset(item.id, preset);
         currentPreset = preset;
         userCustom = false;
         gestureStart = null;
@@ -105,14 +116,14 @@ public final class WidgetWorkspace extends ViewGroup {
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
         setMeasuredDimension(MeasureSpec.getSize(widthSpec), MeasureSpec.getSize(heightSpec));
         for (Item item : items) {
-            pixelFrame(item.rect, frame);
+            itemFrame(item, frame);
             item.view.measure(MeasureSpec.makeMeasureSpec(Math.max(1, Math.round(frame.width())), MeasureSpec.EXACTLY),
                     MeasureSpec.makeMeasureSpec(Math.max(1, Math.round(frame.height())), MeasureSpec.EXACTLY));
         }
     }
     @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
         for (Item item : items) {
-            pixelFrame(item.rect, frame);
+            itemFrame(item, frame);
             item.view.layout(Math.round(frame.left), Math.round(frame.top),
                     Math.round(frame.right), Math.round(frame.bottom));
         }
@@ -134,7 +145,7 @@ public final class WidgetWorkspace extends ViewGroup {
         super.dispatchDraw(canvas);
         if (!editing) return;
         for (int i = 0; i < items.size(); i++) {
-            Item item = items.get(i); pixelFrame(item.rect, frame);
+            Item item = items.get(i); itemFrame(item, frame);
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(Color.argb(i == selected ? 26 : 14, 120, 217, 192));
             canvas.drawRoundRect(frame, dp(18), dp(18), paint);
@@ -167,14 +178,14 @@ public final class WidgetWorkspace extends ViewGroup {
             case MotionEvent.ACTION_DOWN:
                 resizing = false;
                 if (selected >= 0) {
-                    pixelFrame(items.get(selected).rect, frame);
+                    itemFrame(items.get(selected), frame);
                     resizing = Math.abs(x - (frame.right - dp(12))) < dp(28)
                             && Math.abs(y - (frame.bottom - dp(12))) < dp(28);
                 }
                 if (!resizing) {
                     selected = -1;
                     for (int i = items.size() - 1; i >= 0; i--) {
-                        pixelFrame(items.get(i).rect, frame);
+                        itemFrame(items.get(i), frame);
                         if (frame.contains(x, y)) { selected = i; break; }
                     }
                 }
@@ -273,6 +284,26 @@ public final class WidgetWorkspace extends ViewGroup {
         Item item = selected >= 0 && selected < items.size() ? items.get(selected) : null;
         listener.onSelectionChanged(item == null ? "" : item.id, item == null ? "" : item.title);
     }
+    private void itemFrame(Item item, RectF out) {
+        if (editing || userCustom) {
+            pixelFrame(item.rect, out);
+            return;
+        }
+        int width = getMeasuredWidth(), height = getMeasuredHeight();
+        int w = Math.round(width * (width >= height * 2.1f ? .435f : .48f));
+        int split = Math.round(height * .744f);
+        boolean left = currentPreset == WidgetLayoutPolicy.MAP_LEFT;
+        int start = left ? width - w : 0;
+        if (WidgetLayoutPolicy.MAP.equals(item.id)) {
+            out.set(left || currentPreset == WidgetLayoutPolicy.MAP_FULL ? 0 : w, 0,
+                    left ? width - w : width, height);
+        } else if (WidgetLayoutPolicy.CLOCK.equals(item.id)) {
+            out.set(start, 0, start + w, split);
+        } else {
+            out.set(start, split, start + w, height);
+        }
+    }
+
     private void pixelFrame(WidgetLayoutPolicy.Rect rect, RectF out) {
         float gap = dp(5);
         out.set(getPaddingLeft() + rect.x * cellWidth() + gap,

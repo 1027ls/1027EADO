@@ -58,7 +58,6 @@ public final class DesktopMusicView extends ViewGroup {
     private final Rect previousBox = new Rect(), toggleBox = new Rect(), nextBox = new Rect();
     private final Rect elapsedBox = new Rect(), seekBox = new Rect(), durationBox = new Rect(), lyricBox = new Rect();
     private final Paint lyricDivider = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private float lyricDividerX;
     private final TextPaint measureLabel = new TextPaint();
     private ExternalMusicController.State state;
     private boolean night, wantedVisible, attached, released, tracking, dragCancelled;
@@ -157,43 +156,22 @@ public final class DesktopMusicView extends ViewGroup {
         updateProgress();
     }
 
+    private int palette;
+    void setPalette(int choice) { palette = choice; applyNight(night); }
     public void applyNight(boolean value) {
         night = value;
-        foreground = 0xfff5f5fb; muted = 0xffc6c4d2;
-        accent = 0xffc1b1ff; line = 0x84969bb5;
-        controlSurface = 0x647BB6A1; primaryIconColor = value ? 0xFF153B31 : Color.WHITE;
-        lyricDivider.setColor(0x668d88b0);
-        lyricDivider.setStrokeWidth(Math.max(1f, density()));
-        setBackground(CockpitTheme.homeArtwork(getContext(), value, R.drawable.card_music_background));
-        if (title == null) return;
-        title.setTextColor(foreground); artist.setTextColor(muted);
-        cover.applyNight(value);
-        elapsed.setTextColor(muted); duration.setTextColor(muted);
-        if (Build.VERSION.SDK_INT >= 21) {
-            seek.setProgressTintList(ColorStateList.valueOf(accent));
-            seek.setProgressBackgroundTintList(ColorStateList.valueOf(line));
-            seek.setThumbTintList(ColorStateList.valueOf(accent));
-        } else {
-            if (seek.getProgressDrawable() != null) seek.getProgressDrawable().mutate()
-                    .setColorFilter(accent, android.graphics.PorterDuff.Mode.SRC_IN);
-            if (seek.getThumb() != null) seek.getThumb().mutate()
-                    .setColorFilter(accent, android.graphics.PorterDuff.Mode.SRC_IN);
-        }
-        cover.invalidate(); previous.invalidate(); toggle.invalidate(); next.invalidate(); lyrics.invalidate();
-    }
-
-    /** Showcase-only palette; the regular desktop music card keeps its own appearance. */
-    public void applyShowcasePalette(int foreground, int muted, int accent, int line,
-                                     int controlSurface, int primaryIconColor, int divider,
-                                     int[] cardColors) {
-        this.foreground = foreground; this.muted = muted; this.accent = accent; this.line = line;
-        this.controlSurface = controlSurface; this.primaryIconColor = primaryIconColor;
-        lyricDivider.setColor(divider); lyricDivider.setStrokeWidth(Math.max(1f, density()));
-        if (cardColors != null && cardColors.length > 1) {
-            GradientDrawable surface = new GradientDrawable(GradientDrawable.Orientation.TL_BR, cardColors);
-            surface.setCornerRadius(dp(28)); setBackground(surface);
-            if (Build.VERSION.SDK_INT >= 21) setClipToOutline(true);
-        }
+        boolean dark = value || palette != 0;
+        cover.applyNight(dark);
+        setBackgroundColor(palette == 1 ? 0xe42f2824 : palette == 2 ? 0xe21b4036 :
+                palette == 3 ? 0xec211d18 : night ? 0xdc0b3129 : 0xcffaf8ef);
+        foreground = dark ? 0xffeffff9 : 0xff00281f;
+        muted = dark ? 0xffb4d8cb : 0xff344c42;
+        accent = palette == 1 ? 0xffffbe89 : palette == 3 ? 0xffffcf65 : dark ? 0xff78edc7 : 0xff007761;
+        line = dark ? 0xff436158 : 0xffb9cdc2;
+        controlSurface = Color.TRANSPARENT;
+        primaryIconColor = dark ? 0xff003828 : Color.WHITE;
+        lyricDivider.setColor(line);
+        lyricDivider.setStrokeWidth(1);
         title.setTextColor(foreground); artist.setTextColor(muted);
         elapsed.setTextColor(muted); duration.setTextColor(muted);
         if (Build.VERSION.SDK_INT >= 21) {
@@ -263,58 +241,32 @@ public final class DesktopMusicView extends ViewGroup {
         measure(elapsed, elapsedBox); measure(seek, seekBox); measure(duration, durationBox); measure(lyrics, lyricBox);
     }
     private void geometry(int width, int height) {
-        float hd = height / density(), wd = width / density();
-        boolean wide = wd >= 470 && hd >= 158;
-        boolean compact = wd < 285 || hd < 133;
-        int pad = Math.min(dp(compact ? 7 : wide ? 18 : 12), Math.min(width, height) / 2);
-        int inner = width - pad * 2;
-        int usable = height - pad * 2;
-        int gap = Math.min(dp(compact ? 8 : wide ? 19 : 12), inner / 10);
-        int left = Math.round((inner - gap) * .51f);
-        int lyricLeft = pad + left + gap;
-        int lyricInset = Math.min(dp(compact ? 5 : wide ? 16 : 10), (inner - left - gap) / 4);
-        lyricDividerX = pad + left + gap / 2f;
-        int lyricHeight = Math.min(usable, dp(compact ? 64 : wide ? 94 : 76));
-        setBox(lyricBox, lyricLeft + lyricInset, pad + (usable - lyricHeight) / 2,
-                width - pad - lyricLeft - lyricInset * 2, lyricHeight);
-
-        int progress = Math.min(dp(wide ? 48 : compact ? 27 : 41), usable * 29 / 100);
-        int controls = Math.min(dp(wide ? 70 : compact ? 39 : 54), usable * 42 / 100);
-        int header = Math.min(dp(wide ? 106 : compact ? 48 : 70), usable - progress - controls);
-        int artGap = dp(wide ? 13 : 7);
-        int minTitle = dp(compact ? 50 : wide ? 90 : 65);
-        int art = Math.min(header, Math.min(Math.round(left * .40f), left - artGap - minTitle));
-        if (art < dp(compact ? 23 : 29)) art = 0;
-        int textLeft = pad + art + (art > 0 ? artGap : 0);
-        int textWidth = pad + left - textLeft;
-        int artistHeight = header >= dp(38) ? Math.round(header * .4f) : 0;
-        int titleHeight = header - artistHeight;
-        setBox(coverBox, pad, pad + (header - art) / 2, art, art);
-        setBox(titleBox, textLeft, pad, textWidth, titleHeight);
-        setBox(artistBox, textLeft, pad + titleHeight, textWidth, artistHeight);
-        String songTitle = title.getText().toString();
-        int titleLength = songTitle.codePointCount(0, songTitle.length());
-        String shortTitle = titleLength > 0 && titleLength <= 6 ? songTitle : null;
-        fitLabel(title, wide ? 26 : compact ? 14 : 19, titleHeight, textWidth, shortTitle);
-        fitLabel(artist, wide ? 17 : compact ? 11 : 14, artistHeight, textWidth, null);
-
-        int y = pad + header + (usable - progress - header - controls) / 2;
-        int button = Math.min(dp(wide ? 78 : compact ? 40 : 56), left / 3);
-        int start = pad + (left - button * 3) / 2;
-        setBox(previousBox, start, y, button, controls);
-        setBox(toggleBox, start + button, y, button, controls);
-        setBox(nextBox, start + button * 2, y, button, controls);
-
-        int progressY = height - pad - progress;
-        int timeHeight = Math.min(progress, dp(wide ? 24 : compact ? 14 : 20));
-        int labelWidth = Math.max(0, (left - dp(4)) / 2);
+        int pad = Math.max(1, Math.round(width * .034f));
+        int art = Math.min(Math.round(height * .78f), Math.round(width * .18f));
+        int x = art + pad * 2;
+        int button = Math.min((width - pad) / 8, height * 31 / 50);
+        int start = width - pad - button * 3;
+        int baseline = height / 20;
+        int titleH = height * 23 / 100, subH = height / 5;
+        int labelW = Math.max(1, start - x - pad / 2);
+        setBox(coverBox, pad, (height-art)/2, art, art);
+        setBox(titleBox, x, baseline, labelW, titleH);
+        setBox(artistBox, x, baseline + titleH, labelW, subH);
+        setBox(lyricBox, x, baseline + titleH + subH, labelW, subH);
+        fitLabel(title, 32, titleH, labelW, null);
+        fitLabel(artist, 24, subH, labelW, null);
+        setBox(previousBox, start, baseline, button, height * 63 / 100);
+        setBox(toggleBox, start + button, baseline, button, height * 63 / 100);
+        setBox(nextBox, start + button * 2, baseline, button, height * 63 / 100);
+        int progress = height * 28 / 100;
         long maxTime = state == null ? 0 : Math.max(state.durationMs, state.positionMs);
         String sample = maxTime < 3_600_000L ? "88:88" : time(maxTime).replaceAll("[0-9]", "8");
-        fitLabel(elapsed, wide ? 15 : compact ? 10 : 12, timeHeight, labelWidth, sample);
-        duration.setTextSize(TypedValue.COMPLEX_UNIT_PX, elapsed.getTextSize());
-        setBox(seekBox, pad, progressY, left, progress - timeHeight);
-        setBox(elapsedBox, pad, height - pad - timeHeight, labelWidth, timeHeight);
-        setBox(durationBox, pad + left - labelWidth, height - pad - timeHeight, labelWidth, timeHeight);
+        int timeW = (width - x - pad) * (maxTime < 3_600_000L ? 16 : 22) / 100;
+        fitLabel(elapsed, 19, progress*2/3, timeW, sample);
+        duration.setTextSize(TypedValue.COMPLEX_UNIT_PX,elapsed.getTextSize());
+        setBox(elapsedBox, x, height-progress, timeW, progress);
+        setBox(durationBox, width-pad-timeW, height-progress, timeW, progress);
+        setBox(seekBox, x+timeW, height-progress, width-pad-x-2*timeW, progress);
     }
 
     private void fitLabel(TextView view, float sp, int height, int width, String sample) {
@@ -328,7 +280,7 @@ public final class DesktopMusicView extends ViewGroup {
 
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        canvas.drawLine(lyricDividerX, getHeight() * .18f, lyricDividerX, getHeight() * .82f, lyricDivider);
+        canvas.drawLine(getWidth()*.035f, 0, getWidth()*.965f, 0, lyricDivider);
     }
     @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
         place(cover, coverBox); place(title, titleBox); place(artist, artistBox);

@@ -1,0 +1,281 @@
+package cn.eado1027.track;
+
+import android.app.Activity;
+import android.graphics.*;
+import android.net.Uri;
+import android.text.TextPaint;
+import android.text.TextUtils;
+import android.view.*;
+import android.widget.FrameLayout;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+
+/** Clock, conditions and live trip summary share one width-adaptive stage. */
+final class JadePanel extends FrameLayout {
+    private static final String WALLPAPER_NAME = "home-wallpaper.jpg";
+    private static final String WALLPAPER_PREF = "home-wallpaper-custom";
+    private static final String BACKDROP = "jade-backdrop";
+    private static final int[] ART = {R.drawable.jade_car, R.drawable.cockpit_mountains,
+            R.drawable.card_clock_background, R.drawable.card_music_background};
+    private final Activity activity;
+    private final AnalogClockView analog;
+    private final View timeSwitch, trip, backdropAction;
+    private final MusicRhythmView rhythm;
+    private final View ribbon;
+    private final TextPaint ink = new TextPaint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
+    private final Typeface medium = Typeface.create("sans-serif-medium", Typeface.NORMAL);
+    private final Typeface heavy = Typeface.create("sans-serif-black", Typeface.BOLD);
+    private final SimpleDateFormat dayFormat = new SimpleDateFormat("M月d日   EEEE", Locale.CHINA);
+    private final SimpleDateFormat hourFormat = new SimpleDateFormat("HH:mm", Locale.CHINA);
+    private final RectF dst = new RectF();
+    private final Bitmap cloud;
+    private Bitmap art;
+    private int index;
+    private boolean night, digital, blink, active, custom;
+    private String date="", time="", weather="", temp="--°C", place="定位中", status="", stats="";
+    private volatile int wallpaperGeneration;
+    private boolean released;
+
+    JadePanel(Activity context, MusicRhythmView beat, DockRibbonDrawable band, Runnable trips,
+              Runnable wallpaper, Runnable userAction) {
+        super(context);
+        activity = context;
+        setWillNotDraw(false);
+        digital = LauncherPreferences.prefs(context).getBoolean("clock-digital-mode",true);
+        index = LauncherPreferences.prefs(context).getInt(BACKDROP,0);
+        if (index < 0 || index >= ART.length) index = 0;
+        cloud = BitmapFactory.decodeResource(getResources(), R.drawable.jade_cloud);
+        art = BitmapFactory.decodeResource(getResources(), ART[index]);
+        rhythm = beat;
+        addView(rhythm);
+        ribbon = new View(context);
+        ribbon.setBackground(band);
+        addView(ribbon);
+        analog = new AnalogClockView(context);
+        analog.setVisibility(digital ? GONE : VISIBLE);
+        addView(analog);
+        timeSwitch = target("切换时钟", () -> {
+            userAction.run();
+            digital = !digital;
+            LauncherPreferences.prefs(context).edit().putBoolean("clock-digital-mode",digital).apply();
+            analog.setVisibility(digital ? GONE : VISIBLE);
+            invalidate();
+        });
+        trip = target("轨迹助手", trips);
+        backdropAction = new View(context);
+        backdropAction.setContentDescription("长按更换背景");
+        backdropAction.setOnLongClickListener(v -> { wallpaper.run(); return true; });
+        addView(backdropAction);
+        loadSavedWallpaper();
+        setDate(new Date());
+    }
+
+    private View target(String title, Runnable action) {
+        View v = new View(activity);
+        v.setContentDescription(title);
+        v.setOnClickListener(ignored -> action.run());
+        addView(v);
+        return v;
+    }
+
+    void setDate(Date now) {
+        date = dayFormat.format(now);
+        time = hourFormat.format(now);
+        blink = now.getTime()/1000 % 2 == 0;
+        analog.setTime(now.getTime());
+        String label = time + " " + date + "，切换时钟";
+        if (!TextUtils.equals(timeSwitch.getContentDescription(),label)) timeSwitch.setContentDescription(label);
+        invalidate();
+    }
+
+    void setTrip(String label, boolean on, String data) {
+        if (status.equals(label) && stats.equals(data) && active == on) return;
+        status = label;
+        stats = data;
+        active = on;
+        trip.setContentDescription("轨迹助手，" + label + " " + data);
+        invalidate();
+    }
+
+    private boolean locationDisabled() {
+        try {
+            android.location.LocationManager manager = (android.location.LocationManager)
+                    activity.getSystemService(Activity.LOCATION_SERVICE);
+            if (manager == null) return false;
+            if (android.os.Build.VERSION.SDK_INT >= 28) return !manager.isLocationEnabled();
+            return android.provider.Settings.Secure.getInt(activity.getContentResolver(), "location_mode", -1) == 0;
+        } catch (RuntimeException unavailable) { return false; }
+    }
+
+    void setConditions(LocalConditionsController.State state) {
+        if (state == null) return;
+        temp = state.weatherAvailable ? String.format(Locale.CHINA, "%.0f°C",state.temperatureC) : "--°C";
+        weather = state.weatherAvailable ? state.weatherLabel.replace(temp,"").replace("今日","").trim() : "天气";
+        place = TextUtils.isEmpty(state.locationLabel) ? "定位中" : state.locationLabel;
+        if (!state.locationAvailable) {
+            if (locationDisabled()) place = "系统定位已关闭";
+            else if (!Settings.fine(activity)) place = "定位未授权";
+        }
+        setContentDescription(state.weatherLabel + "，" + place);
+        invalidate();
+    }
+
+    int backdrop() { return index; }
+
+    void applyNight(boolean value) { night = value; analog.applyNight(value); invalidate(); }
+
+    private void box(View child, float x, float y, float width, float height) {
+        int w = Math.max(1,Math.round(getWidth()*width)), h = Math.max(1,Math.round(getHeight()*height));
+        int l = Math.round(getWidth()*x), t = Math.round(getHeight()*y);
+        child.measure(MeasureSpec.makeMeasureSpec(w,MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(h,MeasureSpec.EXACTLY));
+        child.layout(l,t,l+w,t+h);
+    }
+    @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+        box(analog,.045f,.016f,.42f,.278f);
+        box(timeSwitch,0,0,.51f,.31f);
+        box(backdropAction,0,.31f,1,.54f);
+        box(trip,0,.85f,1,.15f);
+        box(rhythm,.65f,.86f,.31f,.12f);
+        box(ribbon,.025f,.991f,.95f,.009f);
+    }
+    private Shader shade;
+    private BitmapShader scene;
+    private final Matrix sceneScale = new Matrix();
+    private void fitScene(float w, float h) {
+        scene = null;
+        if (art == null || w <= 0 || h <= 0) return;
+        boolean studio = !custom && index == 0;
+        float ratio = studio ? Math.min(w/art.getWidth(), h*.595f/(art.getHeight()*.39f))
+                : Math.max(w/art.getWidth(), h/art.getHeight());
+        float dh = art.getHeight()*ratio;
+        sceneScale.setScale(ratio,ratio);
+        sceneScale.postTranslate((w-art.getWidth()*ratio)*.5f,studio ? h*.57f-dh*.412f : (h-dh)*.5f);
+        scene = new BitmapShader(art,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
+        scene.setLocalMatrix(sceneScale);
+    }
+
+    @Override protected void onSizeChanged(int w, int h, int oldW, int oldH) {
+        super.onSizeChanged(w,h,oldW,oldH);
+        fitScene(w,h);
+        shade = new LinearGradient(0,0,0,Math.max(1,h),
+                new int[]{0xe600271e,0xb800271e,0x2500271e,0x2800271e,0xe800271e},
+                new float[]{0f,.24f,.44f,.76f,1f},Shader.TileMode.CLAMP);
+    }
+
+    private void text(Canvas c,String s,float x,float y,float size,float width,int color,Typeface font) {
+        ink.setColor(color);
+        ink.setTypeface(font);
+        ink.setTextSize(size);
+        float span = ink.measureText(s);
+        if (span > width) ink.setTextSize(size * Math.max(.78f,width/span));
+        c.drawText(TextUtils.ellipsize(s,ink,width,TextUtils.TruncateAt.END).toString(),x,y,ink);
+    }
+    @Override protected void onDraw(Canvas c) {
+        float w=getWidth(), h=getHeight(), unit=Math.min(w/830f,h/572f);
+        if (unit <= 0) return;
+        int save = c.save();
+        c.clipRect(0, 0, w, h);
+        boolean studio = !custom && index == 0;
+        boolean lightText = night || !studio;
+        int fg = lightText ? 0xffeffff7 : 0xff002b20;
+        int muted = lightText ? 0xffdaefe8 : 0xff204438;
+        if (scene != null) {
+            ink.setShader(scene);
+            ink.setAlpha(233);
+            c.drawRect(0,0,w,h,ink);
+            ink.setShader(null);
+        }
+        if (lightText) {
+            c.drawColor(night ? 0x6700211d : 0x38001916);
+            ink.setShader(shade);
+            ink.setAlpha(255);
+            c.drawRect(0,0,w,h,ink);
+            ink.setShader(null);
+        }
+        if (digital) {
+            ink.setTypeface(heavy);
+            ink.setTextSize(106*unit);
+            float left=.06f*w, baseline=h*.19f;
+            String hh=time.substring(0,2);
+            ink.setColor(fg);
+            c.drawText(hh,left,baseline,ink);
+            left+=ink.measureText(hh);
+            ink.setAlpha(blink ? 255 : 60);
+            c.drawText(":",left,baseline,ink);
+            ink.setAlpha(255);
+            c.drawText(time.substring(3),left+ink.measureText(":"),baseline,ink);
+            text(c,date,.063f*w,.274f*h,31*unit,.44f*w,fg,medium);
+        }
+        ink.setColor(lightText ? 0x55ffffff : 0x44002b20);
+        c.drawRect(w*.525f,h*.075f,w*.525f+Math.max(1,unit),h*.245f,ink);
+        if (weather.contains("多云") && cloud != null) {
+            float d=124*unit;
+            dst.set(.635f*w-d/2,.136f*h-d/2,.635f*w+d/2,.136f*h+d/2);
+            ink.setAlpha(255);
+            c.drawBitmap(cloud,null,dst,ink);
+        } else text(c,weather,.555f*w,.148f*h,32*unit,.15f*w,muted,medium);
+        text(c,temp,.72f*w,.15f*h,53*unit,.26f*w,fg,heavy);
+        text(c,place,.56f*w,.245f*h,29*unit,.41f*w,fg,medium);
+        ink.setColor(active ? 0xff00a688 : 0xff87988e);
+        c.drawCircle(.073f*w,.928f*h,10*unit,ink);
+        ink.setColor(lightText ? 0xff0c3b30 : Color.WHITE);
+        c.drawCircle(.073f*w,.928f*h,4*unit,ink);
+        text(c,status,.098f*w,.947f*h,25*unit,.215f*w,fg,medium);
+        text(c,stats,.322f*w,.947f*h,26*unit,.32f*w,fg,medium);
+        c.restoreToCount(save);
+    }
+
+    void selectBackdrop(int choice) {
+        ++wallpaperGeneration;
+        index = choice;
+        custom = false;
+        LauncherPreferences.prefs(activity).edit().putInt(BACKDROP,index).putBoolean(WALLPAPER_PREF,false).apply();
+        art = BitmapFactory.decodeResource(getResources(), ART[index]);
+        fitScene(getWidth(),getHeight());
+        invalidate();
+    }
+    void release() { released = true; ++wallpaperGeneration; }
+    void loadWallpaper(Uri uri, boolean persist) {
+        if (released || uri == null) return;
+        final int generation = ++wallpaperGeneration;
+        new Thread(() -> {
+            Bitmap decoded = HomeAmbientDrawable.decodeWallpaper(activity, uri);
+            boolean saved = !persist;
+            if (decoded != null && persist && generation == wallpaperGeneration) {
+                File temporary = new File(activity.getFilesDir(), WALLPAPER_NAME + ".tmp");
+                File destination = new File(activity.getFilesDir(), WALLPAPER_NAME);
+                try (FileOutputStream output = new FileOutputStream(temporary)) {
+                    saved = decoded.compress(Bitmap.CompressFormat.JPEG, 91, output);
+                    output.flush();
+                    if (saved) saved = generation == wallpaperGeneration && temporary.renameTo(destination);
+                } catch (Exception failure) { saved = false; }
+                if (saved) LauncherPreferences.prefs(activity).edit().putBoolean(WALLPAPER_PREF, true).commit();
+                else temporary.delete();
+            }
+            final Bitmap image = decoded;
+            final boolean persisted = saved;
+            post(() -> {
+                if (released || generation != wallpaperGeneration || activity.isDestroyed()) {
+                    if (image != null && !image.isRecycled()) image.recycle();
+                    return;
+                }
+                if (image == null || !persisted) {
+                    if (image != null && !image.isRecycled()) image.recycle();
+                    if (persist) android.widget.Toast.makeText(activity, "背景图片读取失败，请换一张图片", android.widget.Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                art = image; custom = true; fitScene(getWidth(),getHeight()); invalidate();
+                if (persist) android.widget.Toast.makeText(activity, "背景已更换", android.widget.Toast.LENGTH_SHORT).show();
+            });
+        }, "jade-wallpaper").start();
+    }
+
+    private void loadSavedWallpaper() {
+        if (!LauncherPreferences.prefs(activity).getBoolean(WALLPAPER_PREF, false)) return;
+        File saved = new File(activity.getFilesDir(), WALLPAPER_NAME);
+        if (saved.isFile() && saved.length() > 0) loadWallpaper(Uri.fromFile(saved), false);
+    }
+}

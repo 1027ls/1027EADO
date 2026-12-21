@@ -25,15 +25,15 @@ public final class CockpitTheme {
 
     public static Drawable background(boolean night) {
         return new GradientDrawable(GradientDrawable.Orientation.TL_BR, night
-                ? new int[]{0xff17283b, 0xff21354a, 0xff344151}
-                : new int[]{0xff91c9ec, 0xffd5deef, 0xfff3dce4});
+                ? new int[]{0xff06231f, 0xff102f2b, 0xff1f4139}
+                : new int[]{0xffc8e8db, 0xffedf4ec, 0xfffaf6e9});
     }
 
     public static Drawable card(Context context, boolean night, float radiusDp) {
         float density = context.getResources().getDisplayMetrics().density;
         GradientDrawable glass = new GradientDrawable(GradientDrawable.Orientation.TL_BR, night
-                ? new int[]{0xe02c4357, 0xe1264052, 0xe02f3e50}
-                : new int[]{0xe5edf6f7, 0xe2dfeaf3, 0xe5f3e7e9});
+                ? new int[]{0xee12362e, 0xef173930, 0xee17322d}
+                : new int[]{0xecf6faf5, 0xeff1f7ee, 0xecfffbee});
         float safeRadius = Float.isNaN(radiusDp) || Float.isInfinite(radiusDp) ? 20f : Math.max(0f, Math.min(80f, radiusDp));
         glass.setCornerRadius(safeRadius * density);
         glass.setStroke(Math.max(1, Math.round(density * .75f)), night
@@ -132,5 +132,5 @@ public final class CockpitTheme {
 
     public static int foreground(boolean night) { return night ? 0xffe9f6f1 : 0xff1d3936; }
     public static int secondary(boolean night) { return night ? 0xffb1c8c0 : 0xff4a625b; }
-    public static int accent(boolean night) { return night ? 0xff95d7c2 : 0xff226b5a; }
+    public static int accent(boolean night) { return night ? 0xff7befc5 : 0xff006c56; }
 }
