@@ -97,7 +97,7 @@ public final class LauncherActivity extends Activity {
     private final Engine.Listener carEngineListener = new Engine.Listener() {
         @Override public void onState(CarState.Snapshot state) {
             if (resumed && clockPanel != null && pager != null && !pager.isPlayerVisible())
-                clockPanel.vehicleState(state);
+                clockPanel.vehicleEvent(state);
         }
         @Override public void onEvent(Events.Event event, CarState.Snapshot state) {
             if (event == null) return;

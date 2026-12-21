@@ -28,6 +28,7 @@ public final class CarStateTest {
         expect(null, state.setHeadlightFromVehicle(false, true));
         expect("headlight_off", state.apply(property("11400e10", "0", "0"), false));
         checkAcPower();
+        checkClimateReadout();
         CarState.Update temperature = state.apply(property("15600503", "1", "29.0"));
         expect("ac_temp", temperature);
         if (temperature.after.acTemperature != 29f) throw new AssertionError("set temperature lost");
@@ -73,6 +74,47 @@ public final class CarStateTest {
         s.resetSession();
         if (s.closureOpen("window_open")) throw new AssertionError("stale window");
         expect("turn_left_on", s.apply(left, false, 8200));
+    }
+
+    private static void checkClimateReadout() {
+        CarState s = new CarState();
+        climate(s, null, "--°C", "--档");
+        s.apply("I/HVAC: inside_temp=33.0 fan_speed=2");
+        s.apply(property("15600503", "4", "30"));
+        s.apply(property("15400514", "1", "1"));
+        climate(s, null, "--°C", "--档");
+        String temp = property("15600503", "1", "23.5");
+        s.apply(temp);
+        String fan = "I/VehPropStore#2.4.0801(441): R: prop: 0x15400514,Value new:0x3(3), old:0x3(3), aredId:0xf(15)";
+        expect(null, s.apply(fan));
+        climate(s, null, "23.5°C", "3档");
+        expect(null, s.apply(property("15400505", "f", "2")));
+        climate(s, true, "23.5°C", "3档");
+        s.apply("I/HVAC: inside_temp=17.0");
+        climate(s, true, "23.5°C", "3档");
+        s.apply(temp.replace("Status=0","Status=1"));
+        s.apply(property("15400514", "f", "13"));
+        climate(s, true, "--°C", "--档");
+        s.apply(property("15600503","1","24").replace("0x15600503","358614275"));
+        s.apply(property("15400514","f","0").replace("0x15400514","356517140"));
+        climate(s, true, "24°C", "0档");
+        s.apply(property("15400514", "f", "12"));
+        climate(s, true, "24°C", "12档");
+        expect("ac_off",s.apply(acChange(1, 2)));
+        if (!"空调关闭".equals(s.snapshot().climate.description)) throw new AssertionError("off display");
+        expect("ac_on",s.apply(acChange(2, 1)));
+        climate(s, true, "24°C", "--档");
+        s.apply("I/DefHal#2.4.0801: R: Current_PowerStatus:OFF");
+        climate(s, null, "--°C", "--档");
+        s.apply(temp);
+        s.resetSession();
+        climate(s, null, "--°C", "--档");
+    }
+
+    private static void climate(CarState s, Boolean enabled, String temp, String fan) {
+        CarState.Climate reading = s.snapshot().climate;
+        if (reading.enabled != enabled || !temp.equals(reading.temperatureText) || !fan.equals(reading.fanText))
+            throw new AssertionError("unexpected climate " + reading.description);
     }
 
     private static void checkAcPower() {

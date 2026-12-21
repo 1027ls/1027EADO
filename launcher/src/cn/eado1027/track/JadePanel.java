@@ -27,6 +27,7 @@ final class JadePanel extends FrameLayout {
     private final RectF plateBounds = new RectF();
     private String plate = "";
     private final MusicRhythmView rhythm;
+    private final JadeClimate climate;
     private final View ribbon;
     private final TextPaint ink = new TextPaint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     private final Typeface medium = Typeface.create("sans-serif-medium", Typeface.NORMAL);
@@ -76,6 +77,8 @@ final class JadePanel extends FrameLayout {
             invalidate();
         });
         trip = target("轨迹助手", trips);
+        climate = new JadeClimate(context);
+        addView(climate);
         backdropAction = new View(context);
         backdropAction.setContentDescription("长按更换背景");
         backdropAction.setOnLongClickListener(v -> { wallpaper.run(); return true; });
@@ -176,7 +179,7 @@ final class JadePanel extends FrameLayout {
 
     int backdrop() { return index; }
 
-    void applyNight(boolean value) { night = value; car.setNight(value); analog.applyNight(value);
+    void applyNight(boolean value) { night = value; car.setNight(value); analog.applyNight(value); climate.setNight(value);
         rhythm.setAlpha(value ? .82f : 1f); ribbon.setAlpha(value ? .55f : 1f); invalidate(); }
 
     private void box(View child, float x, float y, float width, float height) {
@@ -193,8 +196,9 @@ final class JadePanel extends FrameLayout {
         dst.set(160,476,404,649);
         car.transform.mapRect(dst);
         plateAction.layout(Math.round(dst.left),Math.round(dst.top),Math.round(dst.right),Math.round(dst.bottom));
-        box(trip,0,.85f,1,.15f);
-        box(rhythm,.65f,.86f,.31f,.12f);
+        box(trip,0,.85f,.33f,.15f);
+        box(climate,.34f,.862f,.39f,.124f);
+        box(rhythm,.75f,.86f,.22f,.12f);
         box(ribbon,.025f,.991f,.95f,.009f);
     }
     private Shader shade, nightVeil;
@@ -299,8 +303,12 @@ final class JadePanel extends FrameLayout {
         c.drawCircle(.073f*w,.928f*h,10*unit,ink);
         ink.setColor(night ? 0xff102333 : lightText ? 0xff0c3b30 : Color.WHITE);
         c.drawCircle(.073f*w,.928f*h,4*unit,ink);
-        text(c,status,.098f*w,.947f*h,25*unit,.215f*w,fg,medium);
-        text(c,stats,.322f*w,.947f*h,26*unit,.32f*w,fg,medium);
+        if (stats.isEmpty()) {
+            text(c,status,.098f*w,.947f*h,25*unit,.225f*w,fg,medium);
+        } else {
+            text(c,status,.098f*w,.912f*h,23*unit,.23f*w,fg,medium);
+            text(c,stats,.098f*w,.966f*h,21*unit,.23f*w,muted,medium);
+        }
         c.restoreToCount(save);
     }
 
@@ -313,7 +321,14 @@ final class JadePanel extends FrameLayout {
         fitScene(getWidth(),getHeight());
         invalidate();
     }
-    void vehicleState(CarState.Snapshot state) { if (!released) car.update(state,true); }
+    // A queued announcement may carry an earlier snapshot. Only the live status tick
+    // and page resume refresh the readout; wheel/light events still animate immediately.
+    void vehicleEvent(CarState.Snapshot state) { if (!released) car.update(state,true); }
+    void vehicleState(CarState.Snapshot state) {
+        if (released) return;
+        vehicleEvent(state);
+        climate.display(state == null ? CarState.Climate.EMPTY : state.climate);
+    }
     void pauseVehicle() { car.stop(); }
     void release() { released = true; ++wallpaperGeneration; car.stop(); }
     void loadWallpaper(Uri uri, boolean persist) {

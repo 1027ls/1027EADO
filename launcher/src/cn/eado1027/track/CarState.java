@@ -58,6 +58,11 @@ public final class CarState {
                     + "\\s*,\\s*Value\\s*=\\s*([12])(?:\\.0+)?\\s*,\\s*Status\\s*=\\s*0"
                     + "(?:\\s*,\\s*Timestamp\\s*=\\s*\\d+)?\\s*\\}",
             Pattern.CASE_INSENSITIVE);
+    // Display only confirmed vehicle samples. Generic "temp" logs may describe the cabin or MCU.
+    private static final Pattern CLIMATE_SAMPLE = Pattern.compile(
+            "\\bCarValue\\{\\s*PropId\\s*=\\s*(0x[0-9a-f]+|\\d+)\\s*,\\s*AreaId\\s*=\\s*(0x[0-9a-f]+|\\d+)"
+            + "\\s*,\\s*Value\\s*=\\s*(-?\\d+(?:\\.\\d+)?)\\s*,\\s*Status\\s*=\\s*(\\d+)"
+            + "(?:\\s*,\\s*Timestamp\\s*=\\s*\\d+)?\\s*\\}", Pattern.CASE_INSENSITIVE);
     private static final Pattern PROP = Pattern.compile(
             "PropId\\s*=\\s*(0x[0-9a-fA-F]+|\\d+)[^}]*Value\\s*=\\s*([-+]?\\d+(?:\\.\\d+)?)",
             Pattern.CASE_INSENSITIVE);
@@ -97,6 +102,33 @@ public final class CarState {
     private Float acTemperature;
     private Integer acFan;
     private long updatedAt;
+    // Kept separate from the speech queue: a steady sample can update the panel silently.
+    private Climate climate = Climate.EMPTY;
+
+    static final class Climate {
+        static final Climate EMPTY = new Climate(null, null, null);
+        final Boolean enabled;
+        final Float setPoint;
+        final Integer fan;
+        final String temperatureText, fanText, description;
+
+        private Climate(Boolean enabled, Float setPoint, Integer fan) {
+            this.enabled = enabled;
+            this.setPoint = setPoint;
+            this.fan = fan;
+            temperatureText = setPoint == null ? "--°C" : Snapshot.format(setPoint) + "°C";
+            fanText = fan == null ? "--档" : fan + "档";
+            description = Boolean.FALSE.equals(enabled) ? "空调关闭"
+                    : (enabled == null ? "空调开关未知" : "空调开启") + "，设定温度"
+                    + (setPoint == null ? "未知" : temperatureText) + "，风量" + (fan == null ? "未知" : fanText);
+        }
+
+        Climate with(Boolean on, Float degrees, Integer level) {
+            if (same(enabled, on) && same(setPoint, degrees) && same(fan, level)) return this;
+            return new Climate(on, degrees, level);
+        }
+    }
+
     private final VehicleClosureState closures = new VehicleClosureState();
 
     public static final class Snapshot {
@@ -113,12 +145,13 @@ public final class CarState {
         public final String acMode;
         public final Float acTemperature;
         public final Integer acFan;
+        final Climate climate;
         public final long updatedAt;
 
         Snapshot(Power power, String gear, Boolean headlightOn,
                 Boolean turnLeftOn, Boolean turnRightOn, Boolean hazardOn,
                 Boolean acOn, Boolean acAuto, String acMode, Float acTemperature,
-                Integer acFan, long updatedAt) {
+                Integer acFan, long updatedAt, Climate climate) {
             this.power = power;
             this.engineOn = power == Power.ON ? Boolean.TRUE : power == Power.OFF ? Boolean.FALSE : null;
             this.gear = gear;
@@ -131,6 +164,7 @@ public final class CarState {
             this.acMode = acMode;
             this.acTemperature = acTemperature;
             this.acFan = acFan;
+            this.climate = climate;
             this.updatedAt = updatedAt;
         }
 
@@ -202,6 +236,7 @@ public final class CarState {
         gear = lastConfirmedGear = null;
         hazardOn = null;
         acOn = lastAcSwitchEvent = null;
+        climate = Climate.EMPTY;
     }
 
     public synchronized Update apply(String original) {
@@ -220,6 +255,7 @@ public final class CarState {
         String previousConfirmedGear = lastConfirmedGear;
         String line = original.replace('：', ':');
         boolean powerReport = parsePower(line);
+        if (powerReport && power == Power.OFF) climate = Climate.EMPTY;
         boolean stockGearReport = parseGear(line);
         boolean acSwitched = parseAcPower(line);
         parseAc(line);
@@ -344,7 +380,7 @@ public final class CarState {
         if (!line.contains("15400505") && !line.contains("356517125")) return false;
         Matcher change = AC_POWER_CHANGE.matcher(line);
         if (change.matches()) {
-            acOn = "2".equals(change.group(1));
+            recordAcPower("2".equals(change.group(1)));
             if (change.group(1).equals(change.group(2))) {
                 lastAcSwitchEvent = acOn;
                 return false;
@@ -353,7 +389,7 @@ public final class CarState {
             Matcher sample = AC_POWER_SAMPLE.matcher(line);
             if (!sample.find()) return false;
             Boolean previous = acOn;
-            acOn = "2".equals(sample.group(1));
+            recordAcPower("2".equals(sample.group(1)));
             if (previous == null || previous.equals(acOn)) return false;
         }
         // Either callback may arrive first. Announce the same action only once.
@@ -362,8 +398,32 @@ public final class CarState {
         return true;
     }
 
+    private void recordAcPower(boolean enabled) {
+        acOn = enabled;
+        climate = climate.with(enabled, climate.setPoint, enabled ? climate.fan : null);
+    }
+
+    private void readClimate(String line) {
+        Matcher m = CLIMATE_SAMPLE.matcher(line);
+        while (m.find()) {
+            long id = number(m.group(1)), area = number(m.group(2));
+            boolean valid = "0".equals(m.group(4));
+            float v = floatValue(m.group(3), Float.NaN);
+            if (id == HVAC_TEMP && (area == 1 || area == 15)) {
+                Float value = valid && v >= 5 && v <= 45 ? Float.valueOf(v) : null;
+                climate = climate.with(climate.enabled, value, climate.fan);
+            } else if (id == HVAC_FAN && area == 15) {
+                Integer value = valid && v >= 0 && v <= 12 && v == Math.round(v) ? Integer.valueOf((int)v) : null;
+                climate = climate.with(climate.enabled, climate.setPoint, value);
+            } else if (id == 0x15400505L && area == 15 && (!valid || (v != 1 && v != 2))) {
+                climate = climate.with(null, climate.setPoint, climate.fan);
+            }
+        }
+    }
+
     private void parseAc(String line) {
         String lower = line.toLowerCase(Locale.US);
+        if (lower.contains("carvalue{")) readClimate(line);
         Matcher property = PROP.matcher(line);
         while (property.find()) {
             long id = number(property.group(1));
@@ -402,7 +462,10 @@ public final class CarState {
                 || number("0x" + m.group(6)) != area) return 0;
         if (prop == HVAC_FAN) {
             // Only a change supplies an adjustment. A heartbeat must not announce startup.
-            if (area == 15 && value <= 12 && old <= 12 && value != old) acFan = value;
+            if (area == 15 && value >= 0 && value <= 12 && old >= 0 && old <= 12) {
+                climate = climate.with(climate.enabled, climate.setPoint, value);
+                if (value != old) acFan = value;
+            }
             return 0;
         }
         if (area != 0 || (value != 1 && value != 2) || (old != 1 && old != 2)) return 0;
@@ -504,7 +567,7 @@ public final class CarState {
     // A read-only copy. Speech must never update vehicle or reverse-assist state.
     synchronized Snapshot snapshotForSpeech(String reportedGear) {
         return new Snapshot(power, reportedGear, headlightOn, turnLeftOn, turnRightOn, hazardOn,
-                acOn, acAuto, acMode, acTemperature, acFan, updatedAt);
+                acOn, acAuto, acMode, acTemperature, acFan, updatedAt, climate);
     }
 
     private static boolean sameSnapshot(Snapshot first, Snapshot other) {
