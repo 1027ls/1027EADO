@@ -563,8 +563,7 @@ public final class MusicPlayerView extends LinearLayout {
         if (menu == null || menu.getWindow() == null) return;
         menu.getWindow().setBackgroundDrawable(CockpitTheme.dialog(getContext(), night, 24));
         colorTexts(menu.getWindow().getDecorView());
-        if (menu.getButton(AlertDialog.BUTTON_NEGATIVE) != null) menu.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(accent);
-        if (menu.getButton(AlertDialog.BUTTON_POSITIVE) != null) menu.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(accent);
+        JadeActions.buttons(menu,night);
         updateColorPreview();
     }
     private void colorTexts(View view) {

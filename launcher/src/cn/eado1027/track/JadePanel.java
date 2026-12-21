@@ -36,11 +36,13 @@ final class JadePanel extends FrameLayout {
     private final RectF dst = new RectF();
     private final Bitmap cloud;
     private Bitmap art;
+    private final JadeVehicle car;
     private int index;
     private boolean night, digital, blink, active, custom;
     private String date="", time="", weather="", temp="--°C", place="定位中", status="", stats="";
+    private final Object wallpaperLock = new Object();
     private volatile int wallpaperGeneration;
-    private boolean released;
+    private volatile boolean released;
 
     JadePanel(Activity context, MusicRhythmView beat, DockRibbonDrawable band, Runnable trips,
               Runnable wallpaper, Runnable userAction, Runnable editPlate) {
@@ -50,8 +52,10 @@ final class JadePanel extends FrameLayout {
         digital = LauncherPreferences.prefs(context).getBoolean("clock-digital-mode",true);
         index = LauncherPreferences.prefs(context).getInt(BACKDROP,0);
         if (index < 0 || index >= ART.length) index = 0;
+        car = new JadeVehicle(this);
+        addView(car);
         cloud = BitmapFactory.decodeResource(getResources(), R.drawable.jade_cloud);
-        art = BitmapFactory.decodeResource(getResources(), ART[index]);
+        art = index == 0 ? car.image : car.decode(ART[index]);
         rhythm = beat;
         addView(rhythm);
         ribbon = new View(context);
@@ -140,8 +144,7 @@ final class JadePanel extends FrameLayout {
     private void paintPlate(Canvas c) {
         if (plate.isEmpty()) return;
         int save = c.save();
-        c.concat(sceneScale);
-        c.scale(art.getWidth()/1333f, art.getHeight()/1180f);
+        c.concat(car.transform);
         c.translate(222,530);
         c.skew(-.135f,.018f);
         boolean green = plate.length() == 9;
@@ -177,11 +180,10 @@ final class JadePanel extends FrameLayout {
         box(analog,.045f,.016f,.42f,.278f);
         box(timeSwitch,0,0,.51f,.31f);
         box(backdropAction,0,.31f,1,.54f);
-        if (!custom && index == 0 && art != null) {
-            dst.set(art.getWidth()*.12f,art.getHeight()*.403f,art.getWidth()*.303f,art.getHeight()*.55f);
-            sceneScale.mapRect(dst);
-            plateAction.layout(Math.round(dst.left),Math.round(dst.top),Math.round(dst.right),Math.round(dst.bottom));
-        } else plateAction.layout(0,0,0,0);
+        box(car,0,0,1,1);
+        dst.set(160,476,404,649);
+        car.transform.mapRect(dst);
+        plateAction.layout(Math.round(dst.left),Math.round(dst.top),Math.round(dst.right),Math.round(dst.bottom));
         box(trip,0,.85f,1,.15f);
         box(rhythm,.65f,.86f,.31f,.12f);
         box(ribbon,.025f,.991f,.95f,.009f);
@@ -205,6 +207,7 @@ final class JadePanel extends FrameLayout {
 
     @Override protected void onSizeChanged(int w, int h, int oldW, int oldH) {
         super.onSizeChanged(w,h,oldW,oldH);
+        car.fit(w,h);
         fitScene(w,h);
         shade = new LinearGradient(0,0,0,Math.max(1,h),
                 new int[]{0xe600271e,0xb800271e,0x2500271e,0x2800271e,0xe800271e},
@@ -234,7 +237,8 @@ final class JadePanel extends FrameLayout {
             c.drawRect(0,0,w,h,ink);
             ink.setShader(null);
         }
-        if (studio && scene != null) paintPlate(c);
+        if (!studio) car.drawBody(c);
+        paintPlate(c);
         if (lightText) {
             c.drawColor(night ? 0x6700211d : 0x38001916);
             ink.setShader(shade);
@@ -280,15 +284,19 @@ final class JadePanel extends FrameLayout {
         index = choice;
         custom = false;
         LauncherPreferences.prefs(activity).edit().putInt(BACKDROP,index).putBoolean(WALLPAPER_PREF,false).apply();
-        art = BitmapFactory.decodeResource(getResources(), ART[index]);
+        art = index == 0 ? car.image : car.decode(ART[index]);
         fitScene(getWidth(),getHeight());
         invalidate();
     }
-    void release() { released = true; ++wallpaperGeneration; }
+    void vehicleState(CarState.Snapshot state) { if (!released) car.update(state,true); }
+    void pauseVehicle() { car.stop(); }
+    void release() { released = true; ++wallpaperGeneration; car.stop(); }
     void loadWallpaper(Uri uri, boolean persist) {
         if (released || uri == null) return;
         final int generation = ++wallpaperGeneration;
         new Thread(() -> {
+            synchronized (wallpaperLock) {
+            if (released || generation != wallpaperGeneration) return;
             Bitmap decoded = HomeAmbientDrawable.decodeWallpaper(activity, uri);
             boolean saved = !persist;
             if (decoded != null && persist && generation == wallpaperGeneration) {
@@ -317,6 +325,7 @@ final class JadePanel extends FrameLayout {
                 art = image; custom = true; fitScene(getWidth(),getHeight()); invalidate();
                 if (persist) android.widget.Toast.makeText(activity, "背景已更换", android.widget.Toast.LENGTH_SHORT).show();
             });
+            }
         }, "jade-wallpaper").start();
     }
 

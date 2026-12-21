@@ -52,8 +52,7 @@ public final class CarEventVoiceSettingsView extends LinearLayout {
                 window.setBackgroundDrawable(CockpitTheme.dialog(activity,
                         content.isNight(), 24));
             }
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(content.accent);
-            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(content.muted);
+            JadeActions.buttons(dialog,content.isNight());
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
                 content.save();
                 dialog.dismiss();

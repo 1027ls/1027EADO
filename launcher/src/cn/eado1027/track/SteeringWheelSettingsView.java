@@ -49,7 +49,7 @@ public final class SteeringWheelSettingsView extends LinearLayout implements Ste
                         .getDisplayMetrics().widthPixels * .92f)),
                         (int)(activity.getResources().getDisplayMetrics().heightPixels * .88f));
             }
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(content.accent);
+            JadeActions.buttons(dialog,content.appearance.getBoolean("ui-night",false));
         });
         dialog.show(); return dialog;
     }

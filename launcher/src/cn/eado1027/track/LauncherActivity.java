@@ -101,7 +101,10 @@ public final class LauncherActivity extends Activity {
         }
     };
     private final Engine.Listener carEngineListener = new Engine.Listener() {
-        @Override public void onState(CarState.Snapshot state) { }
+        @Override public void onState(CarState.Snapshot state) {
+            if (resumed && clockPanel != null && pager != null && !pager.isPlayerVisible())
+                clockPanel.vehicleState(state);
+        }
         @Override public void onEvent(Events.Event event, CarState.Snapshot state) {
             if (event == null) return;
             if (!resumed && !vehicleScreenActive()) {
@@ -265,6 +268,7 @@ public final class LauncherActivity extends Activity {
         if (playerPage != null) playerPage.onVisible(false);
         if (musicPanel != null) musicPanel.onVisible(false);
         if (homeRhythm != null) homeRhythm.onVisible(false);
+        if (clockPanel != null) clockPanel.pauseVehicle();
         if (amapHomeWidget != null) amapHomeWidget.stop();
         if (dockRibbon != null) dockRibbon.setRunning(false);
         if (conditions != null) conditions.stop();
@@ -510,6 +514,8 @@ public final class LauncherActivity extends Activity {
         pager = new DesktopPager(this); pager.setPages(playerPage, body);
         pager.setListener(visible -> {
             if (visible) userAction();
+            if (visible || !resumed) clockPanel.pauseVehicle();
+            else clockPanel.vehicleState(carEngine.snapshot());
             playerPage.onVisible(visible && resumed);
             musicPanel.onVisible(!visible && resumed);
             if (visible) playerPage.setState(music.getState());
@@ -682,7 +688,10 @@ public final class LauncherActivity extends Activity {
     }
     private void updateStatus() {
         Date now = new Date();
-        if (clockPanel != null) clockPanel.setDate(now);
+        if (clockPanel != null) {
+            clockPanel.setDate(now);
+            if (resumed && pager != null && !pager.isPlayerVisible()) clockPanel.vehicleState(carEngine.snapshot());
+        }
         SharedPreferences p = cn.eado1027.track.Settings.prefs(this);
         boolean on = p.getBoolean(cn.eado1027.track.Settings.ENABLED, true);
         String status = p.getString(cn.eado1027.track.Settings.STATUS, "等待定位");
@@ -1434,7 +1443,7 @@ public final class LauncherActivity extends Activity {
             pad.addView(line,new LinearLayout.LayoutParams(-1,0,1));
         }
         refresh.run();
-        int height = Math.min(dp(270),getResources().getDisplayMetrics().heightPixels-dp(96));
+        int height = Math.min(dp(270),getResources().getDisplayMetrics().heightPixels-dp(112));
         showSheet("车模车牌",pad,height,null, () -> {
             String value = draft.toString();
             if (!value.isEmpty() && !JadePlate.valid(value)) {
@@ -1506,22 +1515,31 @@ public final class LauncherActivity extends Activity {
         themeBindings.add(() -> surface.setBackground(CockpitTheme.dialog(this, night, 23)));
         LinearLayout heading = row();
         final AlertDialog[] holder = new AlertDialog[1];
+        int actionWidth=dp(DesktopFullscreen.hasVehicleBar()?102:92);
         if (backAction != null) {
             TextView back = editAction("返回", () -> {
                 deferMapRestore();
                 if (holder[0] != null) holder[0].dismiss();
                 main.post(backAction);
             });
-            themeBindings.add(() -> back.setTextColor(CYAN));
-            heading.addView(back, new LinearLayout.LayoutParams(dp(56), -1));
-        }
+            themeBindings.add(() -> JadeActions.style(back,night,false));
+            heading.addView(back, new LinearLayout.LayoutParams(actionWidth, -1));
+        } else heading.addView(new View(this),new LinearLayout.LayoutParams(actionWidth,-1));
         TextView label = text(title, 18, WHITE); label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        label.setGravity(Gravity.CENTER); label.setMaxLines(2);
+        label.setEllipsize(TextUtils.TruncateAt.END); label.setIncludeFontPadding(false);
         heading.addView(label, new LinearLayout.LayoutParams(0, -1, 1));
         TextView done = editAction(save == null ? "完成" : "保存", () -> {
             if (holder[0] != null && (save == null || save.save())) holder[0].dismiss();
         });
-        themeBindings.add(() -> done.setTextColor(CYAN)); heading.addView(done, new LinearLayout.LayoutParams(dp(54), -1));
-        surface.addView(heading, new LinearLayout.LayoutParams(-1, dp(44)));
+        themeBindings.add(() -> JadeActions.style(done,night,true));
+        heading.addView(done, new LinearLayout.LayoutParams(actionWidth, -1));
+        surface.addView(heading, new LinearLayout.LayoutParams(-1, dp(48)));
+        View separator = new View(this);
+        themeBindings.add(() -> separator.setBackgroundColor(night?0x25c0ffeb:0x22003d2c));
+        LinearLayout.LayoutParams rule=new LinearLayout.LayoutParams(-1,Math.max(1,dp(1)));
+        rule.setMargins(dp(4),dp(6),dp(4),dp(4));
+        surface.addView(separator,rule);
         surface.addView(body, new LinearLayout.LayoutParams(-1, Math.max(dp(70), height)));
         holder[0] = new AlertDialog.Builder(this).setView(surface).create();
         holder[0].setOnDismissListener(ignored -> {

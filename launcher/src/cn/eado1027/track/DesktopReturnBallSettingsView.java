@@ -37,7 +37,7 @@ public final class DesktopReturnBallSettingsView extends LinearLayout {
                     (int)(activity.getResources().getDisplayMetrics().widthPixels * .9f)),
                     (int)(activity.getResources().getDisplayMetrics().heightPixels * .86f));
             content.render();
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(CockpitTheme.accent(content.isNight()));
+            JadeActions.buttons(dialog,content.isNight());
         });
         dialog.show(); return dialog;
     }

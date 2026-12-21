@@ -6,7 +6,9 @@ import android.content.pm.PackageManager;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.ColorMatrixColorFilter;
-import android.graphics.Matrix;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.view.View;
@@ -18,7 +20,7 @@ import android.widget.TextView;
 final class AmapMapPreview extends FrameLayout {
     interface ZoomAction { void zoom(boolean increase); }
 
-    private final ImageView map;
+    private final Paint pixels = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final JadeMapChrome chrome;
     private final int nextName, distanceId, distanceUnit, turnIcon, gpsWait, gpsContainer,
             minutes, hours, days, totalId, totalUnit, currentName, currentGuide;
@@ -28,7 +30,7 @@ final class AmapMapPreview extends FrameLayout {
     private final int zoomInId, zoomOutId, alternateZoomInId, alternateZoomOutId;
     private final Bitmap placeholder;
     private final ZoomAction widgetZoom;
-    private final Matrix mapTransform = new Matrix();
+    private final RectF destination = new RectF();
     private Bitmap shown;
     private boolean quietFrame, routeFrame;
     private final JadeViewport viewport = new JadeViewport();
@@ -69,15 +71,12 @@ final class AmapMapPreview extends FrameLayout {
         totalUnit = resource(source,"widget_total_distance_unit","id");
         currentName = resource(source,"auto_widget_current_road_name_tv","id");
         currentGuide = resource(source,"daohang_current_road_name","id");
-        map = new ImageView(context);
-        map.setScaleType(ImageView.ScaleType.MATRIX);
-        map.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        addView(map, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        setWillNotDraw(false);
         setBackgroundColor(0xffe6f0e9);
         setContentDescription("高德地图，打开全屏导航");
         setOnClickListener(v -> openMap.run());
 
-        chrome = new JadeMapChrome(context, openMap, this::changeZoom, this::center);
+        chrome = new JadeMapChrome(context, openMap);
         addView(chrome, new LayoutParams(-1,-1));
         setVisibility(GONE);
     }
@@ -86,11 +85,12 @@ final class AmapMapPreview extends FrameLayout {
     void setNight(boolean night) {
         setBackgroundColor(night ? 0xff0c2925 : 0xffe6f0e9);
         // Subtle channel balance, without replacing road or congestion colours.
-        map.setColorFilter(new ColorMatrixColorFilter(night ? new float[]{
+        pixels.setColorFilter(new ColorMatrixColorFilter(night ? new float[]{
                 .91f,.02f,0,0,0,  .02f,1.02f,.06f,0,6,  0,.10f,.86f,0,2,  0,0,0,1,0
         } : new float[]{
                 .95f,.02f,0,0,3,  0,.98f,.02f,0,3,  0,.06f,.91f,0,1,  0,0,0,1,0
         }));
+        invalidate();
         chrome.setNight(night);
     }
 
@@ -140,19 +140,16 @@ final class AmapMapPreview extends FrameLayout {
         if (shown != frame || isQuiet != quietFrame) {
             shown = frame;
             quietFrame = isQuiet;
-            map.setImageBitmap(frame);
-            ((BitmapDrawable)map.getDrawable()).setFilterBitmap(true);
             positionMap(getWidth(), getHeight());
         } else {
-            map.invalidate();
+            invalidate();
         }
         nativeZoomIn = visibleButton(host, zoomInId);
         nativeZoomOut = visibleButton(host, zoomOutId);
         if (nativeZoomIn == null) nativeZoomIn = visibleButton(host, alternateZoomInId);
         if (nativeZoomOut == null) nativeZoomOut = visibleButton(host, alternateZoomOutId);
         chrome.bind(text(host,guiding ? currentGuide : currentName), turn, distance,
-                next, summary, nativeZoomIn != null || widgetZoom != null,
-                nativeZoomOut != null || widgetZoom != null);
+                next, summary);
         setVisibility(VISIBLE);
         return true;
     }
@@ -175,7 +172,6 @@ final class AmapMapPreview extends FrameLayout {
         removeCallbacks(restoreCenter);
         offsetX = offsetY = 0;
         if (shown != null) {
-            map.setImageDrawable(null);
             shown = null;
         }
         nativeZoomIn = nativeZoomOut = null;
@@ -185,7 +181,7 @@ final class AmapMapPreview extends FrameLayout {
     }
 
     void changeZoom(boolean increase) {
-        center();
+        if (offsetX != 0 || offsetY != 0) center();
         View nativeAction = increase ? nativeZoomIn : nativeZoomOut;
         if (nativeAction != null && nativeAction.isShown() && nativeAction.performClick()) return;
         if (widgetZoom != null) widgetZoom.zoom(increase);
@@ -197,17 +193,20 @@ final class AmapMapPreview extends FrameLayout {
     }
 
     private void positionMap(int width, int height) {
-        Drawable image = map.getDrawable();
-        if (image == null || width < 1 || height < 1) return;
+        if (width < 1 || height < 1) return;
         if (shown == null || shown.isRecycled()) return;
         viewport.fit(width,height,shown.getWidth(),shown.getHeight(),routeFrame,offsetX,offsetY);
         offsetX = viewport.panX;
         offsetY = viewport.panY;
-        mapTransform.setScale(viewport.width / Math.max(1,image.getIntrinsicWidth()),
-                viewport.height / Math.max(1,image.getIntrinsicHeight()));
-        mapTransform.postTranslate(viewport.left+offsetX,viewport.top+offsetY);
+        float x = viewport.left + offsetX, y = viewport.top + offsetY;
+        destination.set(x,y,x+viewport.width,y+viewport.height);
         chrome.setMapBounds(viewport);
-        map.setImageMatrix(mapTransform);
+        invalidate();
+    }
+
+    // Draw the provider buffer in place. A new frame never needs an ImageView relayout or a second bitmap.
+    @Override protected void onDraw(Canvas canvas) {
+        if (shown != null && !shown.isRecycled()) canvas.drawBitmap(shown,null,destination,pixels);
     }
 
     private Bitmap frame(ImageView image) {

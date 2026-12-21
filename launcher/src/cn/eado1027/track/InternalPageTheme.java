@@ -61,6 +61,7 @@ final class InternalPageTheme implements SharedPreferences.OnSharedPreferenceCha
             if (dialog == null || !dialog.isShowing()) iterator.remove();
             else if (dialog.getWindow() != null) {
                 styleWindow(dialog.getWindow(), night); recolor(dialog.getWindow().getDecorView(), night);
+                JadeActions.buttons(dialog,night);
             }
         }
     }

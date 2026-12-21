@@ -257,6 +257,9 @@ public final class TrackService extends Service {
         return null;
     }
 
+    // Same process and main looper as the dashboard. No coordinates or additional GPS requests.
+    static final JadeSignal visualMotion = new JadeSignal();
+
     private void onFix(Location fix) {
         if (!running || fix == null || !fix.hasAccuracy()) return;
         String source = fix.getProvider();
@@ -266,6 +269,7 @@ public final class TrackService extends Service {
         long now = SystemClock.elapsedRealtime();
         if (nanos <= lastSeenNanos || elapsed > now + 1_000L || now - elapsed > RECENT_MS) return;
         lastSeenNanos = nanos;
+        if (fix.hasSpeed()) visualMotion.sample(fix.getSpeed(),fix.getAccuracy(),elapsed,now);
         MotionPolicy.Action action = policy.onFix(fix.getLatitude(), fix.getLongitude(), fix.getAccuracy(),
                 fix.hasSpeed() ? fix.getSpeed() : Float.NaN, elapsed);
         if (action == MotionPolicy.Action.IGNORE) return;
@@ -374,6 +378,7 @@ public final class TrackService extends Service {
     }
 
     @Override public void onDestroy() {
+        visualMotion.reset();
         clearTripDisplay();
         running = false;
         if (ignition != null) ignition.stop();

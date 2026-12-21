@@ -42,7 +42,7 @@ public final class MusicRhythmSettingsView extends LinearLayout {
                                 .getDisplayMetrics().widthPixels * .92f)),
                         (int) (activity.getResources().getDisplayMetrics().heightPixels * .86f));
             }
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(content.accent);
+            JadeActions.buttons(dialog,content.appearance.getBoolean("ui-night",false));
         });
         dialog.show();
         return dialog;

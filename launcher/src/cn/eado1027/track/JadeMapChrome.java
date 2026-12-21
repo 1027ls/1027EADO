@@ -12,8 +12,8 @@ import android.widget.FrameLayout;
 
 /** Controls live inside the map view. They cannot outlive the pager or cover a settings sheet. */
 final class JadeMapChrome extends FrameLayout {
-    private static final int BANNER=0, EXPAND=1, TOOLS=2, PLUS=3, MINUS=4, CENTER=5, INFO=6, CREDIT=7;
-    private final Tile[] tiles = new Tile[8];
+    private static final int BANNER=0, EXPAND=1, INFO=2, CREDIT=3;
+    private final Tile[] tiles = new Tile[4];
     private final TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final RectF bounds = new RectF();
     private final Rect previous = new Rect();
@@ -36,7 +36,7 @@ final class JadeMapChrome extends FrameLayout {
         invalidate();
     }
 
-    JadeMapChrome(Context c, Runnable fullMap, AmapMapPreview.ZoomAction zoom, Runnable center) {
+    JadeMapChrome(Context c, Runnable fullMap) {
         super(c);
         open = fullMap;
         setWillNotDraw(false);
@@ -61,12 +61,8 @@ final class JadeMapChrome extends FrameLayout {
             open.run();
         });
         action(EXPAND,"全屏高德",open);
-        action(PLUS,"放大地图",() -> zoom.zoom(true));
-        action(MINUS,"缩小地图",() -> zoom.zoom(false));
-        action(CENTER,"地图归位",center);
         action(INFO,"查看地图",open);
         tiles[CREDIT].setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        tiles[TOOLS].setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         setNight(false);
     }
 
@@ -94,7 +90,7 @@ final class JadeMapChrome extends FrameLayout {
         tiles[INFO].invalidate();
     }
     void bind(String street, Drawable turn, String distance, String next,
-              String summary, boolean plus, boolean minus) {
+              String summary) {
         search = turn == null;
         road = street;
         boolean guiding = turn != null;
@@ -104,8 +100,6 @@ final class JadeMapChrome extends FrameLayout {
         secondary = guiding ? next : "";
         tiles[BANNER].setContentDescription(primary + " " + secondary);
         tiles[BANNER].invalidate();
-        tiles[PLUS].setEnabled(plus);
-        tiles[MINUS].setEnabled(minus);
         info(guiding ? summary : JadeRoute.distinctRoad(road,fallback));
     }
 
@@ -135,21 +129,16 @@ final class JadeMapChrome extends FrameLayout {
         int left=margin, x=w-margin-d;
         int above=Math.max(0,mapBounds.top);
         int below=Math.max(0,h-mapBounds.bottom);
-        int top=h-margin-3*d;
         boolean guide=maneuver != null;
         int headerH=Math.round(d*(guide?1.40f:1.02f));
         int headerY=above>=headerH ? (above-headerH)/2 : Math.max(margin/2,margin-above/2);
         int header=Math.min(x-left-margin,Math.round(side*(guide?.69f:.48f)));
         place(BANNER,left,headerY,header,headerH);
         place(EXPAND,x,headerY+(headerH-d)/2,d,d);
-        place(TOOLS,x,top,d,3*d);
-        place(PLUS,x,top,d,d);
-        place(MINUS,x,top+d,d,d);
-        place(CENTER,x,top+2*d,d,d);
         int creditW=(int)(d*1.65f), creditH=(int)(d*.53f);
         int infoH=(int)(d*.87f);
-        int space=x-left-margin;
-        int infoWidth=guide?space:Math.min(space,Math.max(d*2,(int)(d*(1.12f+.335f*detail.length()))));
+        int space=w-left-margin;
+        int infoWidth=guide?Math.min(space,(int)(d*7.3f)):Math.min(space,Math.max(d*2,(int)(d*(1.12f+.335f*detail.length()))));
         int foot=below>=infoH ? h-(below+infoH)/2 : h-infoH-Math.max(margin/2,margin-below/2);
         place(INFO,left,foot,infoWidth,infoH);
         place(CREDIT,left,(detail.isEmpty()?h-margin:foot-margin/2)-creditH,creditW,creditH);
@@ -180,15 +169,14 @@ final class JadeMapChrome extends FrameLayout {
             int fg=night?0xffdbfff3:0xff003d32;
             int surface=night?0xf315352f:0xfafffffb;
             boolean head=kind==BANNER;
-            boolean key=kind>=PLUS && kind<=CENTER;
             float radius=kind==EXPAND?d*.5f:d*.26f;
-            if (!key || isPressed() || isFocused()) {
+            {
                 int fill=head?0xfa004e3c:kind==CREDIT?0xbb002f28:surface;
                 paint.setColor(isPressed()||isFocused() ? head?0xff09785c:night?0xff266252:0xffc5f3e3 : fill);
                 paint.setStyle(Paint.Style.FILL);
                 bounds.set(0,0,w,h);
                 c.drawRoundRect(bounds,radius,radius,paint);
-                if (!key && kind!=CREDIT) {
+                if (kind!=CREDIT) {
                     stroke(Math.max(1,d*.014f),night||head?0x55cfede0:0x33095542);
                     bounds.inset(1,1);
                     c.drawRoundRect(bounds,radius,radius,paint);
@@ -229,24 +217,12 @@ final class JadeMapChrome extends FrameLayout {
                 label(c,detail,margin,y,w-margin-d*.17f,d*(guide?.4f:.364f),fg,true);
             } else if (kind==CREDIT) {
                 label(c,"高德地图",d*.32f,y,w-d*.58f,d*.53f,Color.WHITE,false);
-            } else if (kind==TOOLS) {
-                stroke(Math.max(1,w*.015f),night?0x42ffffff:0x3900261b);
-                line(c,w*.15f,w,w*.85f,w); line(c,w*.15f,2*w,w*.85f,2*w);
-            } else {
-                stroke(d*.049f,isEnabled()?fg:0x66808080);
-                if (kind==EXPAND) {
-                    for(int i=0;i<4;i++) {
-                        line(c,x-d*.197f,y-d*.197f,x-d*.045f,y-d*.197f);
-                        line(c,x-d*.197f,y-d*.197f,x-d*.197f,y-d*.045f);
-                        c.rotate(90,x,y);
-                    }
-                } else if (kind==CENTER) {
-                    c.drawCircle(x,y,d*.164f,paint);
-                    for(int i=0;i<4;i++) { line(c,x,y-d*.252f,x,y-d*.152f); c.rotate(90,x,y); }
-                    paint.setStyle(Paint.Style.FILL); c.drawCircle(x,y,d*.057f,paint);
-                } else {
-                    line(c,x-d*.21f,y,x+d*.21f,y);
-                    if(kind==PLUS) line(c,x,y-d*.21f,x,y+d*.21f);
+            } else if (kind==EXPAND) {
+                stroke(d*.049f,fg);
+                for(int i=0;i<4;i++) {
+                    line(c,x-d*.197f,y-d*.197f,x-d*.045f,y-d*.197f);
+                    line(c,x-d*.197f,y-d*.197f,x-d*.197f,y-d*.045f);
+                    c.rotate(90,x,y);
                 }
             }
         }

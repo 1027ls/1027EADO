@@ -59,9 +59,7 @@ public final class HomeAmbientDrawable extends Drawable {
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inPreferredConfig = Bitmap.Config.RGB_565;
         options.inDither = true;
-        int sample = 1;
-        while (bounds.outWidth / sample > 2560 || bounds.outHeight / sample > 1920) sample *= 2;
-        options.inSampleSize = sample;
+        options.inSampleSize = JadeSignal.wallpaperSample(bounds.outWidth,bounds.outHeight);
         return decodeSource(context, uri, options);
     }
 

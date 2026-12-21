@@ -70,7 +70,7 @@ public final class AmapHomeWidget extends FrameLayout {
     private Listener listener;
     private boolean listening, released;
     private boolean suppressTouch;
-    private boolean pinchApplied;
+    private boolean pinchApplied, framePending;
     private boolean widgetZoomAvailable;
     private float pinchSpan;
     private float touchX, touchY;
@@ -170,7 +170,7 @@ public final class AmapHomeWidget extends FrameLayout {
             pinchSpan = span >= touchSlop * 2 ? span : 0;
             return;
         }
-        if (span < pinchSpan * .84f || span > pinchSpan * 1.19f) {
+        if (Math.abs(span - pinchSpan) >= Math.max(touchSlop, pinchSpan * .095f)) {
             pinchApplied = true;
             preview.changeZoom(span > pinchSpan);
         }
@@ -233,7 +233,8 @@ public final class AmapHomeWidget extends FrameLayout {
         if (!listening) return;
         listening = false;
         try { host.stopListening(); } catch (RuntimeException ignored) { }
-        main.removeCallbacks(refreshMap);
+        removeCallbacks(refreshMap);
+        framePending = false;
         updateMap();
     }
     public void refresh() {
@@ -448,11 +449,12 @@ public final class AmapHomeWidget extends FrameLayout {
         } catch (RuntimeException ignored) { }
     }
     private void queueMapUpdate() {
-        if (released) return;
-        main.removeCallbacks(refreshMap);
-        main.post(refreshMap);
+        if (released || !listening || framePending) return;
+        framePending = true;
+        postOnAnimation(refreshMap);
     }
     private void updateMap() {
+        framePending = false;
         boolean covered = false;
         if (widgetView != null && preview != null && listening) {
             try { covered = preview.update(widgetView); }
@@ -469,7 +471,8 @@ public final class AmapHomeWidget extends FrameLayout {
         }
     }
     private void clearWidget() {
-        main.removeCallbacks(refreshMap);
+        removeCallbacks(refreshMap);
+        framePending = false;
         if (preview != null) preview.clear();
         preview = null;
         widgetZoomAvailable = false;

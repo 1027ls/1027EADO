@@ -207,7 +207,7 @@ public final class VehiclePageLauncher {
                 window.setLayout(Math.min(dp(activity, 510), (int)(activity.getResources().getDisplayMetrics().widthPixels * .9f)),
                         (int)(activity.getResources().getDisplayMetrics().heightPixels * .82f));
             }
-            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(CockpitTheme.accent(night));
+            JadeActions.buttons(dialog,night);
         });
         dialog.show();
     }
