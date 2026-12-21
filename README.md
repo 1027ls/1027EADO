@@ -4,6 +4,17 @@
 
 **[车机桌面功能与设置](launcher/README.md)** · [Android 助手](android-phone/README.md) · [iPhone 助手](ios/README.md) · [下载三端最新源码 ZIP](https://github.com/1027ls/1027EADO/archive/refs/heads/main.zip)
 
+## 安卓公开版下载
+
+| 安装设备 | APK 直接下载 | 文件大小 |
+| --- | --- | --- |
+| 2023 款逸动 PLUS 安卓车机 | [车机桌面 2.5.89](https://github.com/1027ls/1027EADO/releases/download/android-2.5.89-1.5.10/1027EADO-Launcher-2.5.89.apk) | 8.58 MB |
+| Android 8.0 及以上手机 | [安卓助手 1.5.10](https://github.com/1027ls/1027EADO/releases/download/android-2.5.89-1.5.10/1027EADO-Phone-1.5.10.apk) | 2.11 MB |
+
+[发布说明与 SHA-256 校验值](https://github.com/1027ls/1027EADO/releases/tag/android-2.5.89-1.5.10) · 公开版未内置个人登录信息或车辆云服务凭据，云端登录、远程控车和倒挡远程闪灯不可用。车机与手机可通过热点配对、同步轨迹。
+
+公开版使用独立签名，无法直接覆盖签名不同的已装版本。请先备份本地轨迹，避免卸载时丢失数据。请在安全停车后安装车机桌面。
+
 ## 车机桌面实屏与模拟
 
 ![青瓷绿主页面全景，左侧快捷栏、车模、空调状态和音乐，右侧为示意路线](docs/screenshots/home.png)
@@ -43,7 +54,7 @@
 
 第一次使用可先看 [主页面怎么用](launcher/README.md#主页面怎么用)、[常用设置](launcher/README.md#常用设置) 和 [轨迹记录与手机同步](launcher/README.md#轨迹记录与手机同步)。
 
-## 下载与使用
+## 源码下载与使用
 
 欢迎下载本仓库公开的源码，在自己的设备上学习、编译和测试。也可以在 GitHub 项目主页选择 **Code → Download ZIP**。下载内容包括三个工程、测试和构建脚本。ZIP 解压后需要自行构建，里面没有可直接安装的 APK 或 IPA。
 
