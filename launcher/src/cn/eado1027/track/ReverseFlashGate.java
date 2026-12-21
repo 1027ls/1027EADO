@@ -3,7 +3,8 @@ package cn.eado1027.track;
 /** One confirmed action may reserve one write. There is deliberately no retry queue. */
 final class ReverseFlashGate {
     interface Condition { boolean valid(); }
-    private static final long COOLDOWN_MS = 30_000L;
+    static final int COOLDOWN_SECONDS = 5;
+    private static final long COOLDOWN_MS = COOLDOWN_SECONDS * 1000L;
     private long epoch, lastWrite = -1;
     private Ticket live;
 

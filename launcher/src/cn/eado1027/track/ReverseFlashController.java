@@ -319,7 +319,8 @@ final class ReverseFlashController {
                 stage = "gate";
                 ticket = gate.begin(SystemClock.elapsedRealtime(), state.enabled,
                         () -> generation == id && start.equals(activeNetwork()) && guard.valid());
-                if (ticket == null) throw new ReverseFlashApi.Failure("状态已变或距上次闪灯不足 30 秒，已跳过");
+                if (ticket == null) throw new ReverseFlashApi.Failure("状态已变或距上次请求不足 "
+                        + ReverseFlashGate.COOLDOWN_SECONDS + " 秒，已跳过");
                 stage = "local_grant";
                 JSONObject s = read();
                 if (!new State(s, true, false, false, "").enabled) throw new ReverseFlashApi.Cancelled();

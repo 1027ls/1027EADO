@@ -43,10 +43,14 @@ public final class ReverseFlashGateTest {
         check(attempts.get() == 1 && next.attempted() && !next.valid(), "one final write");
         next.finish();
         gate.revoke();
-        check(gate.waitSeconds(90) == 30 && gate.waitSeconds(30089) == 1
-                && gate.waitSeconds(30090) == 0, "visible cooldown matches actual gate");
-        check(gate.begin(30089, true, () -> true) == null, "unknown result cannot be replayed");
-        check(gate.begin(30090, true, () -> true) != null, "eligible after cooldown");
+        check(gate.waitSeconds(90) == 5 && gate.waitSeconds(1090) == 4
+                && gate.waitSeconds(5089) == 1 && gate.waitSeconds(5090) == 0,
+                "visible cooldown matches actual gate");
+        check(gate.begin(5089, true, () -> true) == null, "blocked 4999 ms after write");
+        ReverseFlashGate.Ticket eligible = gate.begin(5090, true, () -> true);
+        check(eligible != null && eligible.reserve(5090), "new request exactly 5000 ms after write");
+        eligible.finish();
+        check(gate.waitSeconds(5090) == 5, "another write restarts cooldown");
 
         RearAssist.Trigger trigger = new RearAssist.Trigger();
         RearAssist.Shift shift = trigger.accept(130, input("Current_Gear:R"));
@@ -61,6 +65,18 @@ public final class ReverseFlashGateTest {
         ReverseFlashGate.Ticket rapid = switchGate.begin(160, true, () -> trigger.valid(238, live));
         trigger.accept(210, input("Current_Gear:D"));
         check(rapid != null && rapid.reserve(238) && !rapid.reserve(239), "a quick shift requests one short flash");
+        rapid.finish();
+        RearAssist.Shift early = trigger.accept(4000, input("Current_Gear:R"));
+        check(early != null && switchGate.begin(4000, true, () -> trigger.valid(4000, early)) == null,
+                "new R within five seconds is skipped");
+        check(trigger.accept(5300, input("Current_Gear:R")) == null, "no catch-up on R heartbeat");
+        trigger.accept(5800, input("Current_Gear:D"));
+        trigger.accept(9600, input("Current_Gear:UNAVAILABLE"));
+        RearAssist.Shift later = trigger.accept(10100, input("Current_Gear:R"));
+        ReverseFlashGate.Ticket again = switchGate.begin(10100, true, () -> trigger.valid(10100, later));
+        check(again != null && again.reserve(10100), "fresh R after D in the old 30-second window");
+        again.finish();
+        check(trigger.accept(22100, input("Current_Gear:R")) == null, "held R never repeats");
         System.out.println("ReverseFlashGateTest: gate, revocation, concurrency and shift checks passed");
     }
 
