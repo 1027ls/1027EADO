@@ -22,7 +22,10 @@ final class JadePanel extends FrameLayout {
             R.drawable.card_clock_background, R.drawable.card_music_background};
     private final Activity activity;
     private final AnalogClockView analog;
-    private final View timeSwitch, trip, backdropAction;
+    private final View timeSwitch, trip, backdropAction, plateAction;
+    private final Paint plateInk = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
+    private final RectF plateBounds = new RectF();
+    private String plate = "";
     private final MusicRhythmView rhythm;
     private final View ribbon;
     private final TextPaint ink = new TextPaint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
@@ -40,7 +43,7 @@ final class JadePanel extends FrameLayout {
     private boolean released;
 
     JadePanel(Activity context, MusicRhythmView beat, DockRibbonDrawable band, Runnable trips,
-              Runnable wallpaper, Runnable userAction) {
+              Runnable wallpaper, Runnable userAction, Runnable editPlate) {
         super(context);
         activity = context;
         setWillNotDraw(false);
@@ -69,6 +72,10 @@ final class JadePanel extends FrameLayout {
         backdropAction.setContentDescription("长按更换背景");
         backdropAction.setOnLongClickListener(v -> { wallpaper.run(); return true; });
         addView(backdropAction);
+        plateInk.setTypeface(Typeface.DEFAULT_BOLD);
+        plateInk.setTextAlign(Paint.Align.CENTER);
+        plateAction = target("设置车模车牌", editPlate);
+        reloadPlate();
         loadSavedWallpaper();
         setDate(new Date());
     }
@@ -124,6 +131,38 @@ final class JadePanel extends FrameLayout {
         invalidate();
     }
 
+    void reloadPlate() {
+        String value = LauncherPreferences.prefs(activity).getString(JadePlate.PREF, "");
+        plate = JadePlate.valid(value) ? JadePlate.format(value) : "";
+        invalidate();
+    }
+
+    private void paintPlate(Canvas c) {
+        if (plate.isEmpty()) return;
+        int save = c.save();
+        c.concat(sceneScale);
+        c.scale(art.getWidth()/1333f, art.getHeight()/1180f);
+        c.translate(222,530);
+        c.skew(-.135f,.018f);
+        boolean green = plate.length() == 9;
+        int textColor = green ? 0xff12241b : Color.WHITE;
+        plateInk.setStyle(Paint.Style.FILL);
+        plateInk.setColor(green ? 0xff89e59b : 0xff0745ac);
+        plateBounds.set(0,0,128,45);
+        c.drawRoundRect(plateBounds,4,4,plateInk);
+        plateInk.setColor(textColor);
+        plateInk.setStyle(Paint.Style.STROKE);
+        plateInk.setStrokeWidth(1.3f);
+        plateBounds.inset(2,2);
+        c.drawRoundRect(plateBounds,3,3,plateInk);
+        plateInk.setStyle(Paint.Style.FILL);
+        plateInk.setTextSize(27);
+        plateInk.setTextScaleX(1);
+        plateInk.setTextScaleX(116f/plateInk.measureText(plate));
+        c.drawText(plate,64,22-(plateInk.ascent()+plateInk.descent())*.5f,plateInk);
+        c.restoreToCount(save);
+    }
+
     int backdrop() { return index; }
 
     void applyNight(boolean value) { night = value; analog.applyNight(value); invalidate(); }
@@ -138,6 +177,11 @@ final class JadePanel extends FrameLayout {
         box(analog,.045f,.016f,.42f,.278f);
         box(timeSwitch,0,0,.51f,.31f);
         box(backdropAction,0,.31f,1,.54f);
+        if (!custom && index == 0 && art != null) {
+            dst.set(art.getWidth()*.12f,art.getHeight()*.403f,art.getWidth()*.303f,art.getHeight()*.55f);
+            sceneScale.mapRect(dst);
+            plateAction.layout(Math.round(dst.left),Math.round(dst.top),Math.round(dst.right),Math.round(dst.bottom));
+        } else plateAction.layout(0,0,0,0);
         box(trip,0,.85f,1,.15f);
         box(rhythm,.65f,.86f,.31f,.12f);
         box(ribbon,.025f,.991f,.95f,.009f);
@@ -147,6 +191,7 @@ final class JadePanel extends FrameLayout {
     private final Matrix sceneScale = new Matrix();
     private void fitScene(float w, float h) {
         scene = null;
+        requestLayout();
         if (art == null || w <= 0 || h <= 0) return;
         boolean studio = !custom && index == 0;
         float ratio = studio ? Math.min(w/art.getWidth(), h*.595f/(art.getHeight()*.39f))
@@ -189,6 +234,7 @@ final class JadePanel extends FrameLayout {
             c.drawRect(0,0,w,h,ink);
             ink.setShader(null);
         }
+        if (studio && scene != null) paintPlate(c);
         if (lightText) {
             c.drawColor(night ? 0x6700211d : 0x38001916);
             ink.setShader(shade);

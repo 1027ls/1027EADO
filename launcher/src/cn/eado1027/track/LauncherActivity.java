@@ -457,7 +457,7 @@ public final class LauncherActivity extends Activity {
         homeRhythm = new MusicRhythmView(this);
         homeRhythm.setAmplitudeScale(1.35f);
         dockRibbon = new DockRibbonDrawable(this, night);
-        clockPanel = new JadePanel(this, homeRhythm, dockRibbon, this::openTrips, this::chooseJadeBackground, this::userAction);
+        clockPanel = new JadePanel(this, homeRhythm, dockRibbon, this::openTrips, this::chooseJadeBackground, this::userAction, this::editPlate);
         themeBindings.add(() -> {
             clockPanel.applyNight(night);
             homeRhythm.applyNight(night);
@@ -918,6 +918,7 @@ public final class LauncherActivity extends Activity {
             case APPEARANCE:
                 addSetting(box, "白天与黑夜模式", this::showThemeSettings);
                 addSetting(box, "主页面主题与背景", this::chooseJadeBackground);
+                addSetting(box, "车模车牌", this::editPlate);
                 addSettingsSwitch(box, "主页背景变色", "home-color-motion-enabled", true, this::updateHomeAmbient);
                 addSettingsSwitch(box, "底栏彩带", "dock-ribbon-enabled", true, this::updateDockSelection);
                 addSetting(box, "编辑组件布局", this::startLayout);
@@ -1384,6 +1385,70 @@ public final class LauncherActivity extends Activity {
         item.setOnClickListener(v -> action.run());
         return item;
     }
+    private void editPlate() {
+        userAction();
+        String saved = LauncherPreferences.prefs(this).getString(JadePlate.PREF, "");
+        StringBuilder draft = new StringBuilder(JadePlate.valid(saved) ? saved : "");
+        LinearLayout pad = column(), actions = row();
+        TextView sample = text("",19,WHITE);
+        sample.setGravity(Gravity.CENTER);
+        sample.setSingleLine();
+        TextView[] keys = new TextView[36];
+        Runnable refresh = () -> {
+            int n = draft.length();
+            sample.setText(n == 0 ? "选择省份" : JadePlate.format(draft.toString()));
+            String labels = n == 0 ? JadePlate.REGIONS : JadePlate.KEYS;
+            for (int i = 0; i < keys.length; i++) {
+                TextView key = keys[i];
+                key.setVisibility(i < labels.length() ? View.VISIBLE : View.INVISIBLE);
+                if (i >= labels.length()) continue;
+                key.setText(String.valueOf(labels.charAt(i)));
+                key.setEnabled(JadePlate.accepts(n, labels.charAt(i)));
+                key.setAlpha(key.isEnabled() ? 1f : .32f);
+            }
+        };
+        actions.addView(sample, new LinearLayout.LayoutParams(0,-1,1));
+        actions.addView(editAction("退格", () -> {
+            if (draft.length()>0) draft.deleteCharAt(draft.length()-1);
+            refresh.run();
+        }), new LinearLayout.LayoutParams(dp(65),-1));
+        actions.addView(editAction("清空", () -> {
+            draft.setLength(0);
+            refresh.run();
+        }), new LinearLayout.LayoutParams(dp(65),-1));
+        pad.addView(actions,new LinearLayout.LayoutParams(-1,0,1.15f));
+        for (int i=0; i<4; i++) {
+            LinearLayout line = row();
+            for (int j=0; j<9; j++) {
+                int pos = i*9+j;
+                TextView key = editAction("", () -> {
+                    char ch = keys[pos].getText().charAt(0);
+                    if (JadePlate.accepts(draft.length(),ch)) draft.append(ch);
+                    refresh.run();
+                });
+                key.setTextSize(cockpitTextSize(16));
+                keys[pos] = key;
+                line.addView(key,new LinearLayout.LayoutParams(0,-1,1));
+            }
+            pad.addView(line,new LinearLayout.LayoutParams(-1,0,1));
+        }
+        refresh.run();
+        int height = Math.min(dp(270),getResources().getDisplayMetrics().heightPixels-dp(96));
+        showSheet("车模车牌",pad,height,null, () -> {
+            String value = draft.toString();
+            if (!value.isEmpty() && !JadePlate.valid(value)) {
+                toast("请输入 7 位或 8 位车牌，或清空恢复默认");
+                return false;
+            }
+            SharedPreferences.Editor prefs = LauncherPreferences.prefs(this).edit();
+            if (value.isEmpty()) prefs.remove(JadePlate.PREF);
+            else prefs.putString(JadePlate.PREF,value);
+            prefs.apply();
+            clockPanel.reloadPlate();
+            return true;
+        });
+    }
+
     private void chooseJadeBackground() {
         showChoices("主页面主题与背景", new String[]{"青瓷车影", "日照金峰", "云雾青岚", "暗夜金浪", "选择本地图片"},
                 i -> { if (i == 4) chooseJadeWallpaper(); else { clockPanel.selectBackdrop(i); refreshThemeBindings(); } });
@@ -1432,6 +1497,10 @@ public final class LauncherActivity extends Activity {
         return showSheet(title, body, height, null);
     }
     private AlertDialog showSheet(String title, View body, int height, Runnable backAction) {
+        return showSheet(title,body,height,backAction,null);
+    }
+    private interface SaveAction { boolean save(); }
+    private AlertDialog showSheet(String title, View body, int height, Runnable backAction, SaveAction save) {
         LinearLayout surface = column(); surface.setPadding(dp(20), dp(12), dp(20), dp(16));
         themeBindings.add(() -> surface.setBackground(CockpitTheme.dialog(this, night, 23)));
         LinearLayout heading = row();
@@ -1447,7 +1516,9 @@ public final class LauncherActivity extends Activity {
         }
         TextView label = text(title, 18, WHITE); label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         heading.addView(label, new LinearLayout.LayoutParams(0, -1, 1));
-        TextView done = editAction("完成", () -> { if (holder[0] != null) holder[0].dismiss(); });
+        TextView done = editAction(save == null ? "完成" : "保存", () -> {
+            if (holder[0] != null && (save == null || save.save())) holder[0].dismiss();
+        });
         themeBindings.add(() -> done.setTextColor(CYAN)); heading.addView(done, new LinearLayout.LayoutParams(dp(54), -1));
         surface.addView(heading, new LinearLayout.LayoutParams(-1, dp(44)));
         surface.addView(body, new LinearLayout.LayoutParams(-1, Math.max(dp(70), height)));

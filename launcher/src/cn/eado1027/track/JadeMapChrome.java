@@ -26,6 +26,15 @@ final class JadeMapChrome extends FrameLayout {
     private boolean night;
     private Shader edge;
     private float seam;
+    private final Rect mapBounds = new Rect();
+    void setMapBounds(JadeViewport v) {
+        int l = Math.round(v.left), t = Math.round(v.top);
+        int r = Math.round(v.left+v.width), b = Math.round(v.top+v.height);
+        if (mapBounds.left == l && mapBounds.top == t && mapBounds.right == r && mapBounds.bottom == b) return;
+        mapBounds.set(l,t,r,b);
+        requestLayout();
+        invalidate();
+    }
 
     JadeMapChrome(Context c, Runnable fullMap, AmapMapPreview.ZoomAction zoom, Runnable center) {
         super(c);
@@ -103,7 +112,7 @@ final class JadeMapChrome extends FrameLayout {
     @Override protected void onSizeChanged(int w,int h,int oldW,int oldH) { gradient(w,h); }
     private void gradient(int w,int h) {
         if (w < 1 || h < 1) return;
-        seam=Math.min(w*.13f,h*.17f);
+        seam=Math.min(w*.048f,h*.064f);
         edge=new LinearGradient(0,0,seam,0,night ?
                 new int[]{0xd211342e,0x65173830,0x00173830} : new int[]{0xe0f1f2e9,0x72eff4e9,0x00eff4e9},
                 new float[]{0,.45f,1},Shader.TileMode.CLAMP);
@@ -123,12 +132,16 @@ final class JadeMapChrome extends FrameLayout {
     @Override protected void onLayout(boolean changed,int l,int t,int r,int b) {
         int w=r-l, h=b-t, side=Math.min(w,h);
         int margin=Math.round(side*.037f), d=Math.max(1,Math.round(side*.115f));
-        int left=Math.round(w*.065f), x=w-margin-d;
+        int left=margin, x=w-margin-d;
+        int above=Math.max(0,mapBounds.top);
+        int below=Math.max(0,h-mapBounds.bottom);
         int top=h-margin-3*d;
         boolean guide=maneuver != null;
-        int header=Math.min(x-left-margin,Math.round(side*(guide?.715f:.48f)));
-        place(BANNER,left,margin,header,Math.round(d*(guide?1.53f:1.02f)));
-        place(EXPAND,x,margin,d,d);
+        int headerH=Math.round(d*(guide?1.40f:1.02f));
+        int headerY=above>=headerH ? (above-headerH)/2 : Math.max(margin/2,margin-above/2);
+        int header=Math.min(x-left-margin,Math.round(side*(guide?.69f:.48f)));
+        place(BANNER,left,headerY,header,headerH);
+        place(EXPAND,x,headerY+(headerH-d)/2,d,d);
         place(TOOLS,x,top,d,3*d);
         place(PLUS,x,top,d,d);
         place(MINUS,x,top+d,d,d);
@@ -137,8 +150,9 @@ final class JadeMapChrome extends FrameLayout {
         int infoH=(int)(d*.87f);
         int space=x-left-margin;
         int infoWidth=guide?space:Math.min(space,Math.max(d*2,(int)(d*(1.12f+.335f*detail.length()))));
-        place(INFO,left,h-margin-infoH,infoWidth,infoH);
-        place(CREDIT,left,h-margin-creditH-(detail.isEmpty()?0:infoH+margin/2),creditW,creditH);
+        int foot=below>=infoH ? h-(below+infoH)/2 : h-infoH-Math.max(margin/2,margin-below/2);
+        place(INFO,left,foot,infoWidth,infoH);
+        place(CREDIT,left,(detail.isEmpty()?h-margin:foot-margin/2)-creditH,creditW,creditH);
     }
 
     private void line(Canvas c,float a,float b,float x,float y) { c.drawLine(a,b,x,y,paint); }

@@ -31,6 +31,7 @@ final class AmapMapPreview extends FrameLayout {
     private final Matrix mapTransform = new Matrix();
     private Bitmap shown;
     private boolean quietFrame, routeFrame;
+    private final JadeViewport viewport = new JadeViewport();
     private View nativeZoomIn, nativeZoomOut;
 
     static AmapMapPreview create(Context context, Runnable openMap, ZoomAction widgetZoom) {
@@ -72,7 +73,7 @@ final class AmapMapPreview extends FrameLayout {
         map.setScaleType(ImageView.ScaleType.MATRIX);
         map.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         addView(map, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-        setBackgroundColor(0xff253744);
+        setBackgroundColor(0xffe6f0e9);
         setContentDescription("高德地图，打开全屏导航");
         setOnClickListener(v -> openMap.run());
 
@@ -83,6 +84,7 @@ final class AmapMapPreview extends FrameLayout {
 
     void setLocation(String place) { chrome.setLocation(place); }
     void setNight(boolean night) {
+        setBackgroundColor(night ? 0xff0c2925 : 0xffe6f0e9);
         // Subtle channel balance, without replacing road or congestion colours.
         map.setColorFilter(new ColorMatrixColorFilter(night ? new float[]{
                 .91f,.02f,0,0,0,  .02f,1.02f,.06f,0,6,  0,.10f,.86f,0,2,  0,0,0,1,0
@@ -131,6 +133,7 @@ final class AmapMapPreview extends FrameLayout {
             offsetX = offsetY = 0;
         }
         if (routeFrame != guiding) {
+            shown = null;
             routeFrame = guiding;
             offsetX = offsetY = 0;
         }
@@ -138,6 +141,7 @@ final class AmapMapPreview extends FrameLayout {
             shown = frame;
             quietFrame = isQuiet;
             map.setImageBitmap(frame);
+            ((BitmapDrawable)map.getDrawable()).setFilterBitmap(true);
             positionMap(getWidth(), getHeight());
         } else {
             map.invalidate();
@@ -195,18 +199,14 @@ final class AmapMapPreview extends FrameLayout {
     private void positionMap(int width, int height) {
         Drawable image = map.getDrawable();
         if (image == null || width < 1 || height < 1) return;
-        float imageWidth = Math.max(1, image.getIntrinsicWidth());
-        float imageHeight = Math.max(1, image.getIntrinsicHeight());
-        float scale = Math.max(width / imageWidth, height / imageHeight);
-        float drawnHeight = imageHeight * scale;
-        // Favor the lower part of the idle map slightly, where the vehicle position
-        // is generally drawn. A strong crop cuts off the position at other zoom levels.
-        float y = (height - drawnHeight) * (quietFrame ? .57f : .5f);
-        mapTransform.setScale(scale, scale);
-        float x = (width - imageWidth * scale) / 2f;
-        offsetX = Math.max(x,Math.min(-x,offsetX));
-        offsetY = Math.max(height - drawnHeight - y,Math.min(-y,offsetY));
-        mapTransform.postTranslate(x + offsetX, y + offsetY);
+        if (shown == null || shown.isRecycled()) return;
+        viewport.fit(width,height,shown.getWidth(),shown.getHeight(),routeFrame,offsetX,offsetY);
+        offsetX = viewport.panX;
+        offsetY = viewport.panY;
+        mapTransform.setScale(viewport.width / Math.max(1,image.getIntrinsicWidth()),
+                viewport.height / Math.max(1,image.getIntrinsicHeight()));
+        mapTransform.postTranslate(viewport.left+offsetX,viewport.top+offsetY);
+        chrome.setMapBounds(viewport);
         map.setImageMatrix(mapTransform);
     }
 
