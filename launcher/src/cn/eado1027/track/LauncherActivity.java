@@ -111,7 +111,7 @@ public final class LauncherActivity extends Activity {
             if (eventVoiceEnabled()) {
                 android.util.Log.i("EadoCarEventVoice", "Dispatch event=" + event.key);
                 CarEventVoice.speak(LauncherActivity.this, event, state, text -> {
-                    if (eventVoiceEnabled()) showEventSpeechPrompt(text);
+                    if (eventVoiceEnabled()) showEventSpeechPrompt(event, text);
                 }, vehicleVoiceDucking);
             } else {
                 android.util.Log.i("EadoCarEventVoice", "Skipped event=" + event.key + " reason=voice_disabled");
@@ -536,7 +536,7 @@ public final class LauncherActivity extends Activity {
         }
         desktopStage = stage;
         root.addView(desktopStage, new FrameLayout.LayoutParams(-1, -1));
-        eventFlash = new CarEventFlashView(this, DesktopFullscreen.hasVehicleBar());
+        eventFlash = new CarEventFlashView(this);
         root.addView(eventFlash, new FrameLayout.LayoutParams(-1, -1));
         if (floatingMapRequired) {
             floatingMap = new AmapFloatingMap(this, floatingMapBounds, this::onNavigationReady);
@@ -1072,14 +1072,15 @@ public final class LauncherActivity extends Activity {
     private void playPendingEventVoicePreview() {
         if (!pendingEventVoicePreview || !resumed || !hasWindowFocus()) return;
         pendingEventVoicePreview = false;
-        CarEventVoice.speak(this, Events.get("engine_start"), null, this::showEventSpeechPrompt, vehicleVoiceDucking);
+        Events.Event event = Events.get("engine_start");
+        CarEventVoice.speak(this, event, null, text -> showEventSpeechPrompt(event, text), vehicleVoiceDucking);
     }
 
-    private void showEventSpeechPrompt(String text) {
+    private void showEventSpeechPrompt(Events.Event event, String text) {
         // A factory reversing image may leave the launcher focused under the camera.
         if (!resumed || !hasWindowFocus() || eventFlash == null || carEngine.cameraOverlayBlocked()) return;
         boolean aboveFloatingMap = floatingMap != null && pager != null && !pager.isPlayerVisible();
-        eventFlash.show(text, night, aboveFloatingMap);
+        eventFlash.show(event, text, night, aboveFloatingMap);
     }
 
     private void showSettingsSheet(String title, LinearLayout body, Runnable backAction) {
