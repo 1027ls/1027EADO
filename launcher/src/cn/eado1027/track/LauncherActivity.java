@@ -66,7 +66,7 @@ public final class LauncherActivity extends Activity {
         updateFloatingMap();
     };
     private FrameLayout mapPanel;
-    private static final String AMAP_FLOAT_ENABLED = "amap-home-floating-enabled";
+    private static final String NATIVE_MAP_PANEL = "amap-native-panel";
     private ExternalMusicController music;
     private NavigationAudioDucking navigationAudio;
     private MusicRhythmController rhythm;
@@ -559,9 +559,9 @@ public final class LauncherActivity extends Activity {
     }
 
     private boolean floatingMapEnabled() {
-        SharedPreferences p = LauncherPreferences.prefs(this);
-        if (p.contains("jade-map-native-window")) return p.getBoolean("jade-map-native-window",false);
-        return !AmapHomeWidget.hasJadeMap(this) && p.getBoolean(AMAP_FLOAT_ENABLED,true);
+        // A previously bound widget is retained for fallback, not a choice of renderer.
+        // Start on Amap's own panel after upgrade; remember subsequent explicit switches.
+        return LauncherPreferences.prefs(this).getBoolean(NATIVE_MAP_PANEL, true);
     }
 
     private boolean supportsMountedAmapOverlay() {
@@ -933,8 +933,8 @@ public final class LauncherActivity extends Activity {
                 });
                 if (supportsMountedAmapOverlay()) {
                     boolean enabled = floatingMapEnabled();
-                    addSetting(box, enabled ? "使用青瓷地图 · 高德小组件" : "使用高德原生悬浮地图", () -> {
-                        LauncherPreferences.prefs(this).edit().putBoolean("jade-map-native-window", !enabled).apply();
+                    addSetting(box, enabled ? "使用青瓷地图 · 高德小组件" : "使用高德原生地图", () -> {
+                        LauncherPreferences.prefs(this).edit().putBoolean(NATIVE_MAP_PANEL, !enabled).apply();
                         recreate();
                     });
                 } else {

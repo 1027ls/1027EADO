@@ -95,15 +95,6 @@ public final class AmapHomeWidget extends FrameLayout {
         } catch (PackageManager.NameNotFoundException | RuntimeException unavailable) { return false; }
     }
 
-    static boolean hasJadeMap(Context context) {
-        try {
-            int id=context.getSharedPreferences(PREFS,Context.MODE_PRIVATE).getInt(ID,AppWidgetManager.INVALID_APPWIDGET_ID);
-            if (id == AppWidgetManager.INVALID_APPWIDGET_ID) return false;
-            AppWidgetProviderInfo info = AppWidgetManager.getInstance(context).getAppWidgetInfo(id);
-            return info != null && PROVIDER.equals(info.provider);
-        } catch (RuntimeException unavailable) { return false; }
-    }
-
     static boolean hasApprovedCarWidget(Context context) {
         if (!AMAP_PACKAGE.equals(LauncherPreferences.mapPackage(context)) || !carProviderAvailable(context)) return false;
         try {
