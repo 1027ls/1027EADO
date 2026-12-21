@@ -16,7 +16,7 @@ final class ReverseFlashController {
     private interface Work { String run(JSONObject session) throws Exception; }
 
     static final class State {
-        final boolean ready, busy, signedIn, authorized, enabled, needsClear;
+        final boolean ready, busy, signedIn, authorized, enabled, needsClear, servicePaused;
         final String account, message;
         final String[] vehicles;
         final int selected;
@@ -25,7 +25,7 @@ final class ReverseFlashController {
             this.ready = ready;
             this.busy = busy;
             this.needsClear = needsClear;
-            this.message = message;
+
             signedIn = s != null && !s.optString("token", "").isEmpty();
             account = signedIn ? s.optString("account", "") : "";
             JSONArray cars = signedIn ? s.optJSONArray("cars") : null;
@@ -41,6 +41,10 @@ final class ReverseFlashController {
             selected = match < 0 && vehicles.length == 1 ? 0 : match;
             authorized = ReverseFlashGate.hasGrant(signedIn, match, signedIn ? s.optString("pin", "") : "");
             enabled = authorized && !s.optBoolean("paused", false);
+            servicePaused = authorized && !enabled && s.has("pauseCode");
+            this.message = servicePaused && (message == null || message.isEmpty())
+                    ? "上次服务拒绝（" + s.optInt("pauseCode") + "），核对后可重新打开开关"
+                    : message;
         }
 
         private State(State prev, String note, boolean working) {
@@ -54,6 +58,7 @@ final class ReverseFlashController {
             signedIn = prev.signedIn;
             authorized = prev.authorized;
             enabled = active;
+            servicePaused = prev.servicePaused;
             account = prev.account;
             vehicles = prev.vehicles;
             selected = prev.selected;
@@ -126,8 +131,8 @@ final class ReverseFlashController {
             try {
                 String message = work.run(read());
                 restore(id, message);
-            } catch (ReverseFlashApi.Expired expired) {
-                clear(id, expired.getMessage());
+            } catch (ReverseFlashApi.LoginRequired invalid) {
+                clear(id, invalid.getMessage());
             } catch (ReverseFlashApi.Failure e) {
                 restore(id, e.getMessage());
             } catch (Exception e) {
@@ -174,12 +179,17 @@ final class ReverseFlashController {
         }
     }
 
+    private static void clearPause(JSONObject s) {
+        s.remove("paused");
+        s.remove("pauseCode");
+    }
+
     private String loadVehicles(JSONObject s) throws Exception {
         JSONArray cars = readCars(s);
         s.put("cars", cars);
         s.remove("car");
         s.remove("pin");
-        s.remove("paused");
+        clearPause(s);
         vault().write(s.toString());
         return cars.length() == 0 ? "当前账号没有绑定车辆" : "";
     }
@@ -203,7 +213,8 @@ final class ReverseFlashController {
                 vault().write(s.toString());
                 return "车辆绑定已变化，请重新确认";
             }
-            s.put("car", choice).put("pin", pin).remove("paused");
+            s.put("car", choice).put("pin", pin);
+            clearPause(s);
             vault().write(s.toString());
             return "已开启，首次请求时由车辆服务校验控车码";
         });
@@ -219,12 +230,15 @@ final class ReverseFlashController {
             for (int i = 0; i < cars.length(); i++) {
                 if (choice.equals(cars.getJSONObject(i).getString("id"))) stillBound = true;
             }
+            ReverseSessionPolicy.Binding binding = ReverseSessionPolicy.binding(choice, cars.length(), stillBound);
+            if (binding == ReverseSessionPolicy.Binding.INCOMPLETE)
+                return "暂未查到绑定车辆，联动保持关闭，已保留授权。请联网后重新打开开关";
             s.put("cars", cars);
-            if (!stillBound || choice.isEmpty()) {
+            if (binding == ReverseSessionPolicy.Binding.CHANGED) {
                 s.remove("car");
                 s.remove("pin");
             }
-            s.remove("paused");
+            clearPause(s);
             vault().write(s.toString());
             return stillBound ? "联动已恢复" : "车辆绑定已变化，原授权已清除";
         });
@@ -235,13 +249,16 @@ final class ReverseFlashController {
         gate.revoke();
         long id = ++generation;
         state = new State(state, "正在关闭联动", true, false);
-        worker.execute(() -> pauseAndKeepGrant(id, "已关闭，重新开启无需重输控车码"));
+        worker.execute(() -> pauseAndKeepGrant(id, "已关闭，重新开启无需重输控车码", null));
     }
 
-    private void pauseAndKeepGrant(long id, String note) {
+    private void pauseAndKeepGrant(long id, String note, Integer serviceCode) {
+        if (generation != id) return;
         try {
             JSONObject s = read();
             s.put("paused", true);
+            if (serviceCode == null) s.remove("pauseCode");
+            else s.put("pauseCode", serviceCode);
             vault().write(s.toString());
             restore(id, note);
         } catch (Exception e) {
@@ -253,7 +270,7 @@ final class ReverseFlashController {
         try {
             JSONObject s = read();
             s.remove("pin");
-            s.remove("paused");
+            clearPause(s);
             vault().write(s.toString());
             restore(id, note);
         } catch (Exception e) {
@@ -291,6 +308,31 @@ final class ReverseFlashController {
         return null;
     }
 
+    private String recoverSession(long id, boolean renewed, Network original) {
+        if (!ReverseSessionPolicy.mayRenew(renewed, generation == id,
+                original != null && original.equals(activeNetwork())))
+            return "会话校验未完成，已保留授权，本次未重发";
+        try {
+            JSONObject s = read();
+            if (generation != id) return null;
+            ReverseFlashApi.refresh(s, true, null);
+            // Persist rotated credentials before the serialized pause/logout task runs.
+            vault().write(s.toString());
+            return "登录已续期，本次未重发";
+        } catch (ReverseFlashApi.LoginRequired invalid) {
+            clear(id, invalid.getMessage());
+            return null;
+        } catch (ReverseFlashApi.Rejected denied) {
+            if (denied.accessDenied) {
+                pauseAndKeepGrant(id, denied.getMessage() + "，请核对权限", denied.code);
+                return null;
+            }
+        } catch (Exception unavailable) {
+            android.util.Log.i("EadoReverse", "会话续期暂未完成");
+        }
+        return "暂时无法续期，已保留授权，本次未重发";
+    }
+
     /** Only called from Engine for an observed shift. No exported intent, voice or timer trigger. */
     synchronized void onReverse(State grant, Guard guard) {
         if (grant != state || !state.enabled || state.busy || !DesktopStartupController.vehicleProfile()) return;
@@ -303,6 +345,7 @@ final class ReverseFlashController {
             final long startedAt = SystemClock.elapsedRealtime();
             String stage = "guard";
             Network originalNetwork = null;
+            boolean renewed = false;
             try {
                 if (generation != id) return;
                 if (!guard.valid()) throw new ReverseFlashApi.Cancelled();
@@ -325,19 +368,30 @@ final class ReverseFlashController {
                 JSONObject s = read();
                 if (!new State(s, true, false, false, "").enabled) throw new ReverseFlashApi.Cancelled();
                 stage = "refresh";
-                if (ReverseFlashApi.refresh(s, false, ticket)) vault().write(s.toString());
+                renewed = ReverseFlashApi.refresh(s, false, ticket);
+                if (renewed) vault().write(s.toString());
                 stage = "request";
                 ReverseFlashApi.flash(s, ticket);
                 android.util.Log.i("EadoReverse", "服务已受理");
                 result = "闪灯请求已受理，实际灯光以车辆为准";
+            } catch (ReverseFlashApi.LoginRequired invalid) {
+                clear(id, invalid.getMessage());
+                return;
             } catch (ReverseFlashApi.Expired expired) {
-                android.util.Log.i("EadoReverse", "登录已过期");
-                clear(id, expired.getMessage());
-                return;
+                // Expiry can be reported before the cached TTL. Renew only the account.
+                // Never repeat a control operation, even if the request body was not written.
+                result = recoverSession(id, renewed, originalNetwork);
+                if (result == null) return;
             } catch (ReverseFlashApi.Rejected denied) {
-                android.util.Log.i("EadoReverse", "服务拒绝，暂停联动");
-                pauseAndKeepGrant(id, denied.getMessage() + "，已暂停联动，请核对授权");
-                return;
+                boolean written = ticket != null && ticket.attempted();
+                boolean pause = ReverseSessionPolicy.pauseOnRejection(written, denied.accessDenied);
+                android.util.Log.i("EadoReverse", "stage=" + stage + " code=" + denied.code
+                        + " attempted=" + written + " pause=" + pause);
+                if (pause) {
+                    pauseAndKeepGrant(id, denied.getMessage() + "，已暂停联动，请核对授权", denied.code);
+                    return;
+                }
+                result = "闪灯准备未完成（" + denied.code + "），本次跳过，联动仍开启";
             } catch (Exception error) {
                 long elapsed = SystemClock.elapsedRealtime() - startedAt;
                 String reason = ticket != null && ticket.attempted() ? "uncertain_no_retry"

@@ -48,15 +48,21 @@ actor APIClient {
     }
 
     func login(phone: String, code: String) async throws -> Vehicle {
+        let owner = KeychainStore.sessionID
         let json = try await request(path: "/app2/api/oauth2login/token/stageOne", method: "POST",
                                      form: ["mobile": phone, "vercode": code], authenticated: false)
         guard int(json["code"]) == 0, let data = json["data"] as? [String: Any],
               let token = data["access_token"] as? String else { throw APIError(message: "登录失败，请检查手机号和验证码") }
-        try KeychainStore.set(token, for: "token")
-        try KeychainStore.set(text(data["refresh_token"], ""), for: "refresh")
-        let expires = Date().addingTimeInterval(TimeInterval(int(data["expires_in"], 7200))).timeIntervalSince1970
-        try KeychainStore.set(String(expires), for: "expiresAt")
-        try KeychainStore.set(phone, for: "phone")
+        try Task.checkCancellation()
+        try KeychainStore.withSession(owner, replacing: true) {
+            try KeychainStore.set(token, for: "token")
+            try KeychainStore.set(text(data["refresh_token"], ""), for: "refresh")
+            let expires = Date().addingTimeInterval(TimeInterval(int(data["expires_in"], 7200))).timeIntervalSince1970
+            try KeychainStore.set(String(expires), for: "expiresAt")
+            try KeychainStore.set(phone, for: "phone")
+        }
+        lastRenewal = nil
+        invalidSession = nil
         return try await firstVehicle()
     }
 
@@ -411,10 +417,19 @@ actor APIClient {
         guard let profile = VehicleCloudProfile.current else {
             throw APIError(message: "当前环境未配置车辆云服务授权")
         }
+        let owner = KeychainStore.sessionID
+        let vehicle = authenticated ? KeychainStore.get("carId") : nil
+        func checkOwner() throws {
+            try Task.checkCancellation()
+            guard owner == KeychainStore.sessionID, vehicle == KeychainStore.get("carId") else {
+                throw CancellationError()
+            }
+        }
         var values = query
         if let vehicleScope { try checkVehicleScope(vehicleID: vehicleScope.vehicleID, account: vehicleScope.account) }
         if authenticated {
-            try await refreshTokenIfNeeded(hourlyScope: isHourlyStatus ? vehicleScope : nil)
+            try await refreshTokenIfNeeded(owner: owner, hourlyScope: isHourlyStatus ? vehicleScope : nil)
+            try checkOwner()
             if let vehicleScope { try checkVehicleScope(vehicleID: vehicleScope.vehicleID, account: vehicleScope.account) }
             values["token"] = try required("token")
         }
@@ -436,32 +451,83 @@ actor APIClient {
         }
         let (data, response) = try await VehicleCloudProfile.data(for: urlRequest, session: session)
         if let vehicleScope { try checkVehicleScope(vehicleID: vehicleScope.vehicleID, account: vehicleScope.account) }
-        guard let http = response as? HTTPURLResponse, 200..<300 ~= http.statusCode else {
-            let statusCode = (response as? HTTPURLResponse)?.statusCode
-            let message = statusCode.map { "车辆云服务请求失败（HTTP \($0)）" } ?? "车辆云服务响应无效"
-            throw APIError(message: message,
-                           isAuthenticationFailure: vehicleScope != nil && (statusCode == 401 || statusCode == 403),
-                           httpStatus: statusCode)
-        }
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw APIError(message: "服务器返回格式错误") }
-        if authenticated, allowAuthenticationRetry, int(json["code"]) == 2 {
-            try KeychainStore.set("0", for: "expiresAt")
-            try await refreshTokenIfNeeded(force: true)
+        if authenticated { try checkOwner() }
+        let status = (response as? HTTPURLResponse)?.statusCode
+        let ok = status.map { (200..<300).contains($0) } ?? false
+        let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        if authenticated && (status == 401 || (ok && int(json?["code"]) == 2)) {
+            // Only known reads may retry. A delayed rejection should reuse an already rotated token.
+            let reads = ["/app2/api/user/cars", "/app2/api/car/data",
+                         "/appserver/api/cardata/getCarLocation", "/appserver/api/car/getControlActionHistory",
+                         "/appserver/api/file/getMediaFilesByUserIdAndCarId"]
+            guard allowAuthenticationRetry, !isHourlyStatus, reads.contains(path) else {
+                throw APIError(message: "本次登录校验未通过，请稍后刷新", httpStatus: status)
+            }
+            if values["token"] == KeychainStore.get("token") {
+                try await refreshTokenIfNeeded(owner: owner, force: true)
+            }
+            try checkOwner()
             return try await request(path: path, method: method, query: query, form: form,
                                      authenticated: true, timeout: timeout, allowAuthenticationRetry: false,
                                      vehicleScope: vehicleScope, isHourlyStatus: isHourlyStatus)
         }
+        guard ok else {
+            let message = status.map { "车辆云服务请求失败（HTTP \($0)）" } ?? "车辆云服务响应无效"
+            throw APIError(message: message, httpStatus: status)
+        }
+        guard let json else { throw APIError(message: "服务器返回格式错误") }
         return json
     }
 
-    private func refreshTokenIfNeeded(force: Bool = false,
+    private var renewal: (owner: UUID, id: UUID, task: Task<Void, Error>)?
+    private var lastRenewal: (owner: UUID, uptime: TimeInterval)?
+    private var invalidSession: UUID?
+
+    private func refreshTokenIfNeeded(owner: UUID, force: Bool = false,
                                       hourlyScope: (vehicleID: String, account: String?)? = nil) async throws {
+        try Task.checkCancellation()
+        guard owner == KeychainStore.sessionID else { throw CancellationError() }
+        if let current = renewal, current.owner == owner {
+            try await current.task.value
+            return
+        }
+        if invalidSession == owner {
+            throw APIError(message: "登录已失效，请重新登录", isAuthenticationFailure: true)
+        }
         let expiresAt = TimeInterval(KeychainStore.get("expiresAt") ?? "0") ?? 0
         guard force || Date().timeIntervalSince1970 >= expiresAt - 60 else { return }
-        guard let refresh = KeychainStore.get("refresh"), !refresh.isEmpty else {
-            if KeychainStore.get("token") != nil { return }
-            throw APIError(message: "登录已失效", isAuthenticationFailure: true)
+        if let last = lastRenewal, last.owner == owner,
+           ProcessInfo.processInfo.systemUptime - last.uptime < 60 {
+            if !force && expiresAt > Date().timeIntervalSince1970 { return }
+            throw APIError(message: "登录刚刚续期，请稍后刷新。若持续失败，请重新登录")
         }
+        guard let refresh = KeychainStore.get("refresh"), !refresh.isEmpty else {
+            if !force, let token = KeychainStore.get("token"), !token.isEmpty { return }
+            throw APIError(message: "登录已失效，请重新登录", isAuthenticationFailure: true)
+        }
+        let id = UUID()
+        let task = Task {
+            try await self.renewSession(owner: owner, refresh: refresh, hourlyScope: hourlyScope)
+        }
+        renewal = (owner, id, task)
+        defer { if renewal?.id == id { renewal = nil } }
+        try await task.value
+    }
+
+    private func renewSession(owner: UUID, refresh: String,
+                              hourlyScope: (vehicleID: String, account: String?)?) async throws {
+        func checkSession() throws {
+            guard KeychainStore.sessionID == owner, KeychainStore.get("refresh") == refresh else {
+                throw CancellationError()
+            }
+            if let hourlyScope {
+                try checkVehicleScope(vehicleID: hourlyScope.vehicleID, account: hourlyScope.account)
+                guard UserDefaults.standard.bool(forKey: AppSession.hourlyVehicleWakeEnabledKey) else {
+                    throw CancellationError()
+                }
+            }
+        }
+        try checkSession()
         guard let profile = VehicleCloudProfile.current,
               let clientID = VehicleCloudProfile.setting("EADO_REFRESH_CLIENT_ID") else {
             throw APIError(message: "当前环境未配置登录续期授权")
@@ -475,23 +541,27 @@ actor APIClient {
         refreshRequest.setValue(profile.userAgent, forHTTPHeaderField: "User-Agent")
         refreshRequest.timeoutInterval = hourlyScope == nil ? 20 : 8
         let (data, response) = try await VehicleCloudProfile.data(for: refreshRequest, session: session)
-        guard let http = response as? HTTPURLResponse, 200..<300 ~= http.statusCode,
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              text(json["status_code"], "") == "0",
-              let token = json["access_token"] as? String, !token.isEmpty else {
+        try checkSession()
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        if (status == 400 || status == 401 || (200..<300).contains(status)),
+           body?["error"] as? String == "invalid_grant" {
+            invalidSession = owner
             throw APIError(message: "登录已失效，请重新登录", isAuthenticationFailure: true)
         }
-        if let hourlyScope {
-            try checkVehicleScope(vehicleID: hourlyScope.vehicleID, account: hourlyScope.account)
-            guard UserDefaults.standard.bool(forKey: AppSession.hourlyVehicleWakeEnabledKey),
-                  KeychainStore.get("refresh") == refresh else { throw CancellationError() }
+        guard (200..<300).contains(status), let json = body, text(json["status_code"], "") == "0",
+              let token = json["access_token"] as? String, !token.isEmpty else {
+            throw APIError(message: "登录续期暂未成功，已保留本机登录信息，请稍后重试")
         }
-        try KeychainStore.set(token, for: "token")
-        if let newRefresh = json["refresh_token"] as? String, !newRefresh.isEmpty {
-            try KeychainStore.set(newRefresh, for: "refresh")
+        let seconds = max(1, min(int(json["expires_in"], 7200), 31_536_000))
+        try KeychainStore.withSession(owner) {
+            if let next = json["refresh_token"] as? String, !next.isEmpty {
+                try KeychainStore.set(next, for: "refresh")
+            }
+            try KeychainStore.set(token, for: "token")
+            try KeychainStore.set(String(Date().addingTimeInterval(TimeInterval(seconds)).timeIntervalSince1970), for: "expiresAt")
         }
-        let seconds = int(json["expires_in"], 7200)
-        try KeychainStore.set(String(Date().addingTimeInterval(TimeInterval(seconds)).timeIntervalSince1970), for: "expiresAt")
+        lastRenewal = (owner, ProcessInfo.processInfo.systemUptime)
     }
 
     private func encrypt(_ data: Data, publicKey: String) throws -> String {

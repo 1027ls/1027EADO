@@ -229,7 +229,8 @@ public final class ReverseFlashActivity extends Activity {
         visible(about, s.ready || s.busy || s.needsClear);
         status.setText(phoneMode ? "倒挡自动闪灯" :
                 !DesktopStartupController.vehicleProfile() ? "当前设备不支持自动触发" :
-                s.enabled ? "联动已开启" : s.authorized ? "联动已关闭 · 保留授权" : "请先完成首次授权");
+                s.enabled ? "联动已开启" : s.servicePaused ? "服务拒绝 · 联动已暂停" :
+                s.authorized ? "联动已关闭 · 保留授权" : "请先完成首次授权");
         status.setTextColor(CockpitTheme.accent(night));
         logout.setText(s.needsClear ? "清除登录信息" : "退出登录");
         visible(logout, s.signedIn || s.needsClear);

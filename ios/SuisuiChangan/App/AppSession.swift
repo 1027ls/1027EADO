@@ -375,11 +375,8 @@ final class AppSession: ObservableObject {
                 message = ["\(command.title)：\(result.message)", refreshWarning].compactMap { $0 }.joined(separator: "\n")
             }
         } catch let error as APIError where error.isAuthenticationFailure {
-            KeychainStore.deleteAll()
-            loggedIn = false
             modelFeedback = nil
-            clearRefreshSession()
-            message = "登录已失效，请重新登录"
+            message = error.localizedDescription
         } catch {
             message = "\(command.title)：\(error.localizedDescription)"
         }
@@ -414,10 +411,7 @@ final class AppSession: ObservableObject {
             }
             message = ["\(command.title)：\(result)", refreshWarning].compactMap { $0 }.joined(separator: "\n")
         } catch let error as APIError where error.isAuthenticationFailure {
-            KeychainStore.deleteAll()
-            loggedIn = false
-            clearRefreshSession()
-            message = "登录已失效，请重新登录"
+            message = error.localizedDescription
         } catch {
             message = "\(command.title)：\(error.localizedDescription)"
         }

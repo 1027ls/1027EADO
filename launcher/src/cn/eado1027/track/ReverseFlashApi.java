@@ -33,10 +33,19 @@ final class ReverseFlashApi {
     private static final int MAX_BYTES = 512 * 1024;
 
     static class Failure extends IOException { Failure(String message) { super(message); } }
-    static final class Expired extends Failure { Expired() { super("登录已过期，请重新登录"); } }
+    static final class Expired extends Failure { Expired() { super("本次会话校验未通过，请稍后重试"); } }
+    static final class LoginRequired extends Failure {
+        LoginRequired() { super("登录凭据已失效，请重新登录"); }
+    }
     static final class Cancelled extends Failure { Cancelled() { super("状态已变化或超时，未发送闪灯"); } }
     static final class Rejected extends Failure {
-        Rejected(int code) { super("车辆服务未受理（" + code + "）"); }
+        final int code;
+        final boolean accessDenied;
+        Rejected(int code, boolean accessDenied) {
+            super("车辆服务未受理（" + code + "）");
+            this.code = code;
+            this.accessDenied = accessDenied;
+        }
     }
 
     private static String form(String... fields) throws IOException {
@@ -76,15 +85,16 @@ final class ReverseFlashApi {
 
     static boolean refresh(JSONObject s, boolean force, ReverseFlashGate.Ticket ticket)
             throws IOException, JSONException {
-        if (!force && System.currentTimeMillis() + 60000L < s.getLong("expires")) return false;
+        if (!ReverseSessionPolicy.needsRefresh(System.currentTimeMillis(), s.optLong("expires", 0), force)) return false;
         String refresh = text(s, "refresh");
         if (refresh.isEmpty()) {
-            if (force) throw new Expired();
+            if (force) throw new LoginRequired();
             return false;
         }
         JSONObject r = request(REFRESH + "?" + form("client_id", ReverseFlashProfile.CLIENT_ID,
                 "refresh_token", refresh), null, ticket, false);
-        if (r.optInt("status_code", -1) != 0) throw new Failure("登录续期失败，请检查网络或重新登录");
+        if ("invalid_grant".equals(text(r, "error"))) throw new LoginRequired();
+        if (r.optInt("status_code", -1) != 0) throw new Failure("登录续期暂未完成，已保留本机信息");
         update(s, r);
         return true;
     }
@@ -102,9 +112,10 @@ final class ReverseFlashApi {
         HashSet<String> ids = new HashSet<>();
         for (int i = 0; i < list.length(); ++i) {
             JSONObject car = list.optJSONObject(i);
-            if (car == null) continue;
+            if (car == null) throw new Failure("车辆列表不完整，请稍后重试");
             String id = text(car, "carId");
-            if (id.length() == 0 || !ids.add(id)) continue;
+            if (id.isEmpty()) throw new Failure("车辆列表不完整，请稍后重试");
+            if (!ids.add(id)) continue;
             String name = text(car, "seriesName");
             if (name.isEmpty()) name = text(car, "carName");
             if (!name.matches("[\\p{L}0-9 .+·-]{1,26}") || name.matches(".*[A-Za-z0-9]{12,}.*")
@@ -155,7 +166,8 @@ final class ReverseFlashApi {
     private static void requireOk(JSONObject response, boolean authenticated) throws Failure {
         int code = response.optInt("code", -1);
         if (code == 2 && authenticated) throw new Expired();
-        if (code != 0) throw new Rejected(code);
+        if (code == -1 && !"-1".equals(text(response, "code"))) throw new Failure("车辆服务响应不完整");
+        if (code != 0) throw new Rejected(code, code == 403);
     }
 
     private static JSONObject request(String address, String body, ReverseFlashGate.Ticket ticket,
@@ -187,16 +199,27 @@ final class ReverseFlashApi {
                 }
             }
             int status = c.getResponseCode();
-            if (status == 401 || status == 403) throw new Expired();
-            if (status < 200 || status >= 300) throw new Failure("车辆服务连接异常（" + status + "）");
-            try (InputStream in = c.getInputStream(); ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
+            boolean renewal = address.startsWith(REFRESH + "?");
+            if (status == 401 && !renewal) throw new Expired();
+            if (status == 403) throw new Rejected(status, true);
+            boolean ok = status >= 200 && status < 300;
+            if (!ok && !(renewal && (status == 400 || status == 401)))
+                throw new Failure("车辆服务连接异常（" + status + "）");
+            try (InputStream in = ok ? c.getInputStream() : c.getErrorStream();
+                 ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
+                if (in == null) throw new Failure("登录续期暂不可用");
                 byte[] buf = new byte[4096];
                 int n;
                 while ((n = in.read(buf)) != -1) {
                     if (bytes.size() + n > MAX_BYTES) throw new Failure("车辆服务响应过大");
                     bytes.write(buf, 0, n);
                 }
-                return new JSONObject(bytes.toString("UTF-8"));
+                JSONObject result = new JSONObject(bytes.toString("UTF-8"));
+                if (!ok) {
+                    if ("invalid_grant".equals(text(result, "error"))) throw new LoginRequired();
+                    throw new Failure("登录续期暂未完成，已保留本机信息");
+                }
+                return result;
             }
         } finally { c.disconnect(); }
     }

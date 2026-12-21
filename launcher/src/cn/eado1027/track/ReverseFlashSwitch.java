@@ -33,7 +33,8 @@ final class ReverseFlashSwitch extends Switch {
         ReverseFlashController.State s = controller.state();
         rendering = true;
         try {
-            String title = s.authorized ? "倒挡自动闪灯" : "倒挡自动闪灯 · 未授权";
+            String title = s.servicePaused ? "倒挡自动闪灯 · 服务拒绝，已暂停" :
+                    s.authorized ? "倒挡自动闪灯" : "倒挡自动闪灯 · 未授权";
             if (!title.contentEquals(getText())) setText(title);
             if (isChecked() != s.enabled) setChecked(s.enabled);
             boolean active = s.authorized && (!s.busy || s.enabled);
