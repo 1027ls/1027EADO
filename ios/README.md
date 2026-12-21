@@ -4,13 +4,13 @@
 
 ## 打开和签名
 
-1. 在装有 Xcode 15 或更高版本的 Mac 上打开 `SuisuiChangan.xcodeproj`。
+1. 在装有 Xcode 15 或更高版本的 Mac 上，进入仓库的 `ios` 目录，打开其中的 `.xcodeproj` 工程。也可以在该目录运行 `open ./*.xcodeproj`。
 2. 在两个 Target 的 Signing & Capabilities 中选择你的 Team。
 3. 将 Bundle ID `com.icar.core`、`com.icar.core.widget` 改成开发者后台已登记的 ID。
 4. 在以下文件中将 `group.com.icar.core` 替换为你的 App Group。
    - `Config/App.entitlements`
    - `Config/Widget.entitlements`
-   - `SuisuiChangan/Core/SharedStore.swift`
+   - 主应用的 `Core/SharedStore.swift`（在 Xcode 中按 ⇧⌘O 搜索 `SharedStore.swift`）
    - `project.yml`（若使用 XcodeGen，请同步更新两个 Bundle ID）
 5. 给主 App 和 Widget 分别匹配描述文件，然后选择真机 Archive。不要选择模拟器。
 
@@ -49,7 +49,7 @@
 - 记录页和 iPhone 主屏幕的「手机轨迹」小组件支持手动开始和结束；小组件打开 App 执行。手动开始后可锁屏续录，GPS 间断处不补线。定位点只存本机。
 - 「记录」中的车机行程来自 1027EADO 车机桌面轨迹助手同步的 GPS 记录。轨迹、里程和时长都由本地记录生成。已有的车机记录仍可查看，手机手动录制的轨迹可在「手机轨迹」查看。
 - GPS 轨迹在支持的大陆区域默认与高德底图本地对齐。地图上可切换「原始 GPS」，原始坐标和里程计算保存在本机。
-- iPhone 开个人热点、车机加入后，首次在车机打开「热点同步」，在 iPhone「记录 → 车机同步」自动发现。也可扫车机上的地址二维码。核对两台设备的六码后确认。配对后车机再次连上热点，iPhone 回到 App 时会尝试补传。手机保存并确认后，桌面才会清理已同步副本。
+- 车机同步要求已登录并绑定车辆。让车机加入 iPhone 个人热点，在车机打开「热点同步 → 开启首次配对」。在 iPhone「记录 → 同步车机行程」查找车机，也可扫码或手动输入车机显示的地址。核对两端的六位码后确认。配对后车机再次连上热点，iPhone 回到 App 时会尝试补传。手机保存并确认后，桌面才会清理已同步副本。
 - 「记录」内的车机行程和手机轨迹均可左滑删除或批量管理。已经删除的车机轨迹会在本机记住，后续同步时不会重新出现。
 - 锁车、解锁、车窗、天窗、启动/熄火、闪灯、寻车。空调卡片可选择目标温度并请求开启或关闭，实际执行取决于服务授权与车辆回执
 - 车辆控制根据回执确认结果。仅收到受理通知时，界面不会将指令标记为执行成功。
