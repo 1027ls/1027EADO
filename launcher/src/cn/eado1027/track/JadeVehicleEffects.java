@@ -20,8 +20,9 @@ final class JadeVehicleEffects {
         motion.step(now,flags);
     }
 
-    int delay(int interval) {
-        if (motion.needsFrame(flags)) return interval;
+    boolean animating() { return motion.needsFrame(flags); }
+
+    int lampDelay() {
         if ((flags & JadeSignal.BOTH) == 0) return 0;
         return 360 - (int)((lastFrame-blinkStart)%360);
     }

@@ -9,10 +9,13 @@ final class JadeWheelMotion {
         long elapsed = last < 0 ? 0 : Math.min(70L, Math.max(0L, now - last));
         last = now;
         float goal = (flags & JadeSignal.MOVING) == 0 ? 0f
-                : (flags & JadeSignal.REVERSE) != 0 ? -.072f : .122f;
-        float step = .00021f * elapsed;
+                : (flags & JadeSignal.REVERSE) != 0 ? -.126f : .214f;
+        // Keep the short run-up even at the higher speed. Integrate the mean velocity
+        // so changing the frame interval does not introduce a jump at start or stop.
+        float previous = rate;
+        float step = .00044f * elapsed;
         rate += Math.max(-step, Math.min(step, goal - rate));
-        degrees = (degrees + rate * elapsed) % 360f;
+        degrees = (degrees + (previous + rate) * .5f * elapsed) % 360f;
     }
 
     boolean needsFrame(int flags) { return rate != 0 || (flags & JadeSignal.MOVING) != 0; }

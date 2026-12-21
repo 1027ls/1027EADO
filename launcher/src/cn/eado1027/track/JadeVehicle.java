@@ -6,6 +6,7 @@ import android.graphics.*;
 import android.os.Build;
 import android.os.SystemClock;
 import android.view.View;
+import android.view.Choreographer;
 
 /** Single studio photograph. All geometry is in its original 1333 x 1180 coordinate system. */
 final class JadeVehicle extends View {
@@ -20,15 +21,22 @@ final class JadeVehicle extends View {
     private final boolean compact;
     private int flags;
     private boolean active;
-    private final int interval;
-    private final Runnable advance = this::advance;
+    private final Choreographer frames = Choreographer.getInstance();
+    private final Choreographer.FrameCallback nextFrame = this::onFrame;
+    private final Runnable blink = () -> advance(SystemClock.uptimeMillis());
+    private final int frameStride;
+    private int frameCount;
 
     JadeVehicle(View host) {
         super(host.getContext());
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         ActivityManager am = (ActivityManager)host.getContext().getSystemService(Context.ACTIVITY_SERVICE);
         compact = am != null && (am.getMemoryClass()<=128 || (Build.VERSION.SDK_INT>=19 && am.isLowRamDevice()));
-        interval = compact ? 50 : 34;
+        // Use a whole number of refresh cycles to avoid alternating long and short frames.
+        android.view.WindowManager wm = (android.view.WindowManager)host.getContext()
+                .getSystemService(Context.WINDOW_SERVICE);
+        float refresh = wm == null ? 60f : wm.getDefaultDisplay().getRefreshRate();
+        frameStride = Math.max(1, Math.round(refresh / (compact ? 30f : 60f)));
         image = decode(R.drawable.jade_car);
         car = new BitmapShader(image,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
         Matrix m = new Matrix();
@@ -90,8 +98,8 @@ final class JadeVehicle extends View {
         if (active && flags==next) return;
         active=true;
         flags=next;
-        removeCallbacks(advance);
-        advance();
+        cancelFrames();
+        advance(SystemClock.uptimeMillis());
     }
 
     void setNight(boolean night) {
@@ -102,17 +110,37 @@ final class JadeVehicle extends View {
     void stop() {
         active=false;
         flags=0;
-        removeCallbacks(advance);
+        cancelFrames();
         effects.pause();
         invalidate();
     }
 
-    private void advance() {
+    private void cancelFrames() {
+        frames.removeFrameCallback(nextFrame);
+        removeCallbacks(blink);
+        frameCount = 0;
+    }
+
+    private void onFrame(long frameTimeNanos) {
         if (!active) return;
-        effects.step(SystemClock.elapsedRealtime(),flags);
+        if (++frameCount < frameStride) {
+            frames.postFrameCallback(nextFrame);
+            return;
+        }
+        frameCount = 0;
+        advance(frameTimeNanos / 1_000_000L);
+    }
+
+    private void advance(long time) {
+        if (!active) return;
+        effects.step(time,flags);
         invalidate();
-        int delay=effects.delay(interval);
-        if (delay>0) postDelayed(advance,delay);
+        if (effects.animating()) {
+            frames.postFrameCallback(nextFrame);
+        } else {
+            int delay = effects.lampDelay();
+            if (delay > 0) postDelayed(blink,delay);
+        }
     }
 
     @Override protected void onDetachedFromWindow() { stop(); super.onDetachedFromWindow(); }
