@@ -4,6 +4,20 @@
 
 **[车机桌面功能与设置](launcher/README.md)** · [Android 助手](android-phone/README.md) · [iPhone 助手](ios/README.md) · [下载三端最新源码 ZIP](https://github.com/1027ls/1027EADO/archive/refs/heads/main.zip)
 
+## 车机桌面实屏与模拟
+
+| 点火播报 · 手机实屏 | 倒挡与双闪 · 车模模拟 |
+| :---: | :---: |
+| ![桌面测试播报时居中显示已点火](docs/screenshots/event-ignition.png) | ![模拟倒车灯与左右转向灯同时点亮](docs/screenshots/reverse-hazards.png) |
+
+播报开始时，屏幕中央同步显示图标和提示词。进入倒挡或原厂 360 画面后，桌面收起提示条，保留语音。右图模拟车模同时收到倒挡和双闪信号，公开版不会向实车发送闪灯指令。
+
+| 左转提示 | 车门未关 | 空调调温 |
+| :---: | :---: | :---: |
+| ![左转灯提示模拟](docs/screenshots/caption-turn_left_on.png) | ![车门未关提示模拟](docs/screenshots/caption-door_front_left_open.png) | ![空调温度提示模拟](docs/screenshots/caption-ac_temp.png) |
+
+[查看日夜实屏、转向灯、倒车双闪和雷达提示等演示](launcher/README.md#实屏与事件模拟)
+
 ## 车机桌面能做什么
 
 | 场景 | 可以做什么 |
@@ -38,7 +52,7 @@ cd 1027EADO
 
 | 工程与说明 | 版本基线 | 主要功能 |
 | --- | --- | --- |
-| [车机桌面](launcher/README.md) | 2.5.83 · 333 | 面向 1920 × 720 横屏车机，集成桌面、导航、音乐、车辆事件与轨迹助手 |
+| [车机桌面](launcher/README.md) | 2.5.84 · 334 | 面向 1920 × 720 横屏车机，集成桌面、导航、音乐、车辆事件与轨迹助手 |
 | [Android 手机助手](android-phone/README.md) | 1.5.10 · 19 | Android 8.0 及以上，车况、车辆示意、行程同步、手机轨迹和保养提醒 |
 | [iPhone 助手](ios/README.md) | 7.0.79 · 365 | iOS 17 及以上，车况与车控界面、轨迹同步、小组件和实时活动 |
 

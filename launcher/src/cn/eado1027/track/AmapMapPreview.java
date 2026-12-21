@@ -132,12 +132,13 @@ final class AmapMapPreview extends FrameLayout {
             if (summary.isEmpty()) return clear();
             offsetX = offsetY = 0;
         }
-        if (routeFrame != guiding) {
+        if (routeFrame != guiding || isQuiet != quietFrame) {
+            removeCallbacks(restoreCenter);
             shown = null;
             routeFrame = guiding;
             offsetX = offsetY = 0;
         }
-        if (shown != frame || isQuiet != quietFrame) {
+        if (shown != frame) {
             shown = frame;
             quietFrame = isQuiet;
             positionMap(getWidth(), getHeight());
@@ -195,7 +196,7 @@ final class AmapMapPreview extends FrameLayout {
     private void positionMap(int width, int height) {
         if (width < 1 || height < 1) return;
         if (shown == null || shown.isRecycled()) return;
-        viewport.fit(width,height,shown.getWidth(),shown.getHeight(),routeFrame,offsetX,offsetY);
+        viewport.fit(width,height,shown.getWidth(),shown.getHeight(),routeFrame,quietFrame,offsetX,offsetY);
         offsetX = viewport.panX;
         offsetY = viewport.panY;
         float x = viewport.left + offsetX, y = viewport.top + offsetY;

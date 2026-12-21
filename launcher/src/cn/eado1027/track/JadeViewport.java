@@ -4,22 +4,31 @@ package cn.eado1027.track;
 final class JadeViewport {
     float width, height, left, top, panX, panY;
 
-    void fit(int w, int h, int sourceW, int sourceH, boolean guidance, float dx, float dy) {
+    void fit(int w, int h, int sourceW, int sourceH, boolean guidance, boolean quiet,
+             float dx, float dy) {
         float sx = (float)w / sourceW, sy = (float)h / sourceH;
-        float fit = Math.min(sx,sy);
-        // Never crop a maneuver. When browsing allow a small bleed, but not a center-crop of a panorama.
-        float scale = guidance ? fit : Math.min(Math.max(sx,sy),fit*1.055f);
+        // A maneuver must stay fully visible. Only browse and cruise frames may bleed.
+        float scale = guidance ? Math.min(sx, sy) : Math.max(sx, sy);
         width = sourceW * scale;
         height = sourceH * scale;
-        float freeY = Math.max(0,h-height);
-        // Reserve more room for the turn than the ETA.
-        left = (w-width)*.5f;
-        top = freeY*(guidance ? .59f : .5f) + Math.min(0,h-height)*.5f;
-        panX = guidance ? 0 : clamp(dx,(width-w)*.5f);
-        panY = guidance ? 0 : clamp(dy,(height-h)*.5f);
+        if (guidance) {
+            width = Math.min(w, width);
+            height = Math.min(h, height);
+            left = (w - width) * .5f;
+            top = (h - height) * .59f;
+            panX = panY = 0;
+            return;
+        }
+        width = Math.max(w, width);
+        height = Math.max(h, height);
+        left = (w - width) * .5f;
+        // Amap places the moving vehicle below center. Keep that anchor in portrait feeds.
+        top = (h - height) * (quiet ? .5f : .64f);
+        panX = clamp(dx, w - width - left, -left);
+        panY = clamp(dy, h - height - top, -top);
     }
-    private static float clamp(float n,float limit) {
-        if (limit <= 0) return 0;
-        return Math.max(-limit,Math.min(n,limit));
+
+    private static float clamp(float n, float low, float high) {
+        return Math.max(low, Math.min(n, high));
     }
 }

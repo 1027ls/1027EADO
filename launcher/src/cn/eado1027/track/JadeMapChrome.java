@@ -96,9 +96,9 @@ final class JadeMapChrome extends FrameLayout {
         boolean guiding = turn != null;
         if (guiding != (maneuver != null)) requestLayout();
         maneuver = turn;
-        primary = guiding ? distance : "搜索目的地";
+        primary = guiding ? distance : "搜索";
         secondary = guiding ? next : "";
-        tiles[BANNER].setContentDescription(primary + " " + secondary);
+        tiles[BANNER].setContentDescription(guiding ? primary + " " + secondary : "搜索目的地");
         tiles[BANNER].invalidate();
         info(guiding ? summary : JadeRoute.distinctRoad(road,fallback));
     }
@@ -132,7 +132,7 @@ final class JadeMapChrome extends FrameLayout {
         boolean guide=maneuver != null;
         int headerH=Math.round(d*(guide?1.40f:1.02f));
         int headerY=above>=headerH ? (above-headerH)/2 : Math.max(margin/2,margin-above/2);
-        int header=Math.min(x-left-margin,Math.round(side*(guide?.69f:.48f)));
+        int header=Math.min(x-left-margin,Math.round(guide ? side*.69f : headerH*2.22f));
         place(BANNER,left,headerY,header,headerH);
         place(EXPAND,x,headerY+(headerH-d)/2,d,d);
         int creditW=(int)(d*1.65f), creditH=(int)(d*.53f);
@@ -169,16 +169,17 @@ final class JadeMapChrome extends FrameLayout {
             int fg=night?CockpitTheme.foreground(true):0xff003d32;
             int surface=night?0xf7112536:0xfafffffb;
             boolean head=kind==BANNER;
-            float radius=kind==EXPAND?d*.5f:d*.26f;
+            boolean searchPill = head && maneuver == null;
+            float radius = kind==EXPAND || searchPill ? d*.5f : d*.26f;
             {
-                int fill = head ? (night ? 0xfc113842 : 0xfa004e3c)
+                int fill = searchPill ? surface : head ? (night ? 0xfc113842 : 0xfa004e3c)
                         : kind==CREDIT ? (night ? 0xdd102131 : 0xbb002f28) : surface;
-                paint.setColor(isPressed()||isFocused() ? head?0xff09785c:night?0xff265365:0xffc5f3e3 : fill);
+                paint.setColor(isPressed()||isFocused() ? head && !searchPill ? 0xff09785c : night?0xff265365:0xffc5f3e3 : fill);
                 paint.setStyle(Paint.Style.FILL);
                 bounds.set(0,0,w,h);
                 c.drawRoundRect(bounds,radius,radius,paint);
                 if (kind!=CREDIT) {
-                    stroke(Math.max(1,d*.014f),night?0x5378c2c6:head?0x55cfede0:0x33095542);
+                    stroke(Math.max(1,d*.014f),night?0x5378c2c6:head && !searchPill ? 0x55cfede0:0x33095542);
                     bounds.inset(1,1);
                     c.drawRoundRect(bounds,radius,radius,paint);
                 }
@@ -197,14 +198,11 @@ final class JadeMapChrome extends FrameLayout {
                     label(c,secondary,d,.745f*h,w-d*1.12f,h*.244f,night ? 0xffd7e8ef : 0xffebfff6,false);
                 } else {
                     c.save(); c.translate(d*.52f,y);
-                    stroke(d*.055f,Color.WHITE);
+                    stroke(d*.052f,night ? CockpitTheme.accent(true) : 0xff007461);
                     c.drawCircle(-d*.039f,-d*.04f,d*.177f,paint);
                     line(c,d*.098f,d*.102f,d*.24f,d*.245f);
                     c.restore();
-                    label(c,primary,d*.99f,y,w-d*1.42f,h*.395f,night ? CockpitTheme.foreground(true) : Color.WHITE,true);
-                    stroke(d*.035f,0xbaffffff);
-                    line(c,w-d*.41f,y-d*.103f,w-d*.31f,y);
-                    line(c,w-d*.31f,y,w-d*.41f,y+d*.103f);
+                    label(c,primary,d*.94f,y,w-d*1.18f,h*.396f,fg,true);
                 }
             } else if (kind==INFO) {
                 boolean guide=maneuver!=null;
