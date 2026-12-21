@@ -70,4 +70,4 @@ config/local/
 *.profraw
 **/VehicleStage/
 android-phone/assets/vehicle/cube/
-ios/SuisuiChangan/Assets.xcassets/xm-sky.imageset/
+ios/EADO1027/Assets.xcassets/xm-sky.imageset/

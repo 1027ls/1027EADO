@@ -1,13 +1,17 @@
 # 1027EADO iOS
 
-本目录包含 1027EADO 7.0.79（365）主应用与 WidgetKit 扩展的 SwiftUI 工程，最低系统版本为 iOS 17。
+本目录包含 1027EADO 7.0.80（366）主应用与 WidgetKit 扩展的 SwiftUI 工程，最低系统版本为 iOS 17。
+
+主应用源码在 [EADO1027](EADO1027)，小组件在 [EADO1027Widget](EADO1027Widget)。主应用和小组件统一使用 `eado1027://` 跳转。
+
+本版更换了 Bundle ID 和 App Group。使用新标识签名安装时，系统会保留原应用，新应用不会自动继承原有轨迹、配对或登录状态。请先保留原应用和数据。
 
 ## 打开和签名
 
-1. 在装有 Xcode 15 或更高版本的 Mac 上，进入仓库的 `ios` 目录，打开其中的 `.xcodeproj` 工程。也可以在该目录运行 `open ./*.xcodeproj`。
+1. 在装有 Xcode 15 或更高版本的 Mac 上，进入仓库的 `ios` 目录，打开 [EADO1027.xcodeproj](EADO1027.xcodeproj) 工程。也可以在该目录运行 `open ./*.xcodeproj`。
 2. 在两个 Target 的 Signing & Capabilities 中选择你的 Team。
-3. 将 Bundle ID `com.icar.core`、`com.icar.core.widget` 改成开发者后台已登记的 ID。
-4. 在以下文件中将 `group.com.icar.core` 替换为你的 App Group。
+3. 将 Bundle ID `cn.eado1027.ios`、`cn.eado1027.ios.widget` 改成开发者后台已登记的 ID。
+4. 在以下文件中将 `group.cn.eado1027.ios` 替换为你的 App Group。
    - `Config/App.entitlements`
    - `Config/Widget.entitlements`
    - 主应用的 `Core/SharedStore.swift`（在 Xcode 中按 ⇧⌘O 搜索 `SharedStore.swift`）

@@ -1,6 +1,6 @@
 import Foundation
 
-// swiftc SuisuiChangan/Core/VehicleModels.swift Tests/VehicleStowChecks.swift -o <output>
+// swiftc EADO1027/Core/VehicleModels.swift Tests/VehicleStowChecks.swift -o <output>
 @main
 enum VehicleStowChecks {
     private struct Rejected: LocalizedError {

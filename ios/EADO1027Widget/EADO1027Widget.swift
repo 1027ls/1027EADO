@@ -20,15 +20,15 @@ struct VehicleWidgetView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack { Text(entry.status.carName).font(.headline); Spacer(); Image(systemName: entry.status.locked ? "lock.fill" : "lock.open.fill") }
             HStack(alignment: .firstTextBaseline) { Text("\(entry.status.range)").font(.system(size: 34, weight: .bold)); Text("km").foregroundStyle(.secondary); Spacer(); Image(systemName: "car.side.fill").font(.title) }
-            Link(destination: URL(string: "suisuichangan://command?value=LockDoor")!) { Label("锁车", systemImage: "lock.fill") }
+            Link(destination: URL(string: "eado1027://command?value=LockDoor")!) { Label("锁车", systemImage: "lock.fill") }
                 .font(.caption.bold())
         }.containerBackground(.fill.tertiary, for: .widget)
     }
 }
 
-struct SuisuiChanganWidget: Widget {
+struct EADO1027Widget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "SuisuiChanganWidget", provider: VehicleProvider()) { VehicleWidgetView(entry: $0) }
+        StaticConfiguration(kind: "EADO1027Widget", provider: VehicleProvider()) { VehicleWidgetView(entry: $0) }
             .configurationDisplayName("1027EADO")
             .description("查看续航、车锁状态并快速进入车辆控制。")
             .supportedFamilies([.systemSmall, .systemMedium])
@@ -228,7 +228,7 @@ private struct DrivingWidgetEntry: TimelineEntry {
 
     var url: URL? {
         let path = demo != nil ? "driving/preview" : (isPhoneTrack ? "phone-track/open" : "driving/phone")
-        return URL(string: "suisuichangan://\(path)")
+        return URL(string: "eado1027://\(path)")
     }
 }
 
@@ -531,9 +531,9 @@ private struct DrivingDynamicsWidget: Widget {
 }
 
 @main
-struct SuisuiChanganWidgetBundle: WidgetBundle {
+struct EADO1027WidgetBundle: WidgetBundle {
     var body: some Widget {
-        SuisuiChanganWidget()
+        EADO1027Widget()
         TripTrackWidget()
         DrivingDynamicsWidget()
         TripIslandWidget()

@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 
 base = Path(__file__).resolve().parents[1]
-app = base / "SuisuiChangan"
+app = base / "EADO1027"
 root = (app / "Features/RootView.swift").read_text()
 native = root[root.index("private struct TopViewTirePressureOverlay:"):]
 tests = """

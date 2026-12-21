@@ -30,7 +30,7 @@ actor APIClient {
     private let base = URL(string: "https://incallapi.changan.com.cn")!
     private let session: URLSession
     private var commandsInFlight = Set<String>()
-    private let stowReceiptLog = Logger(subsystem: "com.icar.core", category: "StowReceipt")
+    private let stowReceiptLog = Logger(subsystem: "cn.eado1027.ios", category: "StowReceipt")
 
     private init() {
         let config = URLSessionConfiguration.ephemeral

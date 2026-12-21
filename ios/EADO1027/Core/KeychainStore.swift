@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 enum KeychainStore {
-    private static let service = "com.icar.core.credentials"
+    private static let service = "cn.eado1027.ios.credentials"
 
     // A logout or new login invalidates every pending response, even for the same phone.
     private static let sessionLock = NSLock()

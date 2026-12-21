@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import Network
 
-/// Standalone check: swiftc SuisuiChangan/Core/CarHotspotClient.swift
+/// Standalone check: swiftc EADO1027/Core/CarHotspotClient.swift
 /// Tests/CarHotspotClientChecks.swift -o /tmp/hotspot-checks; /tmp/hotspot-checks <Mac private IPv4>
 @main struct CarHotspotClientChecks {
     static func main() async throws {

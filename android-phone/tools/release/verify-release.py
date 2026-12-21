@@ -39,7 +39,18 @@ def dex_classes(data):
     assert not any(name.endswith('.java') for name in source_names), 'Java source names were retained'
     return classes, sorted(source_names)
 
-brands = ['岁岁长安', '歲歲長安', 'suisuichangan', 'sui_sui_chang_an']
+# Detect repeated prefixes on legacy car-brand labels without embedding names.
+legacy_labels = (
+    re.compile(rb'([a-z]{3})[_. -]?\1[_. -]?chang[_. -]?an', re.I),
+    re.compile(rb'((?:[a-z]\0){3})(?:[_. -]\0)?\1(?:[_. -]\0)?c\0h\0a\0n\0g\0(?:[_. -]\0)?a\0n\0', re.I),
+    re.compile(rb'([\xe4-\xe9][\x80-\xbf]{2})\1(?:' + '长安|長安'.encode() + rb')'),
+    re.compile(rb'(.[\x4e-\x9f])\1(?:' + b'|'.join(re.escape(s.encode('utf-16le')) for s in ('长安', '長安')) + rb')', re.S),
+    re.compile(rb'(\\u[4-9][0-9a-f]{3})\1\\u(?:957f|9577)\\u5b89', re.I),
+)
+
+def check_labels(data, name):
+    assert not any(pattern.search(data) for pattern in legacy_labels), 'legacy label in ' + name
+
 classes, source_names = [], set()
 with ZipFile(apk) as archive:
     names = archive.namelist()
@@ -48,11 +59,7 @@ with ZipFile(apk) as archive:
     assert not forbidden, 'source/protection metadata was packaged: ' + repr(forbidden)
     for name in names:
         data = archive.read(name)
-        for brand in brands:
-            assert brand.encode('utf-8').lower() not in data.lower(), 'brand in ' + name
-            assert brand.encode('utf-16le').lower() not in data.lower(), 'UTF16 brand in ' + name
-            escaped = ''.join('\\u%04x' % ord(char) for char in brand) if not brand.isascii() else brand
-            assert escaped.encode('ascii').lower() not in data.lower(), 'escaped brand in ' + name
+        check_labels(data, name)
         if re.fullmatch(r'classes\d*\.dex', name):
             found, sources = dex_classes(data)
             classes.extend(found); source_names.update(sources)

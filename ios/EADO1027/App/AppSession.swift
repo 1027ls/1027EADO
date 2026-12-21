@@ -8,7 +8,7 @@ import WidgetKit
 @MainActor
 final class AppSession: ObservableObject {
     nonisolated static let hourlyVehicleWakeEnabledKey = "monitor.hourlyVehicleWakeEnabled"
-    nonisolated static let hourlyVehicleWakeTaskIdentifier = "com.icar.core.hourly-vehicle-status"
+    nonisolated static let hourlyVehicleWakeTaskIdentifier = "cn.eado1027.ios.hourly-vehicle-status"
     nonisolated private static let hourlyVehicleWakeInterval: TimeInterval = 60 * 60
     private static let hourlyVehicleWakeEnabledAtKey = "monitor.hourlyVehicleWakeEnabledAt"
     private static let lastLiveVehicleStatusAttemptKey = "monitor.lastLiveVehicleStatusAttempt"
@@ -561,7 +561,7 @@ final class AppSession: ObservableObject {
     }
 
     func handle(url: URL) {
-        guard url.scheme == "suisuichangan", url.host == "command",
+        guard url.scheme == "eado1027", url.host == "command",
               let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "value" })?.value,
               let command = VehicleCommand(rawValue: value) else { return }
         pendingCommand = command
@@ -631,7 +631,7 @@ final class AppSession: ObservableObject {
             content.title = severe ? "车辆电瓶电压严重偏低" : "车辆电瓶电压偏低"
             content.body = String(format: "当前上报电压 %.1fV。为避免亏电，请及时检查车辆。", voltage)
             content.sound = .default
-            try? await center.add(UNNotificationRequest(identifier: "com.icar.core.low-voltage", content: content, trigger: nil))
+            try? await center.add(UNNotificationRequest(identifier: "cn.eado1027.ios.low-voltage", content: content, trigger: nil))
         }
     }
 }

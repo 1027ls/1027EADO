@@ -5,7 +5,7 @@ import OSLog
 import Security
 
 enum CarHotspotLogging {
-    private static let subsystem = "com.icar.core"
+    private static let subsystem = "cn.eado1027.ios"
     static let discovery = Logger(subsystem: subsystem, category: "Hotspot.Discovery")
     static let path = Logger(subsystem: subsystem, category: "Hotspot.Path")
     static let pairing = Logger(subsystem: subsystem, category: "Hotspot.Pairing")

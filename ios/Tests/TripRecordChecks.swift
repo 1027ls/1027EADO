@@ -1,6 +1,6 @@
 import Foundation
 
-// Standalone checks: swiftc SuisuiChangan/Core/VehicleModels.swift Tests/TripRecordChecks.swift -o <output>
+// Standalone checks: swiftc EADO1027/Core/VehicleModels.swift Tests/TripRecordChecks.swift -o <output>
 @main
 enum TripRecordChecks {
     static func main() throws {

@@ -26,10 +26,10 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>com.icar.core</string>
+			<string>cn.eado1027.ios</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>suisuichangan</string>
+				<string>eado1027</string>
 			</array>
 		</dict>
 	</array>
@@ -56,7 +56,7 @@
 	</array>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
-		<string>com.icar.core.hourly-vehicle-status</string>
+		<string>cn.eado1027.ios.hourly-vehicle-status</string>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict>

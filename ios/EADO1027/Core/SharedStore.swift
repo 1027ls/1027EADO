@@ -3,7 +3,7 @@ import Foundation
 enum TripWidgetAction: String {
     case open, start, stop
 
-    private static let scheme = "suisuichangan"
+    private static let scheme = "eado1027"
     private static let host = "phone-track"
 
     static func parse(_ url: URL, current: TripWidgetSnapshot) -> Self? {
@@ -213,7 +213,7 @@ struct DrivingWidgetDemoSession: Codable, Equatable {
 }
 
 enum SharedStore {
-    static let group = "group.com.icar.core"
+    static let group = "group.cn.eado1027.ios"
     static let statusKey = "vehicle.status"
     static let tripWidgetKind = "PhoneTripRecorderWidget"
     static let drivingWidgetKind = "EADODrivingStatusWidget"

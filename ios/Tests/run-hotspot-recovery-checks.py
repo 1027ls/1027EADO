@@ -24,11 +24,11 @@ def run(command):
         print(done.stdout.strip(), flush=True)
 
 
-production = (project / "SuisuiChangan/Features/PhoneTrackViews.swift").read_text()
+production = (project / "EADO1027/Features/PhoneTrackViews.swift").read_text()
 transfer = production[production.index("struct CarHotspotTrust {"):production.index("private struct CarHotspotSyncSheet: View {")]
 extracted = evidence / "ProductionTransfer.swift"
-core = project / "SuisuiChangan/Core"
-app = project / "SuisuiChangan/App"
+core = project / "EADO1027/Core"
+app = project / "EADO1027/App"
 tests = project / "Tests"
 # Keep the real logger while the fixture replaces the network client.
 client_source = (core / "CarHotspotClient.swift").read_text()
@@ -46,7 +46,7 @@ run([evidence / "transfer-checks"])
 run(swift + models + [tests / "OnboardAcknowledgementChecks.swift", "-o", evidence / "store-checks"])
 run([evidence / "store-checks"])
 run(swift + ["-parse", core / "CarHotspotSyncQueue.swift", app / "CarHotspotSyncCoordinator.swift",
-    project / "SuisuiChangan/Features/PhoneTrackViews.swift", app / "SuisuiChanganApp.swift"])
+    project / "EADO1027/Features/PhoneTrackViews.swift", app / "EADO1027App.swift"])
 
 if "--interop" in sys.argv:
     # Build the current server and actual Swift encrypted client from source.

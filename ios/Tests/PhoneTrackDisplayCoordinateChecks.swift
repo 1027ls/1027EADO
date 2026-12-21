@@ -1,7 +1,7 @@
 import Foundation
 
 // Standalone offline test:
-// swiftc SuisuiChangan/Core/PhoneTrackDisplayCoordinates.swift Tests/PhoneTrackDisplayCoordinateChecks.swift -o <output>
+// swiftc EADO1027/Core/PhoneTrackDisplayCoordinates.swift Tests/PhoneTrackDisplayCoordinateChecks.swift -o <output>
 @main
 enum PhoneTrackDisplayCoordinateChecks {
     static func main() {

@@ -5,7 +5,7 @@ import UserNotifications
 import WidgetKit
 
 @main
-struct SuisuiChanganApp: App {
+struct EADO1027App: App {
     @UIApplicationDelegateAdaptor(ParkingReminderDelegate.self) private var parkingReminders
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var session = AppSession()
@@ -259,7 +259,7 @@ struct SuisuiChanganApp: App {
     }
 
     private func handleOpenURL(_ url: URL) {
-        if url.scheme == "suisuichangan", url.host == "driving",
+        if url.scheme == "eado1027", url.host == "driving",
            ["/phone", "/vehicle"].contains(url.path) {
             selectedTab = .vehicle
             if session.loggedIn {
@@ -269,7 +269,7 @@ struct SuisuiChanganApp: App {
             }
             return
         }
-        if url.scheme == "suisuichangan", url.host == "driving",
+        if url.scheme == "eado1027", url.host == "driving",
            ["/preview", "/activity-demo"].contains(url.path) {
             selectedTab = .settings
             return
@@ -550,7 +550,7 @@ private final class ParkingReminderDelegate: NSObject, UIApplicationDelegate, UN
         let identifier = notification.request.identifier
         guard identifier.hasPrefix(ParkingRecord.notificationPrefix)
                 || identifier.hasPrefix("1027EADO.maintenance.")
-                || identifier == "com.icar.core.low-voltage" else { return [] }
+                || identifier == "cn.eado1027.ios.low-voltage" else { return [] }
         return [.banner, .list, .sound]
     }
 }

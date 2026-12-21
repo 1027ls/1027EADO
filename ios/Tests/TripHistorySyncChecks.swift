@@ -1,6 +1,6 @@
 import Foundation
 
-// swiftc SuisuiChangan/Core/{VehicleModels,PhoneTripTrack}.swift Tests/TripHistorySyncChecks.swift -o <output>
+// swiftc EADO1027/Core/{VehicleModels,PhoneTripTrack}.swift Tests/TripHistorySyncChecks.swift -o <output>
 @main
 enum TripHistorySyncChecks {
     private static let end = Date(timeIntervalSince1970: 1_800_000_000)

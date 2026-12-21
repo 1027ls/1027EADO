@@ -338,7 +338,7 @@ private struct DrivingActivityDisplay {
     }
 
     var url: URL? {
-        URL(string: isPreview ? "suisuichangan://driving/activity-demo" : "suisuichangan://driving/phone")
+        URL(string: isPreview ? "eado1027://driving/activity-demo" : "eado1027://driving/phone")
     }
 }
 

@@ -14,9 +14,9 @@ enum TripWidgetRoutingChecks {
         precondition(TripWidgetAction.parse(active.url(for: .stop), current: nextActive) == .open)
         precondition(TripWidgetAction.parse(active.url(for: .start), current: active) == .open)
         precondition(TripWidgetAction.parse(locked.url(for: .start), current: locked) == .open)
-        precondition(TripWidgetAction.parse(URL(string: "suisuichangan://phone-track/start")!, current: idle) == .open)
-        precondition(TripWidgetAction.parse(URL(string: "suisuichangan://phone-track/start?action=first&action=first")!, current: idle) == .open)
-        precondition(TripWidgetAction.parse(URL(string: "suisuichangan://command?value=LockDoor")!, current: idle) == nil)
+        precondition(TripWidgetAction.parse(URL(string: "eado1027://phone-track/start")!, current: idle) == .open)
+        precondition(TripWidgetAction.parse(URL(string: "eado1027://phone-track/start?action=first&action=first")!, current: idle) == .open)
+        precondition(TripWidgetAction.parse(URL(string: "eado1027://command?value=LockDoor")!, current: idle) == nil)
 
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
