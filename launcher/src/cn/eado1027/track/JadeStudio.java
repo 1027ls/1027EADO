@@ -72,15 +72,6 @@ final class JadeStudio {
         c.restore();
     }
 
-    // Ground reflections belong behind the tyres, not on the tread.
-    void reflectedLights(Canvas c, Matrix transform) {
-        c.save();
-        c.concat(transform);
-        pool(c,crimson,162,692,142,17);
-        pool(c,crimson,464,706,146,17);
-        c.restore();
-    }
-
     void runningLights(Canvas c,Matrix transform,boolean night) {
         c.save();
         c.concat(transform);

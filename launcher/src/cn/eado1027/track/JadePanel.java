@@ -260,7 +260,6 @@ final class JadePanel extends FrameLayout {
             c.drawRect(0,0,w,h,ink);
             ink.setShader(null);
         }
-        if (night) lighting.reflectedLights(c,car.transform);
         if (!studio || night) car.drawBody(c);
         lighting.runningLights(c,car.transform,night);
         paintPlate(c);

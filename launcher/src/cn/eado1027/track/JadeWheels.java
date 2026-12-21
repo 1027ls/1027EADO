@@ -5,11 +5,14 @@ import android.graphics.*;
 /** One cached pair-spoke pattern projected onto the two wheel faces in the studio artwork. */
 final class JadeWheels {
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
-    // A separate paint keeps the chrome and the V readable under the night wheel filter.
+    // Keep a small, neutral centre cap in the same tonal range as the spokes.
     private final Paint cap = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path badge = new Path();
+    private boolean night;
     private final Shader chrome = new LinearGradient(0,-20,0,20,
-            new int[]{0xfff6fcff,0xff91aaba,0xffd0dfe6}, null, Shader.TileMode.CLAMP);
+            new int[]{0xffc6ccd0,0xff76828b,0xffa3afb5}, null, Shader.TileMode.CLAMP);
+    private final Shader nightChrome = new LinearGradient(0,-20,0,20,
+            new int[]{0xff869597,0xff56676c,0xff74848a}, null, Shader.TileMode.CLAMP);
     private final Bitmap spokes = Bitmap.createBitmap(224, 224, Bitmap.Config.ARGB_8888);
     private final Matrix rear = pose(723,607,42.4f,76.5f,.073f,.029f,-.027f);
     private final Matrix front = pose(1125.5f,572,29f,61.8f,.111f,.025f,-.056f);
@@ -62,11 +65,14 @@ final class JadeWheels {
         }
     }
 
-    void setNight(boolean night) { paint.setColorFilter(night ? dim : null); }
+    void setNight(boolean night) {
+        this.night = night;
+        paint.setColorFilter(night ? dim : null);
+    }
 
     void draw(Canvas c,float phase) {
-        render(c,rear,phase,1.24f,1f);
-        render(c,front,phase,1.46f,1.08f);
+        render(c,rear,phase,1f,.80f);
+        render(c,front,phase,1.13f,.86f);
     }
 
     private void render(Canvas c,Matrix pose,float phase,float capWidth,float capHeight) {
@@ -100,12 +106,12 @@ final class JadeWheels {
         c.scale(capWidth,capHeight);
         cap.setColor(0xff050a10);
         c.drawCircle(0,0,22,cap);
-        cap.setShader(chrome);
+        cap.setShader(night ? nightChrome : chrome);
         c.drawCircle(0,0,19.5f,cap);
         cap.setShader(null);
-        cap.setColor(0xff0b1c30);
+        cap.setColor(0xff101a20);
         c.drawCircle(0,0,16,cap);
-        cap.setColor(0xfff5fcff);
+        cap.setColor(night ? 0xffa1b1b5 : 0xffd3dadd);
         c.drawPath(badge,cap);
         c.restore();
     }
