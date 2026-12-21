@@ -551,6 +551,8 @@ public final class LauncherActivity extends Activity {
 
     private void addAmapWidget(FrameLayout map) {
         amapHomeWidget = new AmapHomeWidget(this, () -> openApp(AmapHomeWidget.AMAP_PACKAGE));
+        amapHomeWidget.applyNight(night);
+        if (conditions != null) amapHomeWidget.setLocation(conditions.getState());
         map.addView(amapHomeWidget, new FrameLayout.LayoutParams(-1, -1));
         if (resumed) {
             amapHomeWidget.start();
@@ -559,7 +561,9 @@ public final class LauncherActivity extends Activity {
     }
 
     private boolean floatingMapEnabled() {
-        return LauncherPreferences.prefs(this).getBoolean(AMAP_FLOAT_ENABLED, true);
+        SharedPreferences p = LauncherPreferences.prefs(this);
+        if (p.contains("jade-map-native-window")) return p.getBoolean("jade-map-native-window",false);
+        return !AmapHomeWidget.hasJadeMap(this) && p.getBoolean(AMAP_FLOAT_ENABLED,true);
     }
 
     private boolean supportsMountedAmapOverlay() {
@@ -794,6 +798,7 @@ public final class LauncherActivity extends Activity {
     }
     private void renderConditions(LocalConditionsController.State state) {
         if (clockPanel != null) clockPanel.setConditions(state);
+        if (amapHomeWidget != null) amapHomeWidget.setLocation(state);
         if (conditionsInfo != null) setTextIfChanged(conditionsInfo, conditionsDetail(state));
         if (conditionsSource != null) {
             setTextIfChanged(conditionsSource, "天气数据：" + state.sourceLabel + "  ↗");
@@ -927,8 +932,8 @@ public final class LauncherActivity extends Activity {
                 });
                 if (supportsMountedAmapOverlay()) {
                     boolean enabled = floatingMapEnabled();
-                    addSetting(box, enabled ? "关闭高德悬浮地图" : "开启高德悬浮地图", () -> {
-                        LauncherPreferences.prefs(this).edit().putBoolean(AMAP_FLOAT_ENABLED, !enabled).apply();
+                    addSetting(box, enabled ? "使用青瓷地图 · 高德小组件" : "使用高德原生悬浮地图", () -> {
+                        LauncherPreferences.prefs(this).edit().putBoolean("jade-map-native-window", !enabled).apply();
                         recreate();
                     });
                 } else {
@@ -1114,6 +1119,7 @@ public final class LauncherActivity extends Activity {
         refreshThemeBindings();
         if (navigation != null) navigation.applyNight(night);
         if (workspace != null) workspace.applyNight(night);
+        if (amapHomeWidget != null) amapHomeWidget.applyNight(night);
         if (playerPage != null) playerPage.applyNight(night);
         if (musicPanel != null) musicPanel.applyNight(night);
         if (speedBadge != null) speedBadge.setNight(night);

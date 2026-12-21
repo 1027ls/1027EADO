@@ -5,17 +5,13 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
-import android.graphics.Color;
+import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Matrix;
-import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
-import android.graphics.drawable.GradientDrawable;
-import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
-import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /** Presents the real map image delivered to the approved high-resolution Amap widget. */
@@ -23,16 +19,18 @@ final class AmapMapPreview extends FrameLayout {
     interface ZoomAction { void zoom(boolean increase); }
 
     private final ImageView map;
-    private final LinearLayout zoom;
-    private final TextView zoomIn, zoomOut;
+    private final JadeMapChrome chrome;
+    private final int nextName, distanceId, distanceUnit, turnIcon, gpsWait, gpsContainer,
+            minutes, hours, days, totalId, totalUnit, currentName, currentGuide;
+    private float offsetX, offsetY;
+    private final Runnable restoreCenter = this::center;
     private final int quietMapId, movingMapId, guidanceMapId;
     private final int zoomInId, zoomOutId, alternateZoomInId, alternateZoomOutId;
     private final Bitmap placeholder;
     private final ZoomAction widgetZoom;
     private final Matrix mapTransform = new Matrix();
     private Bitmap shown;
-    private boolean quietFrame;
-    private boolean thumbnailMode;
+    private boolean quietFrame, routeFrame;
     private View nativeZoomIn, nativeZoomOut;
 
     static AmapMapPreview create(Context context, Runnable openMap, ZoomAction widgetZoom) {
@@ -57,6 +55,19 @@ final class AmapMapPreview extends FrameLayout {
         int placeholderId = resource(source, "widget_drawable_whole_backgroud", "drawable");
         placeholder = placeholderId == 0 ? null : bitmap(source.getDrawable(placeholderId));
 
+        nextName = resource(source,"auto_widget_next_road_name_tv","id");
+        distanceId = resource(source,"auto_widget_next_road_distance_tv","id");
+        distanceUnit = resource(source,"auto_widget_next_road_distance_unit_tv","id");
+        turnIcon = resource(source,"auto_widget_turn_info_iv","id");
+        gpsWait = resource(source,"widget_daohang_gps_loading","id");
+        gpsContainer = resource(source,"widget_daohang_nogps_container","id");
+        minutes = resource(source,"widget_total_time_min","id");
+        hours = resource(source,"widget_total_time_hour","id");
+        days = resource(source,"widget_total_time_day","id");
+        totalId = resource(source,"widget_total_distance","id");
+        totalUnit = resource(source,"widget_total_distance_unit","id");
+        currentName = resource(source,"auto_widget_current_road_name_tv","id");
+        currentGuide = resource(source,"daohang_current_road_name","id");
         map = new ImageView(context);
         map.setScaleType(ImageView.ScaleType.MATRIX);
         map.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -65,35 +76,64 @@ final class AmapMapPreview extends FrameLayout {
         setContentDescription("高德地图，打开全屏导航");
         setOnClickListener(v -> openMap.run());
 
-        TextView attribution = label("高德地图", 13);
-        attribution.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        attribution.setGravity(Gravity.CENTER);
-        attribution.setPadding(dp(9), 0, dp(9), 0);
-        LayoutParams brand = new LayoutParams(LayoutParams.WRAP_CONTENT, dp(27), Gravity.BOTTOM | Gravity.START);
-        brand.setMargins(dp(12), 0, dp(12), dp(12));
-        addView(attribution, brand);
-
-        zoom = new LinearLayout(context);
-        zoom.setOrientation(LinearLayout.VERTICAL);
-        zoomIn = zoomButton("+", "放大地图", true);
-        zoomOut = zoomButton("−", "缩小地图", false);
-        LayoutParams controls = new LayoutParams(dp(52), LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL | Gravity.END);
-        controls.setMarginEnd(dp(14));
-        addView(zoom, controls);
+        chrome = new JadeMapChrome(context, openMap, this::changeZoom, this::center);
+        addView(chrome, new LayoutParams(-1,-1));
         setVisibility(GONE);
     }
 
-    boolean update(AppWidgetHostView host) {
-        ImageView quiet = image(host, quietMapId);
-        ImageView guidance = image(host, guidanceMapId);
-        // Keep the actual provider layout whenever it supplies turn instructions.
-        if (guidance != null && guidance.isShown()) return clear();
+    void setLocation(String place) { chrome.setLocation(place); }
+    void setNight(boolean night) {
+        // Subtle channel balance, without replacing road or congestion colours.
+        map.setColorFilter(new ColorMatrixColorFilter(night ? new float[]{
+                .91f,.02f,0,0,0,  .02f,1.02f,.06f,0,6,  0,.10f,.86f,0,2,  0,0,0,1,0
+        } : new float[]{
+                .95f,.02f,0,0,3,  0,.98f,.02f,0,3,  0,.06f,.91f,0,1,  0,0,0,1,0
+        }));
+        chrome.setNight(night);
+    }
 
-        Bitmap frame = frame(quiet);
-        boolean isQuiet = frame != null;
-        if (!isQuiet) frame = frame(image(host, movingMapId));
+    private static boolean visible(View root, int id) {
+        View v = id == 0 ? null : root.findViewById(id);
+        return v != null && v.isShown();
+    }
+
+    private static String text(View root, int id) {
+        View view = id == 0 ? null : root.findViewById(id);
+        return view instanceof TextView && view.isShown() ?
+                ((TextView)view).getText().toString().trim() : "";
+    }
+
+    boolean update(AppWidgetHostView host) {
+        ImageView guidance = image(host, guidanceMapId);
+        boolean guiding = guidance != null && guidance.isShown();
+        Bitmap frame = frame(guiding ? guidance : image(host,quietMapId));
+        boolean isQuiet = !guiding && frame != null;
+        if (!guiding && frame == null) frame = frame(image(host, movingMapId));
         if (frame == null) return clear();
 
+        Drawable turn = null;
+        String distance = "", next = "", summary = "";
+        if (guiding) {
+            // Use the provider's maneuver, including special intersections. Never guess from a bearing.
+            if (visible(host,gpsWait) || visible(host,gpsContainer)) return clear();
+            ImageView turnView = image(host,turnIcon);
+            if (turnView == null || !turnView.isShown() || turnView.getDrawable()==null) return clear();
+            turn = turnView.getDrawable();
+            String segment = text(host,distanceId), unit = text(host,distanceUnit);
+            next = text(host,nextName);
+            if (next.isEmpty() || segment.isEmpty() || unit.isEmpty() || segment.contains("--")) return clear();
+            distance = segment + " " + unit;
+            String total = text(host,totalId), units = text(host,totalUnit);
+            if (total.isEmpty() || units.isEmpty()) return clear();
+            summary = JadeRoute.summary(text(host,days), text(host,hours), text(host,minutes),
+                    total + " " + units, System.currentTimeMillis());
+            if (summary.isEmpty()) return clear();
+            offsetX = offsetY = 0;
+        }
+        if (routeFrame != guiding) {
+            routeFrame = guiding;
+            offsetX = offsetY = 0;
+        }
         if (shown != frame || isQuiet != quietFrame) {
             shown = frame;
             quietFrame = isQuiet;
@@ -106,29 +146,42 @@ final class AmapMapPreview extends FrameLayout {
         nativeZoomOut = visibleButton(host, zoomOutId);
         if (nativeZoomIn == null) nativeZoomIn = visibleButton(host, alternateZoomInId);
         if (nativeZoomOut == null) nativeZoomOut = visibleButton(host, alternateZoomOutId);
-        zoomIn.setVisibility(!thumbnailMode && (nativeZoomIn != null || widgetZoom != null) ? VISIBLE : GONE);
-        zoomOut.setVisibility(!thumbnailMode && (nativeZoomOut != null || widgetZoom != null) ? VISIBLE : GONE);
-        zoom.setVisibility(!thumbnailMode && (nativeZoomIn != null || nativeZoomOut != null || widgetZoom != null) ? VISIBLE : GONE);
+        chrome.bind(text(host,guiding ? currentGuide : currentName), turn, distance,
+                next, summary, nativeZoomIn != null || widgetZoom != null,
+                nativeZoomOut != null || widgetZoom != null);
         setVisibility(VISIBLE);
         return true;
     }
 
-    void setThumbnailMode(boolean value) {
-        thumbnailMode = value;
-        if (value) zoom.setVisibility(GONE);
+    void pan(float dx,float dy) {
+        if (shown == null || routeFrame) return;
+        offsetX += dx; offsetY += dy;
+        positionMap(getWidth(),getHeight());
+        removeCallbacks(restoreCenter);
+        postDelayed(restoreCenter,6500);
+    }
+
+    private void center() {
+        removeCallbacks(restoreCenter);
+        offsetX = offsetY = 0;
+        positionMap(getWidth(),getHeight());
     }
 
     boolean clear() {
+        removeCallbacks(restoreCenter);
+        offsetX = offsetY = 0;
         if (shown != null) {
             map.setImageDrawable(null);
             shown = null;
         }
         nativeZoomIn = nativeZoomOut = null;
+        routeFrame = false;
         setVisibility(GONE);
         return false;
     }
 
     void changeZoom(boolean increase) {
+        center();
         View nativeAction = increase ? nativeZoomIn : nativeZoomOut;
         if (nativeAction != null && nativeAction.isShown() && nativeAction.performClick()) return;
         if (widgetZoom != null) widgetZoom.zoom(increase);
@@ -150,7 +203,10 @@ final class AmapMapPreview extends FrameLayout {
         // is generally drawn. A strong crop cuts off the position at other zoom levels.
         float y = (height - drawnHeight) * (quietFrame ? .57f : .5f);
         mapTransform.setScale(scale, scale);
-        mapTransform.postTranslate((width - imageWidth * scale) / 2f, y);
+        float x = (width - imageWidth * scale) / 2f;
+        offsetX = Math.max(x,Math.min(-x,offsetX));
+        offsetY = Math.max(height - drawnHeight - y,Math.min(-y,offsetY));
+        mapTransform.postTranslate(x + offsetX, y + offsetY);
         map.setImageMatrix(mapTransform);
     }
 
@@ -181,30 +237,6 @@ final class AmapMapPreview extends FrameLayout {
         }
     }
 
-    private TextView zoomButton(String title, String description, boolean increase) {
-        TextView button = label(title, 26);
-        button.setGravity(Gravity.CENTER);
-        button.setContentDescription(description);
-        button.setOnClickListener(v -> changeZoom(increase));
-        LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(49));
-        position.topMargin = dp(3);
-        zoom.addView(button, position);
-        return button;
-    }
-
-    private TextView label(String text, int sp) {
-        TextView label = new TextView(getContext());
-        label.setText(text);
-        label.setTextSize(sp);
-        label.setTextColor(Color.WHITE);
-        label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        GradientDrawable surface = new GradientDrawable();
-        surface.setColor(0xe6213448);
-        surface.setCornerRadius(dp(9));
-        label.setBackground(surface);
-        return label;
-    }
-
     private static int resource(Resources source, String name, String type) {
         return source.getIdentifier(name, type, AmapHomeWidget.AMAP_PACKAGE);
     }
@@ -223,5 +255,4 @@ final class AmapMapPreview extends FrameLayout {
         return button != null && button.isShown() && button.isEnabled() && button.hasOnClickListeners() ? button : null;
     }
 
-    private int dp(float value) { return Math.round(value * getResources().getDisplayMetrics().density); }
 }

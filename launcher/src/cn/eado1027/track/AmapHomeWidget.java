@@ -65,7 +65,8 @@ public final class AmapHomeWidget extends FrameLayout {
     private final Runnable refreshMap = this::updateMap;
     private AppWidgetHostView widgetView;
     private AmapMapPreview preview;
-    private AmapMapPreview thumbnailPreview;
+    private boolean night, multiTouch;
+    private String place = "";
     private Listener listener;
     private boolean listening, released;
     private boolean suppressTouch;
@@ -94,6 +95,15 @@ public final class AmapHomeWidget extends FrameLayout {
         } catch (PackageManager.NameNotFoundException | RuntimeException unavailable) { return false; }
     }
 
+    static boolean hasJadeMap(Context context) {
+        try {
+            int id=context.getSharedPreferences(PREFS,Context.MODE_PRIVATE).getInt(ID,AppWidgetManager.INVALID_APPWIDGET_ID);
+            if (id == AppWidgetManager.INVALID_APPWIDGET_ID) return false;
+            AppWidgetProviderInfo info = AppWidgetManager.getInstance(context).getAppWidgetInfo(id);
+            return info != null && PROVIDER.equals(info.provider);
+        } catch (RuntimeException unavailable) { return false; }
+    }
+
     static boolean hasApprovedCarWidget(Context context) {
         if (!AMAP_PACKAGE.equals(LauncherPreferences.mapPackage(context)) || !carProviderAvailable(context)) return false;
         try {
@@ -120,6 +130,7 @@ public final class AmapHomeWidget extends FrameLayout {
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
+            multiTouch = false;
             suppressTouch = false;
             pinchApplied = false;
             pinchSpan = 0;
@@ -127,11 +138,15 @@ public final class AmapHomeWidget extends FrameLayout {
             touchY = event.getY();
         }
         if (event.getPointerCount() > 1) {
+            multiTouch = true;
             cancelClick(event);
             updatePinch(event);
         } else if (action == MotionEvent.ACTION_MOVE
-                && (Math.abs(event.getX() - touchX) > touchSlop || Math.abs(event.getY() - touchY) > touchSlop)) {
+                && !multiTouch && (suppressTouch || Math.abs(event.getX() - touchX) > touchSlop || Math.abs(event.getY() - touchY) > touchSlop)) {
             cancelClick(event);
+            if (preview != null && preview.isShown())
+                preview.pan(event.getX()-touchX,event.getY()-touchY);
+            touchX=event.getX(); touchY=event.getY();
         }
         if (suppressTouch) return true;
         return super.dispatchTouchEvent(event);
@@ -197,13 +212,14 @@ public final class AmapHomeWidget extends FrameLayout {
         return Collections.unmodifiableList(result);
     }
 
-    /** Mirrors the already-bound widget image; it does not allocate another widget or map session. */
-    AmapMapPreview createThumbnail(Runnable openMap) {
-        if (thumbnailPreview == null) {
-            thumbnailPreview = AmapMapPreview.create(activity, openMap, null);
-            if (thumbnailPreview != null) thumbnailPreview.setThumbnailMode(true);
-        }
-        return thumbnailPreview;
+    void setLocation(LocalConditionsController.State data) {
+        place = data != null && data.locationAvailable ? data.locationLabel : "";
+        if (preview != null) preview.setLocation(place);
+    }
+
+    void applyNight(boolean value) {
+        night = value;
+        if (preview != null) preview.setNight(value);
     }
 
     /** Receives cached RemoteViews and future updates; never allocates an ID or prompts. */
@@ -242,7 +258,11 @@ public final class AmapHomeWidget extends FrameLayout {
                         widgetZoomAvailable = supportsWidgetZoom();
                         preview = AmapMapPreview.create(activity, openMap,
                                 widgetZoomAvailable ? this::sendWidgetZoom : null);
-                        if (preview != null) addView(preview, new FrameLayout.LayoutParams(-1, -1));
+                        if (preview != null) {
+                            preview.setLocation(place);
+                            preview.setNight(night);
+                            addView(preview, new FrameLayout.LayoutParams(-1, -1));
+                        }
                     }
                 } catch (RuntimeException unavailable) { showEmpty("高德小组件加载失败", false); return; }
             }
@@ -433,16 +453,20 @@ public final class AmapHomeWidget extends FrameLayout {
         main.post(refreshMap);
     }
     private void updateMap() {
-        boolean covered = widgetView != null && preview != null && listening && preview.update(widgetView);
+        boolean covered = false;
+        if (widgetView != null && preview != null && listening) {
+            try { covered = preview.update(widgetView); }
+            catch (RuntimeException unsupportedFrame) {
+                // Surface the original RemoteViews for unknown provider layouts.
+                covered = false;
+            }
+        }
         if (preview != null && !covered) preview.clear();
         if (widgetView != null) {
             widgetView.setAlpha(covered ? 0f : 1f);
             widgetView.setImportantForAccessibility(covered ? IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                     : IMPORTANT_FOR_ACCESSIBILITY_AUTO);
         }
-        boolean thumb = thumbnailPreview != null && widgetView != null && preview != null
-                && listening && thumbnailPreview.update(widgetView);
-        if (thumbnailPreview != null && !thumb) thumbnailPreview.clear();
     }
     private void clearWidget() {
         main.removeCallbacks(refreshMap);
@@ -458,9 +482,11 @@ public final class AmapHomeWidget extends FrameLayout {
         LinearLayout empty = new LinearLayout(activity);
         empty.setOrientation(LinearLayout.VERTICAL); empty.setGravity(Gravity.CENTER);
         TextView label = new TextView(activity); label.setText(message); label.setGravity(Gravity.CENTER);
+        label.setTextColor(0xffedfff9);
+        empty.setBackgroundColor(0xff103c31);
         empty.addView(label, new LinearLayout.LayoutParams(-1, -2));
         if (canAdd) {
-            Button add = new Button(activity); add.setText(pendingId() == AppWidgetManager.INVALID_APPWIDGET_ID ? "添加" : "继续");
+            Button add = new Button(activity); add.setText(pendingId() == AppWidgetManager.INVALID_APPWIDGET_ID ? "添加青瓷地图" : "继续");
             add.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View view) { requestBind(); }
             });

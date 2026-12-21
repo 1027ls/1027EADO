@@ -114,7 +114,8 @@ final class JadePanel extends FrameLayout {
         if (state == null) return;
         temp = state.weatherAvailable ? String.format(Locale.CHINA, "%.0f°C",state.temperatureC) : "--°C";
         weather = state.weatherAvailable ? state.weatherLabel.replace(temp,"").replace("今日","").trim() : "天气";
-        place = TextUtils.isEmpty(state.locationLabel) ? "定位中" : state.locationLabel;
+        place = JadeRoute.place(state.locationLabel, "");
+        if (place.isEmpty()) place = state.locationAvailable ? "已定位" : "定位中";
         if (!state.locationAvailable) {
             if (locationDisabled()) place = "系统定位已关闭";
             else if (!Settings.fine(activity)) place = "定位未授权";
