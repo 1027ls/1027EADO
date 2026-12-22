@@ -28,6 +28,28 @@ final class JadePanel extends FrameLayout {
     private String plate = "";
     private final MusicRhythmView rhythm;
     private final JadeClimate climate;
+    private final DriveInstruments instruments;
+    private final DriveInstruments.Reading reading=new DriveInstruments.Reading();
+    private final DrivePropertyReader reader;
+    private CarState.Snapshot liveState;
+    private boolean showInstruments;
+    private String velocity="—", revs="";
+    private final Runnable refreshInstruments=new Runnable() {
+        @Override public void run() {
+            if (released || liveState==null) return;
+            long now=android.os.SystemClock.elapsedRealtime();
+            reader.connect();
+            int oldSpeed=reading.kmh, oldRpm=reading.rpm;
+            instruments.read(now, TrackService.visualMotion.gpsKmh(now),reading);
+            if (reading.kmh!=oldSpeed || reading.rpm!=oldRpm) {
+                velocity=reading.kmh<0 ? "—" : Integer.toString(reading.kmh);
+                revs=reading.rpm<0 ? "" : Integer.toString(reading.rpm);
+                if (showInstruments) invalidate();
+            }
+            car.update(liveState,true,reading);
+            postDelayed(this,200);
+        }
+    };
     private final View ribbon;
     private final TextPaint ink = new TextPaint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     private final Typeface medium = Typeface.create("sans-serif-medium", Typeface.NORMAL);
@@ -53,6 +75,9 @@ final class JadePanel extends FrameLayout {
               Runnable wallpaper, Runnable userAction, Runnable editPlate) {
         super(context);
         activity = context;
+        instruments=Engine.get(context).instruments;
+        reader=new DrivePropertyReader(context,instruments);
+        refreshDisplayPreference();
         setWillNotDraw(false);
         digital = LauncherPreferences.prefs(context).getBoolean("clock-digital-mode",true);
         index = LauncherPreferences.prefs(context).getInt(BACKDROP,0);
@@ -299,6 +324,10 @@ final class JadePanel extends FrameLayout {
         } else text(c,weather,.555f*w,.148f*h,32*unit,.15f*w,muted,medium);
         text(c,temp,.72f*w,.15f*h,53*unit,.26f*w,fg,heavy);
         text(c,place,.56f*w,.245f*h,29*unit,.41f*w,night ? muted : fg,medium);
+        if (showInstruments) {
+            meter(c,velocity,"km/h",.058f*w,.353f*h,unit,lightText);
+            if (!revs.isEmpty()) meter(c,revs,"rpm",.739f*w,.353f*h,unit,lightText);
+        }
         ink.setColor(active ? night ? 0xff62dcc6 : 0xff00a688 : night ? 0xff7491aa : 0xff87988e);
         c.drawCircle(.073f*w,.928f*h,10*unit,ink);
         ink.setColor(night ? 0xff102333 : lightText ? 0xff0c3b30 : Color.WHITE);
@@ -312,6 +341,35 @@ final class JadePanel extends FrameLayout {
         c.restoreToCount(save);
     }
 
+    private void meter(Canvas c,String number,String label,float left,float middle,float u,boolean dark) {
+        float length=label.equals("rpm")?185:166;
+        int layer=c.save();
+        c.translate(left,middle);
+        c.scale(u,u);
+        ink.setColor(dark ? 0xe015363b : 0xeaf4fcf9);
+        dst.set(0,-29,length,29);
+        c.drawRoundRect(dst,29,29,ink);
+        ink.setColor(dark ? 0xff70e7cb : 0xff00816a);
+        c.drawCircle(15,0,3.5f,ink);
+        ink.setTypeface(heavy);
+        ink.setTextSize(37);
+        ink.setColor(dark ? 0xffedfff9 : 0xff063c33);
+        c.drawText(number,24,13,ink);
+        ink.setTypeface(medium);
+        ink.setTextSize(21);
+        ink.setColor(dark ? 0xffb5d8d2 : 0xff35675d);
+        c.drawText(label,length-15-ink.measureText(label),10,ink);
+        c.restoreToCount(layer);
+    }
+
+    String readerStatus() {
+        return "车速来源  "+reading.origin()+"\n"+reader.status()
+                +"\n发动机转速  "+(reading.rpm<0 ? "暂无数据" : reading.rpm+" rpm");
+    }
+    void refreshDisplayPreference() {
+        showInstruments=LauncherPreferences.prefs(activity).getBoolean(DriveInstruments.SHOW,true);
+        invalidate();
+    }
     void selectBackdrop(int choice) {
         ++wallpaperGeneration;
         index = choice;
@@ -323,14 +381,28 @@ final class JadePanel extends FrameLayout {
     }
     // A queued announcement may carry an earlier snapshot. Only the live status tick
     // and page resume refresh the readout; wheel/light events still animate immediately.
-    void vehicleEvent(CarState.Snapshot state) { if (!released) car.update(state,true); }
+    void vehicleEvent(CarState.Snapshot state) {
+        if (!released && liveState!=null && state!=null) {
+            liveState=state;
+            car.update(state,true,reading);
+        }
+    }
     void vehicleState(CarState.Snapshot state) {
         if (released) return;
-        vehicleEvent(state);
+        if (state!=null && liveState==null) {
+            liveState=state;
+            reader.start();
+            refreshInstruments.run();
+        } else vehicleEvent(state);
         climate.display(state == null ? CarState.Climate.EMPTY : state.climate);
     }
-    void pauseVehicle() { car.stop(); }
-    void release() { released = true; ++wallpaperGeneration; car.stop(); }
+    void pauseVehicle() {
+        liveState=null;
+        removeCallbacks(refreshInstruments);
+        reader.stop();
+        car.stop();
+    }
+    void release() { released = true; ++wallpaperGeneration; pauseVehicle(); }
     void loadWallpaper(Uri uri, boolean persist) {
         if (released || uri == null) return;
         final int generation = ++wallpaperGeneration;

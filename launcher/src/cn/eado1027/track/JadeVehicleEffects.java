@@ -14,6 +14,8 @@ final class JadeVehicleEffects {
     private final RadialGradient amber = new RadialGradient(0,0,1,0xffffee86,0x00ff9200,Shader.TileMode.CLAMP);
     private final RadialGradient white = new RadialGradient(0,0,1,0xffefffff,0x00d8ffff,Shader.TileMode.CLAMP);
 
+    void speed(int kmh) { motion.speed(kmh); }
+
     void step(long now, int next) {
         if ((flags & JadeSignal.BOTH) != (next & JadeSignal.BOTH)) blinkStart = now;
         flags = next;

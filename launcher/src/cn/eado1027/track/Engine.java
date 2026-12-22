@@ -28,6 +28,7 @@ public final class Engine {
         void onReverseEntered();
     }
 
+    final DriveInstruments instruments = new DriveInstruments();
     private static volatile Engine instance;
     private static final String TAG = "EadoVehicleEvents";
     private static final long RECONNECT_DELAY_MS = 1_000L;
@@ -274,6 +275,7 @@ public final class Engine {
             observeGear(source, currentGeneration, line.startsWith("I/DefHal#"), "main");
         }
         line = source.brief;
+        instruments.log(line,source.age,SystemClock.elapsedRealtime());
         CarState.Update update;
         synchronized (state) {
             if (!listening || generation != currentGeneration) return;

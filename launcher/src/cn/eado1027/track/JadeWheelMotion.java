@@ -3,6 +3,11 @@ package cn.eado1027.track;
 /** Time-based illustrative motion. A gear change ramps through zero, independent of redraw rate. */
 final class JadeWheelMotion {
     private float degrees, rate;
+    private float factor=1;
+    void speed(int kmh) {
+        // Illustrative speed curve, capped to keep wheel spokes legible on the head unit.
+        factor=kmh<0 ? 1f : Math.min(1.24f,.42f+kmh*.016f);
+    }
     private long last = -1;
 
     void step(long now, int flags) {
@@ -12,6 +17,7 @@ final class JadeWheelMotion {
                 : (flags & JadeSignal.REVERSE) != 0 ? -.126f : .214f;
         // Keep the short run-up even at the higher speed. Integrate the mean velocity
         // so changing the frame interval does not introduce a jump at start or stop.
+        goal*=factor;
         float previous = rate;
         float step = .00044f * elapsed;
         rate += Math.max(-step, Math.min(step, goal - rate));

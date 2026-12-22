@@ -43,6 +43,8 @@ import java.util.Locale;
 public final class LauncherActivity extends Activity {
     private static final int FG_LOCATION = 1028;
     private static final int AUDIO_RHYTHM = 1029;
+    private static final int CAR_READ = 1030;
+    private TextView instrumentStatus;
     private int BG = 0xFFF2F5F8;
     private int WHITE = 0xFF1D2E3A, MUTED = 0xFF6B808D, CYAN = 0xFF167E82;
     private boolean night;
@@ -77,7 +79,6 @@ public final class LauncherActivity extends Activity {
     private TextView driveRadarStatus;
     private ReverseFlashSwitch reverseFlashSwitch;
     private CarEventFlashView eventFlash;
-    private ForegroundSpeedBadge speedBadge;
     private final CarEventVoice.PlaybackDucking vehicleVoiceDucking = new CarEventVoice.PlaybackDucking() {
         @Override public boolean begin() {
             if (music == null) return false;
@@ -152,6 +153,8 @@ public final class LauncherActivity extends Activity {
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             updateStatus();
+            if (instrumentStatus!=null && clockPanel!=null)
+                setTextIfChanged(instrumentStatus, clockPanel.readerStatus());
             if (driveRadarStatus != null) setTextIfChanged(driveRadarStatus, carEngine.driveRadarStatus());
             if (rearObservation != null) setTextIfChanged(rearObservation, carEngine.rearObservation());
             if (reverseFlashSwitch != null) reverseFlashSwitch.refresh();
@@ -231,7 +234,6 @@ public final class LauncherActivity extends Activity {
             onNavigationReady();
         }
         updateDockSelection();
-        updateSpeedBadge();
         if (conditions != null) {
             conditions.start();
             if (clockPanel != null) clockPanel.setConditions(conditions.getState());
@@ -266,7 +268,6 @@ public final class LauncherActivity extends Activity {
         if (dockRibbon != null) dockRibbon.setRunning(false);
         if (conditions != null) conditions.stop();
         resumed = false;
-        updateSpeedBadge();
         main.removeCallbacks(tick);
         startup.onDesktopPaused(this);
         music.stop();
@@ -302,7 +303,6 @@ public final class LauncherActivity extends Activity {
     @Override protected void onDestroy() {
         main.removeCallbacksAndMessages(null);
         if (floatingMap != null) floatingMap.release();
-        if (speedBadge != null) speedBadge.setActive(false);
         if (themes != null) themes.stop();
         if (steering != null) steering.stop();
         if (carEngine != null) { carEngine.removeListener(carEngineListener); carEngine.stop(); }
@@ -382,7 +382,10 @@ public final class LauncherActivity extends Activity {
                 && cn.eado1027.track.Settings.prefs(this).getBoolean(cn.eado1027.track.Settings.ENABLED, true)) {
             cn.eado1027.track.Settings.start(this);
         }
-        if (request == FG_LOCATION) updateSpeedBadge();
+        if (request == CAR_READ && clockPanel!=null) {
+            clockPanel.pauseVehicle();
+            updateStatus();
+        }
         if (conditions != null && resumed) conditions.refresh();
         if (request == AUDIO_RHYTHM && rhythm != null) rhythm.refresh();
         if (startup != null) startup.startIfNeeded();
@@ -514,7 +517,6 @@ public final class LauncherActivity extends Activity {
             if (visible) playerPage.setState(music.getState());
             updateDockSelection();
             updateFloatingMap();
-            updateSpeedBadge();
             renderRhythm(rhythm.getFrame());
         });
         pager.setSwipeGate((x, y, playerVisible) -> canStartPageSwipe(x, y, playerVisible));
@@ -615,13 +617,6 @@ public final class LauncherActivity extends Activity {
         waitingForSettingsFocus = true;
         main.removeCallbacks(restoreMapAfterSettings);
         main.postDelayed(restoreMapAfterSettings, 180L);
-    }
-
-    private void updateSpeedBadge() {
-        if (speedBadge == null) return;
-        boolean active = resumed && pager != null && pager.isPlayerVisible();
-        speedBadge.setVisibility(active ? View.VISIBLE : View.GONE);
-        speedBadge.setActive(active);
     }
 
     private boolean canKeepFloatingMap() {
@@ -900,11 +895,37 @@ public final class LauncherActivity extends Activity {
         row.addView(button, params);
     }
 
+    private void showInstruments() {
+        LinearLayout box=column();
+        addSettingsSwitch(box,"主页显示车速与转速",DriveInstruments.SHOW,true,clockPanel::refreshDisplayPreference);
+        TextView info=text(clockPanel.readerStatus(),15,MUTED);
+        box.addView(info);
+        java.util.ArrayList<String> needed=new java.util.ArrayList<>();
+        if (Build.VERSION.SDK_INT>=23) {
+            for (String permission : new String[]{"android.car.permission.CAR_SPEED",
+                    "android.car.permission.CAR_ENGINE_DETAILED_3P","android.car.permission.CAR_POWERTRAIN",
+                    "android.car.permission.READ_CAR_EXTERIOR_LIGHTS"}) {
+                try {
+                    int type=getPackageManager().getPermissionInfo(permission,0).protectionLevel;
+                    if ((type & 15)==android.content.pm.PermissionInfo.PROTECTION_DANGEROUS
+                            && checkSelfPermission(permission)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
+                        needed.add(permission);
+                } catch (android.content.pm.PackageManager.NameNotFoundException ignored) { }
+            }
+        }
+        if (!needed.isEmpty()) addSetting(box,"授权读取车辆数据",() -> {
+            if (Build.VERSION.SDK_INT>=23) requestPermissions(needed.toArray(new String[0]),CAR_READ);
+        });
+        showSettingsSheet("车速与转速",box,() -> showSettingsCategory(SettingsCategory.VEHICLE_EVENTS));
+        instrumentStatus=info;
+    }
+
     private void showSettingsCategory(SettingsCategory category) {
         userAction();
         LinearLayout box = column();
         switch (category) {
             case VEHICLE_EVENTS:
+                addSetting(box, "车速与转速", this::showInstruments);
                 addSetting(box, "语音提示词", () -> CarEventVoiceSettingsView.show(this));
                 addSettingsSwitch(box, "语音播报与屏幕提示", CarEventVoice.PREF_ENABLED, DesktopFullscreen.hasVehicleBar(),
                         () -> { if (eventFlash != null) eventFlash.clear(); });
@@ -1126,7 +1147,11 @@ public final class LauncherActivity extends Activity {
                         getResources().getDisplayMetrics().heightPixels - dp(132))), backAction);
         settingsDialog = dialog;
         dialog.setOnDismissListener(d -> {
-            clearSheetBindings(); if (settingsDialog == dialog) settingsDialog = null;
+            clearSheetBindings();
+            if (settingsDialog == dialog) {
+                settingsDialog = null;
+                instrumentStatus = null;
+            }
             deferMapRestore();
             applyApps();
         });
@@ -1156,7 +1181,6 @@ public final class LauncherActivity extends Activity {
         if (amapHomeWidget != null) amapHomeWidget.applyNight(night);
         if (playerPage != null) playerPage.applyNight(night);
         if (musicPanel != null) musicPanel.applyNight(night);
-        if (speedBadge != null) speedBadge.setNight(night);
         DesktopFullscreen.apply(this);
         syncNavigationTheme(false);
     }
