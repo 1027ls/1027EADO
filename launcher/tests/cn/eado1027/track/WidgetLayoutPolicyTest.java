@@ -3,6 +3,11 @@ package cn.eado1027.track;
 public final class WidgetLayoutPolicyTest {
     private static int assertions;
     public static void main(String[] args) {
+        if (WidgetLayoutPolicy.bottomPadding(720,720)!=96
+                || WidgetLayoutPolicy.bottomPadding(720,680)!=56
+                || WidgetLayoutPolicy.bottomPadding(720,624)!=0
+                || WidgetLayoutPolicy.bottomPadding(720,560)!=0)
+            throw new AssertionError("vehicle bar overlap");
         String[] ids = {WidgetLayoutPolicy.MAP, WidgetLayoutPolicy.MUSIC, WidgetLayoutPolicy.CLOCK};
         for (String id : ids) for (int preset = 0; preset < 3; preset++) {
             WidgetLayoutPolicy.Rect r = WidgetLayoutPolicy.preset(id, preset);

@@ -40,24 +40,6 @@ public final class AmapFloatingMap {
     private final boolean supported;
     private boolean released, wanted, showRequested, retryUsed;
 
-    private boolean noticeActive;
-    private final Runnable finishNotice = () -> {
-        noticeActive = false;
-        // Re-evaluate current layout, page and visibility. Never reopen a hidden map.
-        if (showRequested) sendCurrentBounds();
-    };
-
-    boolean reservingCenter() { return noticeActive; }
-
-    void reserveCenterForDoor() {
-        if (released || !supported) return;
-        main.removeCallbacks(finishNotice);
-        main.postDelayed(finishNotice, EventCaption.DOOR_NOTICE_MS);
-        if (noticeActive) return;
-        noticeActive = true;
-        if (showRequested) sendCurrentBounds();
-    }
-
     private final Runnable geometry = new Runnable() {
         @Override public void run() { sendCurrentBounds(); }
     };
@@ -150,9 +132,8 @@ public final class AmapFloatingMap {
                 || (!showRequested && !container.hasWindowFocus()) || !container.getGlobalVisibleRect(out)) return false;
         container.getRootView().getLocationOnScreen(origin);
         out.offset(origin[0], origin[1]);
-        if (!readScreenSize() || !out.intersect(0, 0, screen.x, screen.y)) return false;
-        if (noticeActive) out.left = EventCaption.noticeMapLeft(out.left, out.right, screen.x);
-        return out.width() >= 2 && out.height() >= 2;
+        return readScreenSize() && out.intersect(0, 0, screen.x, screen.y)
+                && out.width() >= 2 && out.height() >= 2;
     }
 
     private boolean readScreenSize() {
@@ -209,7 +190,6 @@ public final class AmapFloatingMap {
         wanted = false;
         close();
         released = true;
-        main.removeCallbacks(finishNotice);
         container.removeOnLayoutChangeListener(layoutListener);
         container.removeOnAttachStateChangeListener(attachListener);
     }

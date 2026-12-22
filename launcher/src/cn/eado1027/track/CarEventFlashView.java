@@ -32,30 +32,16 @@ final class CarEventFlashView extends FrameLayout {
         fade = () -> notice.animate().alpha(0f).setDuration(160).start();
     }
 
-    void show(Events.Event event, String text, boolean night, boolean aboveMap,
-              int leftWidth, boolean reserveCenter) {
+    void show(Events.Event event, String text, boolean night, boolean aboveMap) {
         if (TextUtils.isEmpty(text) || getWidth()<=0 || getHeight()<=0) { clear(); return; }
         removeCallbacks(hide);
         removeCallbacks(fade);
         notice.animate().cancel();
         notice.setAlpha(1f);
-        size.gravity = Gravity.CENTER;
-        size.leftMargin = size.topMargin = 0;
-        if (!reserveCenter) notice.bind(event,text,night,getWidth(),getHeight(),size);
-        if (aboveMap && !reserveCenter) showAboveMap();
-        else restoreInline();
-        if (!separate) {
-            // A normal view cannot draw over Amap's external window. Fit even
-            // custom phrases to the safe panel when overlay access is absent.
-            if (aboveMap) {
-                int lane = leftWidth > 0 ? Math.min(leftWidth, getWidth()) : getWidth()/2;
-                notice.bind(event,text,night,lane,getHeight(),size);
-                size.gravity = Gravity.LEFT | (reserveCenter ? Gravity.TOP : Gravity.CENTER_VERTICAL);
-                size.leftMargin = Math.max(0, (lane - size.width)/2);
-                if (reserveCenter) size.topMargin = getHeight()/16;
-            }
-            notice.setLayoutParams(size);
-        }
+        notice.bind(event,text,night,getWidth(),getHeight(),size);
+        if (!aboveMap) restoreInline();
+        if (aboveMap) showAboveMap();
+        if (!separate) notice.setLayoutParams(size);
         notice.setVisibility(VISIBLE);
         notice.pulse.cancel();
         notice.phase = 0;

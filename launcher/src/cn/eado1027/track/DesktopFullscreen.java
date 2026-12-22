@@ -25,15 +25,36 @@ final class DesktopFullscreen {
         return base.createConfigurationContext(configuration);
     }
 
-    static void setVehicleBarHidden(Activity activity, boolean hidden) {
+    // The FYT HVAC strip belongs to SystemUI. Some firmware supplies no insets
+    // for it, while other builds already size the activity above the strip.
+    static void showVehicleBar(Activity activity) {
         if (!hasVehicleBar()) return;
-        // Changan draws its HVAC bar in a separate SystemUI window.
-        String action = hidden ? "com.incall.action.AirBottomView.Hide" : "com.incall.action.AirBottomView.Show";
-        activity.sendBroadcast(new Intent(action).setPackage("com.android.systemui")
-                .addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES));
+        activity.sendBroadcast(new Intent("com.incall.action.AirBottomView.Show")
+                .setPackage("com.android.systemui").addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES));
+    }
+
+    static void fitVehicleBar(Activity activity) {
+        if (!hasVehicleBar()) return;
+        View content = activity.findViewById(android.R.id.content);
+        if (content == null) return;
+        int base = content.getPaddingBottom();
+        int[] xy = new int[2];
+        android.graphics.Point panel = new android.graphics.Point();
+        content.addOnLayoutChangeListener((view,l,t,r,b,ol,ot,or,ob) -> {
+            activity.getWindowManager().getDefaultDisplay().getRealSize(panel);
+            view.getLocationOnScreen(xy);
+            int pad = WidgetLayoutPolicy.bottomPadding(panel.y, xy[1]+view.getHeight());
+            if (view.getPaddingBottom()!=base+pad)
+                view.setPadding(view.getPaddingLeft(),view.getPaddingTop(),view.getPaddingRight(),base+pad);
+        });
     }
     static void apply(Activity activity) {
         Window window = activity.getWindow();
+        if (hasVehicleBar()) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
+            window.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN);
+            return;
+        }
         window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         if (Build.VERSION.SDK_INT >= 28) Api28.allowShortEdges(window);
         if (Build.VERSION.SDK_INT >= 30) { Api30.hideBars(window); return; }

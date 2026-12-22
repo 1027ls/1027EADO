@@ -72,6 +72,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        DesktopFullscreen.fitVehicleBar(this);
         getWindow().setFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN,
                 android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN);
         prefs = Settings.prefs(this);
@@ -95,7 +96,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onResume() {
         super.onResume();
-        DesktopFullscreen.setVehicleBarHidden(this, true);
+        DesktopFullscreen.showVehicleBar(this);
         if (!DesktopSession.isActive()) {
             startActivity(new Intent(this, LauncherActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP));
             finish();
@@ -109,7 +110,6 @@ public final class MainActivity extends Activity {
     }
 
     @Override public void onPause() {
-        DesktopFullscreen.setVehicleBarHidden(this, false);
         if (pageTheme != null) pageTheme.stop();
         prefs.unregisterOnSharedPreferenceChangeListener(watcher);
         super.onPause();

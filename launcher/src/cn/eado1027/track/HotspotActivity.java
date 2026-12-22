@@ -52,6 +52,7 @@ public final class HotspotActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        DesktopFullscreen.fitVehicleBar(this);
         getWindow().setFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN,
                 android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN);
         if (Build.VERSION.SDK_INT < 21) {
@@ -118,7 +119,7 @@ public final class HotspotActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        DesktopFullscreen.setVehicleBarHidden(this, true);
+        DesktopFullscreen.showVehicleBar(this);
         if (pageTheme == null) pageTheme = new InternalPageTheme(this);
         pageTheme.start();
         restoreOverlayWindow();
@@ -130,7 +131,6 @@ public final class HotspotActivity extends Activity {
     }
 
     @Override protected void onPause() {
-        DesktopFullscreen.setVehicleBarHidden(this, false);
         if (pageTheme != null) pageTheme.stop();
         super.onPause();
     }

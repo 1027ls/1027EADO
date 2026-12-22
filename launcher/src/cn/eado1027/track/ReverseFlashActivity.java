@@ -44,6 +44,7 @@ public final class ReverseFlashActivity extends Activity {
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        DesktopFullscreen.fitVehicleBar(this);
         if (Build.VERSION.SDK_INT < 24) { finish(); return; }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         // Keep the window resizable on Android 9 when the landscape keyboard appears.
@@ -184,7 +185,7 @@ public final class ReverseFlashActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         if (controller == null) return;
-        DesktopFullscreen.setVehicleBarHidden(this, true);
+        DesktopFullscreen.showVehicleBar(this);
         poll.run();
     }
 
@@ -193,7 +194,6 @@ public final class ReverseFlashActivity extends Activity {
         if (controller != null) {
             pin.setText("");
             code.setText("");
-            DesktopFullscreen.setVehicleBarHidden(this, false);
         }
         super.onPause();
     }

@@ -32,21 +32,6 @@ final class EventCaption {
                 || "hazard_on".equals(event.key));
     }
 
-    // The factory door toast does not have to take focus. Keep the middle half
-    // free for a short interval, independently of the spoken caption's lifetime.
-    static final int DOOR_NOTICE_MS = 4000;
-
-    static boolean doorNotice(Events.Event event) {
-        return event != null && mark(event) == Mark.DOOR;
-    }
-
-    static int noticeMapLeft(int left, int right, int screenWidth) {
-        int edge = screenWidth - screenWidth / 4;
-        // Only the right-hand panel can yield. Never expand or create a sliver.
-        if (left < screenWidth / 3 || left >= edge || right - edge < screenWidth / 8) return left;
-        return edge;
-    }
-
     static int duration(int characters) {
         return 2000 + Math.min(20, Math.max(0,characters-10))*100;
     }

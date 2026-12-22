@@ -2,6 +2,12 @@ package cn.eado1027.track;
 
 /** Device-independent coordinates for the desktop's 12 by 8 workspace. */
 public final class WidgetLayoutPolicy {
+    static int bottomPadding(int screenHeight, int contentBottom) {
+        // 96 physical pixels at 720p when the vendor bar is a separate overlay.
+        int strip = Math.round(screenHeight * (96f / 720f));
+        return Math.max(0, strip - Math.max(0, screenHeight - contentBottom));
+    }
+
     public static final int COLUMNS = 12, ROWS = 8;
     public static final int MAP_LEFT = 0, MAP_RIGHT = 1, MAP_FULL = 2;
     public static final int DEFAULT_PRESET = MAP_RIGHT;

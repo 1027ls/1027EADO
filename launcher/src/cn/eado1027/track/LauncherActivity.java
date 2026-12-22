@@ -106,13 +106,6 @@ public final class LauncherActivity extends Activity {
                 android.util.Log.i("EadoCarEventVoice", "Skipped event=" + event.key + " reason=screen_inactive");
                 return;
             }
-            // This happens on the main thread before voice filtering or playback.
-            // A factory notice may appear even with all desktop speech disabled.
-            if (EventCaption.doorNotice(event) && floatingMap != null && resumed
-                    && pager != null && !pager.isPlayerVisible() && !carEngine.cameraOverlayBlocked()) {
-                if (eventFlash != null && !floatingMap.reservingCenter()) eventFlash.clear();
-                floatingMap.reserveCenterForDoor();
-            }
             if (eventVoiceEnabled()) {
                 android.util.Log.i("EadoCarEventVoice", "Dispatch event=" + event.key);
                 CarEventVoice.speak(LauncherActivity.this, event, state, text -> {
@@ -154,8 +147,8 @@ public final class LauncherActivity extends Activity {
     private Boolean lastMapNight;
     private boolean navigationThemeReady;
     private final Runnable retryNavigationTheme = () -> syncNavigationTheme(true);
-    private final Runnable hideVehicleBar = () -> {
-        if (resumed && hasWindowFocus()) DesktopFullscreen.setVehicleBarHidden(this, true);
+    private final Runnable restoreVehicleBar = () -> {
+        if (resumed && hasWindowFocus()) DesktopFullscreen.showVehicleBar(this);
     };
     private final Runnable tick = new Runnable() {
         @Override public void run() {
@@ -175,6 +168,7 @@ public final class LauncherActivity extends Activity {
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        DesktopFullscreen.fitVehicleBar(this);
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN, WindowManager.LayoutParams.FLAG_FULLSCREEN);
         DesktopFullscreen.apply(this);
         getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(BG));
@@ -224,7 +218,7 @@ public final class LauncherActivity extends Activity {
         super.onResume();
         DesktopFullscreen.apply(this);
         resumed = true;
-        DesktopFullscreen.setVehicleBarHidden(this, true);
+        DesktopFullscreen.showVehicleBar(this);
         DesktopReturnBallService.setLauncherVisible(true);
         DesktopReturnBallService.startIfAllowed(this);
         applyApps();
@@ -263,8 +257,7 @@ public final class LauncherActivity extends Activity {
         if (eventFlash != null) eventFlash.clear();
         DesktopReturnBallService.setLauncherVisible(false);
         if (floatingMap != null) floatingMap.setVisible(false);
-        main.removeCallbacks(hideVehicleBar);
-        DesktopFullscreen.setVehicleBarHidden(this, false);
+        main.removeCallbacks(restoreVehicleBar);
         if (homeAmbient != null) homeAmbient.setRunning(false);
         if (rhythm != null) rhythm.stop();
         if (playerPage != null) playerPage.onVisible(false);
@@ -287,8 +280,8 @@ public final class LauncherActivity extends Activity {
         if (focused) {
             DesktopFullscreen.apply(this);
             if (DesktopFullscreen.hasVehicleBar()) {
-                main.removeCallbacks(hideVehicleBar);
-                main.postDelayed(hideVehicleBar, 500);
+                main.removeCallbacks(restoreVehicleBar);
+                main.postDelayed(restoreVehicleBar, 500);
             }
         }
         if (startup != null) startup.onWindowFocusChanged(this, focused);
@@ -447,8 +440,8 @@ public final class LauncherActivity extends Activity {
             navigation.setStatusListener((status, embedded, interactive) -> {
                 if (embedded) onNavigationReady();
                 if (DesktopFullscreen.hasVehicleBar() && resumed) {
-                    main.removeCallbacks(hideVehicleBar);
-                    main.postDelayed(hideVehicleBar, 500);
+                    main.removeCallbacks(restoreVehicleBar);
+                    main.postDelayed(restoreVehicleBar, 500);
                 }
             });
             navigation.setFrameTimeoutListener(() -> restoreBoundAmapWidget(map, embeddedNavigation));
@@ -1140,9 +1133,7 @@ public final class LauncherActivity extends Activity {
         // A factory reversing image may leave the launcher focused under the camera.
         if (!resumed || !hasWindowFocus() || eventFlash == null || carEngine.cameraOverlayBlocked()) return;
         boolean aboveFloatingMap = floatingMap != null && pager != null && !pager.isPlayerVisible();
-        int leftWidth = aboveFloatingMap && floatingMapBounds != null ? floatingMapBounds.getLeft() : 0;
-        eventFlash.show(event, text, night, aboveFloatingMap, leftWidth,
-                aboveFloatingMap && floatingMap.reservingCenter());
+        eventFlash.show(event, text, night, aboveFloatingMap);
     }
 
     private void showSettingsSheet(String title, LinearLayout body, Runnable backAction) {

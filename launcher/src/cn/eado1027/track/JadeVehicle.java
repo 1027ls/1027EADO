@@ -141,6 +141,12 @@ final class JadeVehicle extends View {
         advance(SystemClock.uptimeMillis());
     }
 
+    void effectsFloor(boolean enabled) {
+        if (effects.wheels.reflective == enabled) return;
+        effects.wheels.reflective = enabled;
+        invalidate();
+    }
+
     void setNight(boolean night) {
         this.night=night;
         effects.wheels.setNight(night);

@@ -209,7 +209,8 @@ final class JadePanel extends FrameLayout {
 
     int backdrop() { return index; }
 
-    void applyNight(boolean value) { night = value; car.setNight(value); analog.applyNight(value); climate.setNight(value);
+    void applyNight(boolean value) { night = value; car.setNight(value); car.effectsFloor(!custom && index == 0 && !value);
+        analog.applyNight(value); climate.setNight(value);
         rhythm.setAlpha(value ? .82f : 1f); ribbon.setAlpha(value ? .55f : 1f); invalidate(); }
 
     private void box(View child, float x, float y, float width, float height) {
@@ -236,6 +237,7 @@ final class JadePanel extends FrameLayout {
     private final Matrix sceneScale = new Matrix();
     private void fitScene(float w, float h) {
         scene = null;
+        car.effectsFloor(!custom && index == 0 && !night);
         requestLayout();
         if (art == null || w <= 0 || h <= 0) return;
         boolean studio = !custom && index == 0;
