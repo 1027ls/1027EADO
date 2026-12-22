@@ -309,6 +309,10 @@ public final class Engine {
                 if (!active && sensors.avmActive(now)) clearCameraOverlay(currentGeneration);
                 return;
             }
+            if (line.startsWith("I/SystemUI(") && line.contains("mDriverTemp")) {
+                if (source.age >= 0 && source.age <= 5000) state.observePanel(line);
+                return;
+            }
             update = state.apply(line, !vehicleHeadlightKnown, source.stamp);
             if (update != null && update.powerReport && update.before.power == CarState.Power.OFF
                     && update.after.power != CarState.Power.OFF) restoreTemperature();

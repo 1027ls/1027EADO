@@ -95,12 +95,13 @@ public final class CarLog {
             // Lowercase -t exits at the end of the buffer. Only read the OEM
             // HVAC tag, never write a log file or route lines to the live listener.
             child = new ProcessBuilder("/system/bin/logcat", "-b", "main", "-t", since,
-                    "-v", "brief", "--regex=15600503|358614275", "-s", "AirFlyPopWindow:D")
+                    "-v", "brief", "--regex=15600503|358614275|mDriverTemp", "-s",
+                    "AirFlyPopWindow:D", "SystemUI:I")
                     .redirectErrorStream(true).start();
             try (BufferedReader input = new BufferedReader(new InputStreamReader(child.getInputStream()))) {
                 String line;
                 while ((line = input.readLine()) != null) {
-                    if (line.startsWith("D/AirFlyPopWindow("))
+                    if (line.startsWith("D/AirFlyPopWindow(") || line.startsWith("I/SystemUI("))
                         history.observe(line, android.os.SystemClock.elapsedRealtimeNanos());
                 }
             }

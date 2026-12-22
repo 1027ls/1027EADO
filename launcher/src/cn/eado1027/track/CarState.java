@@ -90,7 +90,10 @@ public final class CarState {
     private Boolean acAuto;
     private String acMode;
     private long updatedAt;
-    // Speech and display share the same validated readings.
+    // Panel redraws are display snapshots, not temperature adjustment events.
+    private static final Pattern DRIVER_TEMP = Pattern.compile(
+            "^I/SystemUI[(] *[1-9][0-9]*[)]: +mDriverTemp *= *> *(-?[0-9]{1,3}(?:[.][0-9]+)?) *$");
+    private Float panelDegrees;
     private Climate climate = Climate.EMPTY;
     private volatile Climate visibleClimate = Climate.EMPTY;
 
@@ -221,6 +224,22 @@ public final class CarState {
 
     Climate climateReading() { return visibleClimate; }
 
+    private void publishClimate() {
+        visibleClimate = panelDegrees == null ? climate
+                : climate.with(climate.enabled, panelDegrees, climate.fan);
+    }
+
+    synchronized void observePanel(String line) {
+        if (power == Power.OFF) return;
+        Matcher m = DRIVER_TEMP.matcher(line);
+        if (!m.matches()) return;
+        Float next = setPoint(floatValue(m.group(1), Float.NaN), true);
+        temperatureRevision++;
+        if (same(next, panelDegrees)) return;
+        panelDegrees = next;
+        publishClimate();
+    }
+
     synchronized boolean closureOpen(String key) { return closures.isOpen(key); }
 
     synchronized void resetSession() {
@@ -252,13 +271,14 @@ public final class CarState {
         boolean powerReport = parsePower(line);
         if (powerReport && power == Power.OFF) resetClimate();
         boolean stockGearReport = parseGear(line);
+        Climate beforeClimate = climate;
         boolean acSwitched = parseAc(line, stamp);
         boolean hazardReport = parseHazard(line);
         parseLights(line, allowLogHeadlight);
         long storeChange = parseStoreSample(line);
-        if (climate != visibleClimate || before.acAuto != acAuto) {
+        if (climate != beforeClimate || before.acAuto != acAuto) {
             climate = climate.withAuto(Boolean.TRUE.equals(acAuto));
-            visibleClimate = climate;
+            publishClimate();
         }
         if (closureEvent != null || !sameSnapshot(before, makeSnapshot())) {
             updatedAt = System.currentTimeMillis();
@@ -381,13 +401,22 @@ public final class CarState {
         private long timestamp;
         private Float degrees;
 
+        private boolean panel;
+
         void observe(String line, long nowNs) {
+            Matcher display = DRIVER_TEMP.matcher(line);
+            if (display.matches()) {
+                degrees = setPoint(floatValue(display.group(1), Float.NaN), true);
+                panel = true;
+                return;
+            }
             Matcher m = CLIMATE_SAMPLE.matcher(line);
             while (m.find()) {
                 if (number(m.group(1)) != HVAC_TEMP || number(m.group(2)) != 1 || m.group(5) == null) continue;
                 long ns = number(m.group(5));
                 if (ns <= timestamp || ns > nowNs || nowNs - ns > WINDOW_MS * 1000000L) continue;
                 timestamp = ns;
+                panel = false;
                 degrees = setPoint(floatValue(m.group(3), Float.NaN), "0".equals(m.group(4)));
             }
         }
@@ -404,7 +433,9 @@ public final class CarState {
         if (temperatureRevision != revision || power == Power.OFF || climate.setPoint != null
                 || climateTime[3] != 0 || history.degrees == null) return false;
         climateTime[3] = history.timestamp;
-        visibleClimate = climate = climate.with(climate.enabled, history.degrees, climate.fan);
+        if (history.panel) panelDegrees = history.degrees;
+        else climate = climate.with(climate.enabled, history.degrees, climate.fan);
+        publishClimate();
         return true;
     }
 
@@ -415,6 +446,7 @@ public final class CarState {
         lastFanEvent = null;
         acAuto = null;
         acMode = null;
+        panelDegrees = null;
         visibleClimate = climate = Climate.EMPTY;
         java.util.Arrays.fill(climateTime, 0L);
     }
@@ -454,6 +486,10 @@ public final class CarState {
                 boolean valid = "0".equals(m.group(4));
                 if (id == HVAC_TEMP) {
                     temperatureRevision++;
+                    if (panelDegrees != null) {
+                        panelDegrees = null;
+                        publishClimate();
+                    }
                     Float degrees = setPoint(v, valid);
                     climate = climate.with(climate.enabled, degrees, climate.fan);
                 } else if (id == HVAC_FAN) {

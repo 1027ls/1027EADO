@@ -30,6 +30,7 @@ public final class CarStateTest {
         checkAcPower();
         checkClimateReadout();
         checkTemperatureRestore();
+        checkPanelTemperature();
         checkAutomaticClimate();
         CarState.Update temperature = state.apply(property("15600503", "1", "29.0"));
         expect("ac_temp", temperature);
@@ -147,6 +148,31 @@ public final class CarStateTest {
         expect(null, s.apply(autoEdge, true, 4050));
         expect(null, s.apply(autoOn, true, 5000));
         System.out.println("Automatic HVAC: power, cycling, paired events, temperature, fan and restart passed");
+    }
+
+    private static void checkPanelTemperature() {
+        CarState s = new CarState();
+        String line = "I/SystemUI( 1396): mDriverTemp = > 25.5";
+        CarState.SetPointHistory h = new CarState.SetPointHistory();
+        h.observe(line, 5000);
+        if (!s.restoreSetPoint(h, s.temperatureRevision())) throw new AssertionError("panel history");
+        s.apply(property("15400514","f","4"));
+        if (!"25.5°C".equals(s.climateReading().temperatureText)) throw new AssertionError("panel fan");
+        s.observePanel(line.replace("mDriverTemp","temp").replace("25.5","30"));
+        s.observePanel(line.replace("SystemUI","Other").replace("25.5","30"));
+        if (!"25.5°C".equals(s.climateReading().temperatureText)) throw new AssertionError("wrong source");
+        s.observePanel(line.replace("25.5","26"));
+        if (!"26°C".equals(s.climateReading().temperatureText)) throw new AssertionError("panel live");
+        expect("ac_temp",s.apply(property("15600503","1","26")));
+        expect("ac_temp",s.apply(property("15600503","1","27")));
+        if (!"27°C".equals(s.climateReading().temperatureText)) throw new AssertionError("live property");
+        s.resetSession();
+        long revision=s.temperatureRevision();
+        s.observePanel(line.replace("25.5","24"));
+        if (s.restoreSetPoint(h,revision)) throw new AssertionError("stale panel");
+        s.apply("I/DefHal#2.4.0801: R: Current_PowerStatus:OFF");
+        s.observePanel(line);
+        if (s.climateReading().setPoint != null) throw new AssertionError("panel while off");
     }
 
     private static void checkTemperatureRestore() {
