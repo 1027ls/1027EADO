@@ -106,6 +106,13 @@ public final class LauncherActivity extends Activity {
                 android.util.Log.i("EadoCarEventVoice", "Skipped event=" + event.key + " reason=screen_inactive");
                 return;
             }
+            // This happens on the main thread before voice filtering or playback.
+            // A factory notice may appear even with all desktop speech disabled.
+            if (EventCaption.doorNotice(event) && floatingMap != null && resumed
+                    && pager != null && !pager.isPlayerVisible() && !carEngine.cameraOverlayBlocked()) {
+                if (eventFlash != null && !floatingMap.reservingCenter()) eventFlash.clear();
+                floatingMap.reserveCenterForDoor();
+            }
             if (eventVoiceEnabled()) {
                 android.util.Log.i("EadoCarEventVoice", "Dispatch event=" + event.key);
                 CarEventVoice.speak(LauncherActivity.this, event, state, text -> {
@@ -1133,7 +1140,9 @@ public final class LauncherActivity extends Activity {
         // A factory reversing image may leave the launcher focused under the camera.
         if (!resumed || !hasWindowFocus() || eventFlash == null || carEngine.cameraOverlayBlocked()) return;
         boolean aboveFloatingMap = floatingMap != null && pager != null && !pager.isPlayerVisible();
-        eventFlash.show(event, text, night, aboveFloatingMap);
+        int leftWidth = aboveFloatingMap && floatingMapBounds != null ? floatingMapBounds.getLeft() : 0;
+        eventFlash.show(event, text, night, aboveFloatingMap, leftWidth,
+                aboveFloatingMap && floatingMap.reservingCenter());
     }
 
     private void showSettingsSheet(String title, LinearLayout body, Runnable backAction) {
