@@ -40,7 +40,8 @@ final class JadePanel extends FrameLayout {
             long now=android.os.SystemClock.elapsedRealtime();
             reader.connect();
             int oldSpeed=reading.kmh, oldRpm=reading.rpm;
-            instruments.read(now, TrackService.visualMotion.gpsKmh(now),reading);
+            JadeSignal gps=TrackService.visualMotion;
+            instruments.read(now,gps.gpsKmh(now),gps.gpsAt(),reading);
             if (reading.kmh!=oldSpeed || reading.rpm!=oldRpm) {
                 velocity=reading.kmh<0 ? "—" : Integer.toString(reading.kmh);
                 revs=reading.rpm<0 ? "" : Integer.toString(reading.rpm);
@@ -363,8 +364,10 @@ final class JadePanel extends FrameLayout {
     }
 
     String readerStatus() {
-        return "车速来源  "+reading.origin()+"\n"+reader.status()
-                +"\n发动机转速  "+(reading.rpm<0 ? "暂无数据" : reading.rpm+" rpm");
+        String speed=reading.kmh<0 ? "—" : reading.kmh+" km/h   "+reading.speedAge+" ms 前";
+        String rpm=reading.rpm<0 ? "—" : reading.rpm+" rpm   "+reading.rpmAge+" ms 前";
+        return "车速  "+speed+"   "+reading.origin()+"\n转速  "+rpm+"   "+reading.revOrigin()
+                +"\n"+reader.status();
     }
     void refreshDisplayPreference() {
         showInstruments=LauncherPreferences.prefs(activity).getBoolean(DriveInstruments.SHOW,true);

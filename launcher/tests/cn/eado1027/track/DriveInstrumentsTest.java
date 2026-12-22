@@ -8,7 +8,7 @@ public final class DriveInstrumentsTest {
     static void require(boolean ok,String why) { if (!ok) throw new AssertionError(why); }
     static void feed(int id,float n,long ms) { input.accept(id,n,0,ms*1000000L,ms,false); }
     static void speed(long t,float gps,int expected,int src) {
-        input.read(t,gps,out);
+        input.read(t,gps,t,out);
         require(out.kmh==expected && out.source==src,t+" got "+out.kmh+"/"+out.source);
     }
     public static void main(String[] argv) {
@@ -52,10 +52,42 @@ public final class DriveInstrumentsTest {
         JadeSignal gps=new JadeSignal();
         gps.sample(10,2,7000,7000);
         require(gps.gpsKmh(7000)==36 && gps.gpsKmh(11501)<0,"GPS expires");
+        input.begin(7100);
+        feed(CLUSTER,0,7150); feed(ENGINE,760,7150);
+        input.read(7200,gps.gpsKmh(7200),gps.gpsAt(),out);
+        require(out.motion==JadeSignal.STOPPED && out.rpmSource==ENGINE && out.rpmAge==50,"idle does not move wheels");
+        require(input.recentCallback(CLUSTER,7200),"live callback");
+        input.read(8900,gps.gpsKmh(8900),gps.gpsAt(),out);
+        require(out.kmh<0 && out.motion==0 && out.rpm<0 && out.rpmAge<0,"no old GPS after stop");
+        input.stop(); input.begin(9000);
+        input.read(9010,gps.gpsKmh(9010),gps.gpsAt(),out);
+        require(out.kmh<0 && !input.recentCallback(CLUSTER,9010),"no old GPS on page switch");
+        gps.sample(5,3,9020,9020);
+        input.read(9040,gps.gpsKmh(9040),gps.gpsAt(),out);
+        require(out.source==GPS && out.speedAge==20 && out.motion==JadeSignal.MOVING,"newer GPS resumes");
+        feed(RPM,1300,9050); feed(GEAR,2,9050); feed(HAZARD,1,9050);
+        input.read(9060,gps.gpsKmh(9060),gps.gpsAt(),out);
+        int flags=JadeSignal.compose(out.motion,out.gear,out.left,out.right,out.hazard);
+        require(out.rpmSource==RPM && out.rpm==1300 && !out.rpmLogged,"standard rpm");
+        require(flags==(JadeSignal.REVERSE|JadeSignal.BOTH|JadeSignal.MOVING),"reverse while moving");
+        feed(GEAR,4,9070);
+        input.read(9080,gps.gpsKmh(9080),gps.gpsAt(),out);
+        require(JadeSignal.compose(out.motion,out.gear,null,null,null)==JadeSignal.STOPPED,"P always stops wheels");
         JadeWheelMotion slow=new JadeWheelMotion(), fast=new JadeWheelMotion();
         slow.speed(8); fast.speed(55);
         for(int i=0;i<=1000;i+=20) { slow.step(i,JadeSignal.MOVING); fast.step(i,JadeSignal.MOVING); }
         require(slow.angle()>0 && fast.angle()>slow.angle(),"wheel speed");
+        for(int ms:new int[]{16,33,50}) {
+            JadeWheelMotion wheel=new JadeWheelMotion();
+            wheel.speed(80);
+            int t=0;
+            for(; t<1000; t+=ms) wheel.step(t,JadeSignal.MOVING);
+            for(int stop=t; t<stop+200; t+=ms) wheel.step(t,JadeSignal.STOPPED);
+            require(!wheel.needsFrame(JadeSignal.STOPPED),"brake ramp within 200 ms");
+        }
+        feed(VALID,0,9081); feed(CLUSTER,45,9082);
+        input.read(9090,gps.gpsKmh(9090),gps.gpsAt(),out);
+        require(out.source==GPS,"invalid speed must not mask GPS");
         System.out.println("Drive instruments: priority, units, validity, expiry, callbacks, log and GPS fallback passed");
     }
 }

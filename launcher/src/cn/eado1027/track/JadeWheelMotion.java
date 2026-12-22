@@ -19,7 +19,10 @@ final class JadeWheelMotion {
         // so changing the frame interval does not introduce a jump at start or stop.
         goal*=factor;
         float previous = rate;
-        float step = .00044f * elapsed;
+        // Decelerate quickly when braking or reversing. Do not keep rolling
+        // in the previous direction while the reverse lamps are lit.
+        boolean braking=goal==0 || previous*goal<0 || Math.abs(goal)<Math.abs(previous);
+        float step = (braking ? .0016f : .00044f) * elapsed;
         rate += Math.max(-step, Math.min(step, goal - rate));
         degrees = (degrees + (previous + rate) * .5f * elapsed) % 360f;
     }

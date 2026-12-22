@@ -127,14 +127,11 @@ final class JadeVehicle extends View {
 
     void update(CarState.Snapshot state, boolean visible, DriveInstruments.Reading drive) {
         if (!visible) { stop(); return; }
-        long now=SystemClock.elapsedRealtime();
         String gear=drive.gear!=null ? drive.gear : state.gear;
         Boolean left=drive.left!=null ? drive.left : state.turnLeftOn;
         Boolean right=drive.right!=null ? drive.right : state.turnRightOn;
         Boolean hazard=drive.hazard!=null ? drive.hazard : state.hazardOn;
-        int next=drive.source==DriveInstruments.GPS
-                ? TrackService.visualMotion.flags(now,gear,left,right,hazard)
-                : JadeSignal.compose(drive.motion,gear,left,right,hazard);
+        int next=JadeSignal.compose(drive.motion,gear,left,right,hazard);
         effects.speed(drive.kmh);
         if (active && flags==next) return;
         active=true;

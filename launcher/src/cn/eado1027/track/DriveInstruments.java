@@ -21,6 +21,9 @@ final class DriveInstruments {
     private final boolean[] fromLog=new boolean[IDS.length];
     private volatile boolean active;
     private long started, validFrom;
+    // Keep a lower bound across a brief page switch so that an older fix
+    // cannot restart the wheels after a confirmed stop.
+    private long lastSpeedMs=-1;
     private int motion;
     private long motionAt=-1;
 
@@ -74,6 +77,8 @@ final class DriveInstruments {
         }
         if (id==VALID && (!valid || value!=1 || (validFrom>0 && data[i]!=1))) validFrom=ns;
         data[i]=valid ? value : Float.NaN;
+        if (valid && i<3 && (stamp[slot(VALID)]==0 || data[slot(VALID)]==1) && ns>=validFrom)
+            lastSpeedMs=Math.max(lastSpeedMs,ms);
     }
     private float get(int id,long now) {
         int i=slot(id);
@@ -82,9 +87,15 @@ final class DriveInstruments {
     }
     static final class Reading {
         int kmh=-1, rpm=-1, source, motion;
-        boolean logged;
         String gear;
         Boolean left,right,hazard;
+        boolean logged, rpmLogged;
+        int rpmSource;
+        long speedAge, rpmAge;
+        String revOrigin() {
+            if (rpmSource==NONE) return "等待转速";
+            return (rpmSource==ENGINE ? "发动机" : "标准转速")+(rpmLogged ? " · 日志" : " · 回调");
+        }
         String origin() {
             if (source==NONE) return "等待车速";
             if (source==GPS) return "GPS";
@@ -92,8 +103,12 @@ final class DriveInstruments {
             return name+(logged ? " · 日志" : " · 回调");
         }
     }
-    // Reuse one main-thread snapshot per panel, including the fallback on vehicles without AAOS.
-    synchronized void read(long now,float gpsKmh,Reading out) {
+    // The connection checks this from the dashboard timer, never by reading the bus.
+    synchronized boolean recentCallback(int id,long now) {
+        int i=slot(id);
+        return i>=0 && !fromLog[i] && !Float.isNaN(get(id,now));
+    }
+    synchronized void read(long now,float gpsKmh,long gpsAt,Reading out) {
         int source=NONE;
         float speed=Float.NaN;
         // A validity flag may only be emitted on edges. Never revive invalid values by timeout.
@@ -105,15 +120,19 @@ final class DriveInstruments {
                 if (!Float.isNaN(speed) && stamp[i]>=validFrom) { source=id; break; }
             }
         }
-        if (source==NONE) {
+        if (source==NONE && gpsAt>lastSpeedMs && gpsAt<=now && now-gpsAt<=JadeSignal.GPS_LIVE) {
             speed=gpsKmh;
             if (speed>=0 && speed<=300) source=GPS;
         }
         out.source=source;
         out.logged=source!=NONE && source!=GPS && fromLog[slot(source)];
         out.kmh=source==NONE ? -1 : Math.round(speed);
-        float rpm=get(ENGINE,now);
-        if (Float.isNaN(rpm)) rpm=get(RPM,now);
+        out.speedAge=source==NONE ? -1 : now-(source==GPS ? gpsAt : stamp[slot(source)]/1000000L);
+        int revID=Float.isNaN(get(ENGINE,now)) ? RPM : ENGINE;
+        float rpm=get(revID,now);
+        out.rpmSource=Float.isNaN(rpm) ? NONE : revID;
+        out.rpmLogged=out.rpmSource!=NONE && fromLog[slot(revID)];
+        out.rpmAge=out.rpmSource==NONE ? -1 : now-stamp[slot(revID)]/1000000L;
         out.rpm=Float.isNaN(rpm) ? -1 : Math.round(rpm);
         float gear=get(GEAR,now);
         out.gear=gear==4 ? "P" : gear==2 ? "R" : gear==1 ? "N" : gear==8 ? "D" : null;
@@ -121,7 +140,8 @@ final class DriveInstruments {
         out.right=flag(get(RIGHT,now),2);
         out.hazard=flag(get(HAZARD,now),1);
         if (now-motionAt>LIVE) motion=0;
-        if (source==GPS || source==NONE) motion=0;
+        if (source==NONE) motion=0;
+        else if (source==GPS) motion=JadeSignal.gpsMotion(speed,motion);
         else if (speed>=1.5f) motion=JadeSignal.MOVING;
         else if (speed<=.5f) motion=JadeSignal.STOPPED;
         out.motion=motion;

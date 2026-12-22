@@ -40,6 +40,7 @@ final class DrivePropertyReader {
         Session old=active;
         if (old!=null) {
             if (!old.ready && now-old.at>8000) disconnected(old);
+            else if (old.ready) old.checkStreams(now);
             return;
         }
         if (now<nextTry) return;
@@ -62,6 +63,7 @@ final class DrivePropertyReader {
     private void disconnected(Session s) {
         if (active!=s) return;
         active=null;
+        sink.begin(SystemClock.elapsedRealtime());
         nextTry=SystemClock.elapsedRealtime()+15000;
         status="车辆服务未连接";
         s.queue.post(s::close);
@@ -87,6 +89,26 @@ final class DrivePropertyReader {
         final ArrayList<Runnable> cleanup=new ArrayList<>();
         Object car;
         volatile boolean ready;
+        // A few vendor cabin managers report success even for unsupported IDs.
+        // Try the standard manager once per silent stream, keeping the original
+        // listener available in case the vendor starts reporting later.
+        private final int[] continuous={CLUSTER,DISPLAY,BUS,ENGINE,RPM};
+        private final long[] silentSince=new long[continuous.length];
+        private Object backup;
+        void checkStreams(long now) {
+            if (backup==null) return;
+            for (int i=0;i<continuous.length;i++) {
+                if (silentSince[i]<0) continue;
+                final int id=continuous[i];
+                if (sink.recentCallback(id,now)) silentSince[i]=now;
+                else if (now-silentSince[i]>=3000) {
+                    silentSince[i]=-1;
+                    queue.post(() -> {
+                        if (active==this) register(backup,false,id);
+                    });
+                }
+            }
+        }
         Session(Handler queue) { this.queue=queue; }
         void open(Class<?> type) {
             if (active!=this) return;
@@ -110,10 +132,17 @@ final class DrivePropertyReader {
             if (active!=this || ready) return;
             Object cabin=manager("cabin"), property=manager("property");
             boolean speed=false, rpm=false;
+            backup=property;
+            java.util.Arrays.fill(silentSince,-1);
             for (int id:new int[]{CLUSTER,DISPLAY,BUS,VALID,ENGINE,RPM,GEAR,LEFT,RIGHT,HAZARD}) {
                 if (active!=this) return;
                 // Each unsupported vendor ID must fail independently of all other signals.
-                boolean ok=register(cabin,true,id) || register(property,false,id);
+                boolean primary=register(cabin,true,id);
+                boolean ok=primary || register(property,false,id);
+                if (primary) {
+                    for (int i=0;i<continuous.length;i++)
+                        if (continuous[i]==id) silentSince[i]=SystemClock.elapsedRealtime();
+                }
                 if (id==CLUSTER || id==DISPLAY || id==BUS) speed|=ok;
                 if (id==ENGINE || id==RPM) rpm|=ok;
             }
@@ -186,6 +215,8 @@ final class DrivePropertyReader {
                 int state=(Integer)t.getMethod("getStatus").invoke(event);
                 Object value=t.getMethod("getValue").invoke(event);
                 float number=value instanceof Number?((Number)value).floatValue():Float.NaN;
+                if ((expected==VALID || expected==HAZARD) && value instanceof Boolean)
+                    number=Boolean.TRUE.equals(value) ? 1f : 0f;
                 synchronized (sink) {
                     if (active==this) sink.accept(expected,number,state,ns,SystemClock.elapsedRealtime(),false);
                 }
