@@ -374,7 +374,42 @@ public final class CarState {
         return false;
     }
 
+    // The driver's set point is reported on change only. Never replay vehicle
+    // events to restore it. An invalid new sample supersedes an older good one.
+    static final class SetPointHistory {
+        static final long WINDOW_MS = 2 * 60 * 60 * 1000L;
+        private long timestamp;
+        private Float degrees;
+
+        void observe(String line, long nowNs) {
+            Matcher m = CLIMATE_SAMPLE.matcher(line);
+            while (m.find()) {
+                if (number(m.group(1)) != HVAC_TEMP || number(m.group(2)) != 1 || m.group(5) == null) continue;
+                long ns = number(m.group(5));
+                if (ns <= timestamp || ns > nowNs || nowNs - ns > WINDOW_MS * 1000000L) continue;
+                timestamp = ns;
+                degrees = setPoint(floatValue(m.group(3), Float.NaN), "0".equals(m.group(4)));
+            }
+        }
+    }
+
+    private static Float setPoint(float v, boolean valid) {
+        return valid && v >= 5 && v <= 45 ? Float.valueOf(v) : null;
+    }
+
+    private long temperatureRevision;
+    synchronized long temperatureRevision() { return temperatureRevision; }
+
+    synchronized boolean restoreSetPoint(SetPointHistory history, long revision) {
+        if (temperatureRevision != revision || power == Power.OFF || climate.setPoint != null
+                || climateTime[3] != 0 || history.degrees == null) return false;
+        climateTime[3] = history.timestamp;
+        visibleClimate = climate = climate.with(climate.enabled, history.degrees, climate.fan);
+        return true;
+    }
+
     private void resetClimate() {
+        temperatureRevision++;
         lastAcSwitchEvent = null;
         lastAcOnAt = -1;
         lastFanEvent = null;
@@ -418,7 +453,8 @@ public final class CarState {
                 float v = floatValue(m.group(3), Float.NaN);
                 boolean valid = "0".equals(m.group(4));
                 if (id == HVAC_TEMP) {
-                    Float degrees = valid && v >= 5 && v <= 45 ? Float.valueOf(v) : null;
+                    temperatureRevision++;
+                    Float degrees = setPoint(v, valid);
                     climate = climate.with(climate.enabled, degrees, climate.fan);
                 } else if (id == HVAC_FAN) {
                     Integer level = valid && v >= 0 && v <= 12 && v == Math.round(v) ? Integer.valueOf((int)v) : null;

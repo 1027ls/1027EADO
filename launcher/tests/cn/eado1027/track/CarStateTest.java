@@ -29,6 +29,7 @@ public final class CarStateTest {
         expect("headlight_off", state.apply(property("11400e10", "0", "0"), false));
         checkAcPower();
         checkClimateReadout();
+        checkTemperatureRestore();
         checkAutomaticClimate();
         CarState.Update temperature = state.apply(property("15600503", "1", "29.0"));
         expect("ac_temp", temperature);
@@ -146,6 +147,35 @@ public final class CarStateTest {
         expect(null, s.apply(autoEdge, true, 4050));
         expect(null, s.apply(autoOn, true, 5000));
         System.out.println("Automatic HVAC: power, cycling, paired events, temperature, fan and restart passed");
+    }
+
+    private static void checkTemperatureRestore() {
+        CarState s = new CarState();
+        CarState.SetPointHistory h = new CarState.SetPointHistory();
+        String sample = property("15600503", "1", "25.5").replace("}", ", Timestamp=2000}");
+        h.observe(sample, 3000);
+        h.observe(sample.replace("0x1,", "0xf0,").replace("25.5","17").replace("2000","2100"), 3000);
+        h.observe(sample.replace("25.5","19").replace("2000","1800"), 3000);
+        long revision = s.temperatureRevision();
+        s.apply(property("1540050a","f","2"));
+        s.apply(property("15400514","f","1"));
+        if (!s.restoreSetPoint(h, revision)) throw new AssertionError("missing set point");
+        climate(s, true, "25.5°C", "1档");
+        expect(null, s.apply(sample));
+        expect("ac_temp", s.apply(sample.replace("25.5","26").replace("2000","2200")));
+        if (s.restoreSetPoint(h,revision)) throw new AssertionError("overwrote live report");
+        climate(s, true, "26°C", "1档");
+        s.resetSession();
+        if (s.restoreSetPoint(h,revision)) throw new AssertionError("previous session");
+        revision = s.temperatureRevision();
+        s.apply(property("15600503","1","-1"));
+        if (s.restoreSetPoint(h,revision)) throw new AssertionError("invalid live sample");
+        h.observe(sample.replace("25.5","-1").replace("2000","2400"), 3000);
+        if (s.restoreSetPoint(h,s.temperatureRevision())) throw new AssertionError("invalid history");
+        h = new CarState.SetPointHistory();
+        h.observe(sample, 1000);
+        h.observe(sample, CarState.SetPointHistory.WINDOW_MS * 1000000L + 3000);
+        if (s.restoreSetPoint(h,s.temperatureRevision())) throw new AssertionError("expired history");
     }
 
     private static void checkClimateReadout() {

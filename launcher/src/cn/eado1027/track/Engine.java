@@ -267,6 +267,22 @@ public final class Engine {
         resetRear();
         readerStartedAt = SystemClock.elapsedRealtime();
         log.start();
+        restoreTemperature();
+    }
+
+    private void restoreTemperature() {
+        if (!DesktopStartupController.vehicleProfile() || Build.VERSION.SDK_INT < 24
+                || state.climateReading().setPoint != null) return;
+        final int session = generation;
+        final long revision = state.temperatureRevision();
+        new Thread(() -> {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            CarState.SetPointHistory recent = CarLog.recentDriverTemperature();
+            synchronized (state) {
+                if (listening && session == generation && state.restoreSetPoint(recent, revision))
+                    Log.i("EadoClimate", "Driver set point restored");
+            }
+        }, "EADO-set-point").start();
     }
 
     private void consume(String line) {
@@ -294,6 +310,8 @@ public final class Engine {
                 return;
             }
             update = state.apply(line, !vehicleHeadlightKnown, source.stamp);
+            if (update != null && update.powerReport && update.before.power == CarState.Power.OFF
+                    && update.after.power != CarState.Power.OFF) restoreTemperature();
             if (update != null && (update.stockGearReport || update.hazardReport || update.powerReport)) {
                 boolean reversing = rear.inReverse(now);
                 rear.observe(now, update);

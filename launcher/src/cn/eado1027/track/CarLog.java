@@ -86,6 +86,35 @@ public final class CarLog {
 
     public boolean isRunning() { return reader != null; }
 
+    static CarState.SetPointHistory recentDriverTemperature() {
+        CarState.SetPointHistory history = new CarState.SetPointHistory();
+        String since = new SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US)
+                .format(new Date(System.currentTimeMillis() - CarState.SetPointHistory.WINDOW_MS));
+        Process child = null;
+        try {
+            // Lowercase -t exits at the end of the buffer. Only read the OEM
+            // HVAC tag, never write a log file or route lines to the live listener.
+            child = new ProcessBuilder("/system/bin/logcat", "-b", "main", "-t", since,
+                    "-v", "brief", "--regex=15600503|358614275", "-s", "AirFlyPopWindow:D")
+                    .redirectErrorStream(true).start();
+            try (BufferedReader input = new BufferedReader(new InputStreamReader(child.getInputStream()))) {
+                String line;
+                while ((line = input.readLine()) != null) {
+                    if (line.startsWith("D/AirFlyPopWindow("))
+                        history.observe(line, android.os.SystemClock.elapsedRealtimeNanos());
+                }
+            }
+            if (child.waitFor() == 0) return history;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        } catch (java.io.IOException | SecurityException ignored) {
+            // Live updates remain available on builds without historical logs.
+        } finally {
+            if (child != null) child.destroy();
+        }
+        return new CarState.SetPointHistory();
+    }
+
     private void read() {
         Thread worker = Thread.currentThread();
         Process child = null;
