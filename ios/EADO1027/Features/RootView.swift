@@ -2064,7 +2064,7 @@ private struct SettingsPage: View {
         settingsDetail("操作记录") {
             settingsCard("最近 20 条") {
                 HStack {
-                    Text("只显示最近的远程控车操作")
+                    Text("车况查询与远程控车")
                         .font(.subheadline.weight(.medium))
                     Spacer(minLength: 8)
                     Button("刷新") { Task { await session.refreshOperationRecords() } }
@@ -2116,7 +2116,7 @@ private struct SettingsPage: View {
             Spacer(minLength: 8)
             Text(record.status)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(record.isSuccess ? .green : .secondary)
+                .foregroundStyle(record.isSuccess ? Color.green : (["超时", "失败", "离线"].contains(record.status) ? Color.orange : Color.secondary))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 8)

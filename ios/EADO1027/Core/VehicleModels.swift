@@ -200,8 +200,94 @@ struct VehicleOperationRecord: Identifiable, Codable, Equatable {
 
     var isSuccess: Bool {
         let value = status.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return value == "1" || value.contains("成功") || value.contains("完成")
-            || value.contains("success") || value.contains("succeed") || value.contains("completed")
+        return ["1", "成功", "完成", "success", "succeed", "succeeded", "completed", "complete"].contains(value)
+    }
+}
+
+enum VehicleOperationHistory {
+    typealias Row = [String: Any]
+    static let firstPage = 0
+
+    static func formatter() -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return formatter
+    }
+
+    static func rows(_ json: Row) -> [Row]? {
+        if let rows = json["data"] as? [Row] { return rows }
+        guard let data = json["data"] as? Row else { return nil }
+        return (data["data"] as? [Row]) ?? (data["list"] as? [Row]) ?? (data["records"] as? [Row])
+    }
+
+    private static func string(_ value: Any?) -> String? {
+        guard let value, !(value is NSNull), value is String || value is NSNumber else { return nil }
+        let text = String(describing: value).trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty || text.lowercased() == "null" ? nil : text
+    }
+
+    static func sentTime(_ row: Row, using formatter: DateFormatter) -> Date? {
+        guard let raw = string(row["cmdSendTime"]) else { return nil }
+        let parts = raw.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 1 || (!parts[1].isEmpty && parts[1].allSatisfy(\.isNumber)),
+              let date = formatter.date(from: String(parts[0])),
+              formatter.string(from: date) == parts[0] else { return nil }
+        return date
+    }
+
+    private static func label(_ raw: String) -> String? {
+        let key = raw.lowercased()
+        if let command = VehicleCommand.allCases.first(where: { $0.rawValue.lowercased() == key }) {
+            return command.title
+        }
+        switch key {
+        case "openaircondition", "openac": return "开启空调"
+        case "closeaircondition", "closeac": return "关闭空调"
+        case "photograph": return "车外拍照"
+        case "querycarstatus", "getcarstatus", "queryvehiclestatus", "getvehiclestatus",
+             "querycarstate", "querycarinfo", "查询车况", "车况查询": return "查询车况"
+        default: return nil
+        }
+    }
+
+    private static func status(_ raw: String) -> String {
+        switch raw.lowercased() {
+        case "timeout", "timedout", "超时": return "超时"
+        case "offline": return "离线"
+        case "1", "success", "succeed", "succeeded", "completed", "complete", "成功", "完成": return "成功"
+        case "0", "fail", "failed", "failure", "runfailure", "error", "失败": return "失败"
+        case "2", "initialized", "pending", "processing", "runing", "running", "执行中": return "执行中"
+        default: return raw
+        }
+    }
+
+    static func records(_ rows: [Row], carID: String, limit: Int) -> [VehicleOperationRecord] {
+        let clock = formatter()
+        var entries: [(Date, VehicleOperationRecord)] = []
+        for (index, row) in rows.enumerated() {
+            if let id = string(row["carId"]), id != carID { continue }
+            func first(_ keys: [String]) -> String? { keys.lazy.compactMap { string(row[$0]) }.first }
+            let names = ["tboxCmd", "cmd", "command", "tboxCmdName", "cmdName", "actionName", "action"]
+                .compactMap { string(row[$0]) }
+            let raw = names.first ?? ""
+            let title = names.lazy.compactMap(label).first
+                ?? first(["tboxCmdName", "cmdName", "actionName", "action"])
+                ?? (raw.isEmpty ? "其他远程操作" : "远程操作 · " + String(raw.prefix(32)))
+            let date = sentTime(row, using: clock)
+            let time = date.map { clock.string(from: $0) }
+                ?? first(["cmdSendTime", "createTime", "time", "handleTime", "operateTime"])
+            let state = status(first(["handleStatus", "handleStatusDesc", "statusDesc", "status", "result"]) ?? "未知")
+            let detail = first(["resultDesc", "message", "msg", "remark", "handleRemark", "handleStatusDesc"])
+            let record = VehicleOperationRecord(
+                id: (first(["id", "recordId", "taskId"]) ?? "row") + "-\(index)",
+                command: raw, title: title, occurredAt: time ?? "时间未知",
+                status: state, detail: detail == state ? nil : detail)
+            entries.append((date ?? time.flatMap { clock.date(from: $0) } ?? .distantPast, record))
+        }
+        return entries.sorted { $0.0 > $1.0 }.prefix(max(0, min(limit, 20))).map(\.1)
     }
 }
 
@@ -415,6 +501,9 @@ enum VehicleControlOutcome: Equatable {
     case alreadyClosed
     case accepted
     case unconfirmed
+    case awaitingDoorReceipt
+    case unmatchedDoorReceipt
+    case unavailableDoorReceipt
 
     var message: String {
         switch self {
@@ -422,6 +511,9 @@ enum VehicleControlOutcome: Equatable {
         case .alreadyClosed: "车辆确认此前已关闭"
         case .accepted: "指令已下发，服务端未返回可用的任务编号"
         case .unconfirmed: "未取得该指令的最终执行回执"
+        case .awaitingDoorReceipt: "指令已受理，尚未收到最终结果。请核实车门状态"
+        case .unmatchedDoorReceipt: "未找到与本次门锁指令匹配的回执。请核实车门状态"
+        case .unavailableDoorReceipt: "回执查询暂不可用。请核实车门状态"
         }
     }
 
@@ -503,14 +595,20 @@ enum VehicleControlReceipt {
         switch status {
         case "completed":
             return .completed
-        case "failed", "runfailure", "timeout":
+        case "failed", "runfailure", "timeout", "offline":
             let descriptions = ["handleStatusDesc", "resultDesc"]
                 .compactMap { (data[$0] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
-            if status != "timeout", let message = descriptions.first,
+            if status != "timeout", status != "offline", let message = descriptions.first,
                descriptions.allSatisfy({ matchesAlreadyClosed($0, command: command) }) {
                 return .alreadyClosed(message)
             }
+            if status == "offline" {
+                guard command == VehicleCommand.unlock.rawValue || command == VehicleCommand.lock.rawValue
+                else { return .incompatible }
+                return .failed(descriptions.first ?? "车辆离线，未确认执行结果")
+            }
+            if status == "timeout", let detail = descriptions.last { return .failed(detail) }
             let fallback = status == "timeout" ? "车辆返回执行超时" : "车辆返回执行失败"
             return .failed(descriptions.first ?? fallback)
         case "initialized", "runing", "running":
@@ -520,9 +618,43 @@ enum VehicleControlReceipt {
         }
     }
 
+    // A list entry is not task-scoped. Require one explicit task, a matching
+    // door action and a fresh dispatch timestamp. Never infer from row id,
+    // lock state, the nearest timestamp, or the text of a status query.
+    static func doorHistoryState(_ rows: [[String: Any]], taskID: String, carID: String,
+                                 command: String, sentAt: Date) -> State {
+        guard [VehicleCommand.unlock.rawValue, VehicleCommand.lock.rawValue].contains(command) else {
+            return .incompatible
+        }
+        let matches = rows.filter { row in
+            row.contains { $0.key.lowercased() == "taskid" && identifier($0.value) == taskID }
+        }
+        guard matches.count == 1, let row = matches.first,
+              row["cmd"] != nil || row["tboxCmd"] != nil,
+              let date = VehicleOperationHistory.sentTime(row, using: VehicleOperationHistory.formatter()),
+              abs(date.timeIntervalSince(sentAt)) <= 60 else { return .incompatible }
+        let result = state(["code": 0, "data": row], taskID: taskID, carID: carID, command: command)
+        if result == .completed {
+            let negative = ["失败", "超时", "未成功", "未完成", "离线", "failed", "timeout", "offline"]
+            for key in ["handleStatusDesc", "resultDesc", "status"] {
+                guard let text = row[key] as? String else { continue }
+                if negative.contains(where: text.lowercased().contains) { return .incompatible }
+            }
+        }
+        return result
+    }
+
     private static func matchesScope(_ object: [String: Any], carID: String, command: String) -> Bool {
-        if let value = object["carId"], identifier(value) != carID { return false }
-        if let value = object["cmd"], (value as? String) != command { return false }
+        for (key, value) in object where key.lowercased() == "carid" {
+            if identifier(value) != carID { return false }
+        }
+        if command == VehicleCommand.lock.rawValue || command == VehicleCommand.unlock.rawValue {
+            for key in ["cmd", "tboxCmd"] where object[key] != nil {
+                guard let raw = object[key] as? String,
+                      raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == command.lowercased()
+                else { return false }
+            }
+        } else if let value = object["cmd"], (value as? String) != command { return false }
         return true
     }
 

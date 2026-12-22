@@ -181,54 +181,38 @@ actor APIClient {
     func operationRecords(limit requestedLimit: Int = 20) async throws -> [VehicleOperationRecord] {
         let carId = try required("carId")
         let limit = min(max(requestedLimit, 1), 20)
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
-        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
         let end = Date()
-        let start = Calendar.current.date(byAdding: .month, value: -6, to: end) ?? end
-        let json = try await request(
-            path: "/appserver/api/car/getControlActionHistory",
-            method: "POST",
-            query: [
-                "carId": carId,
-                "pageSize": String(limit),
-                "page": "1",
-                "startTime": formatter.string(from: start),
-                "endTime": formatter.string(from: end),
-                "toast": "false",
-                "isNev": "0"
-            ])
-        guard int(json["code"], 0) == 0 else {
-            throw APIError(message: "操作记录读取失败")
+        let start = Calendar(identifier: .gregorian).date(byAdding: .month, value: -6, to: end) ?? end
+        let owner = KeychainStore.sessionID
+        var rows = try await historyRows(carID: carId, limit: limit, start: start, end: end)
+        if rows.isEmpty {
+            // Some deployments return an empty page zero for one-based lists.
+            guard KeychainStore.sessionID == owner, KeychainStore.get("carId") == carId else { throw CancellationError() }
+            rows = try await historyRows(carID: carId, limit: limit, start: start, end: end, page: 1)
         }
-
-        let rows: [[String: Any]]
-        if let data = json["data"] as? [String: Any] {
-            rows = (data["data"] as? [[String: Any]])
-                ?? (data["list"] as? [[String: Any]])
-                ?? (data["records"] as? [[String: Any]])
-                ?? []
-        } else {
-            rows = json["data"] as? [[String: Any]] ?? []
-        }
-        return rows.prefix(limit).enumerated().map { index, row in
-            let rawCommand = firstText(row, ["tboxCmd", "cmd", "command", "action", "actionName"], "")
-            let fallbackTitle = firstText(row, ["actionName", "action", "command", "cmd"], "未命名操作")
-            let title = vehicleOperationTitle(rawCommand, fallback: fallbackTitle)
-            let status = operationStatus(row)
-            let detail = firstText(row, ["resultDesc", "message", "msg", "remark", "handleRemark"], "")
-            return VehicleOperationRecord(
-                id: firstText(row, ["id", "recordId", "taskId"], "row-\(index)-\(UUID().uuidString)"),
-                command: rawCommand,
-                title: title,
-                occurredAt: firstText(row, ["cmdSendTime", "createTime", "time", "handleTime", "operateTime"], "时间未知"),
-                status: status,
-                detail: detail.isEmpty ? nil : detail
-            )
-        }
+        guard KeychainStore.sessionID == owner, KeychainStore.get("carId") == carId else { throw CancellationError() }
+        return VehicleOperationHistory.records(rows, carID: carId, limit: limit)
     }
+
+    private func historyRows(carID: String, limit: Int, start: Date, end: Date,
+                             page: Int = VehicleOperationHistory.firstPage,
+                             receiptToken: String? = nil) async throws -> [[String: Any]] {
+        let formatter = VehicleOperationHistory.formatter()
+        var query = ["carId": carID, "pageSize": String(limit), "page": String(page),
+                     "startTime": formatter.string(from: start), "endTime": formatter.string(from: end),
+                     "toast": "false", "ErrorAutoProjectile": "false", "isNev": "0"]
+        // A receipt read must stay on the original session and never force a login.
+        if let receiptToken { query["token"] = receiptToken }
+        let json = try await request(path: "/appserver/api/car/getControlActionHistory", method: "POST",
+                                     query: query, authenticated: receiptToken == nil,
+                                     timeout: receiptToken == nil ? nil : 4, allowAuthenticationRetry: receiptToken == nil)
+        guard VehicleControlReceipt.requestSucceeded(json),
+              let rows = VehicleOperationHistory.rows(json) else {
+            throw APIError(message: "操作记录读取失败，请稍后刷新")
+        }
+        return rows
+    }
+
 
     func photos() async throws -> [RemotePhoto] {
         guard let deviceID = VehicleCloudProfile.setting("EADO_MEDIA_DEVICE_ID") else {
@@ -322,6 +306,7 @@ actor APIClient {
         if let mayDispatch, !(await mayDispatch()) { throw CancellationError() }
         try Task.checkCancellation()
         guard KeychainStore.get("token") == token, KeychainStore.get("carId") == carId else { throw CancellationError() }
+        let sentAt = Date()
         let result = try await request(path: "/app2/api/v3/control/execute", method: "POST",
                                        form: ["carId": carId, "token": token, "isNev": "0", "s": encrypted], authenticated: false)
         let isStow = mayDispatch != nil
@@ -394,6 +379,24 @@ actor APIClient {
         }
         if isStow {
             stowReceiptLog.notice("\(command, privacy: .public) no terminal receipt; pending=\(pending, privacy: .public), incompatible=\(incompatible, privacy: .public), unavailable=\(unavailable, privacy: .public)")
+        }
+        if !isStow && [VehicleCommand.unlock.rawValue, VehicleCommand.lock.rawValue].contains(command) {
+            guard await canReadReceipt(carID: carId, token: token, mayContinue: nil) else { return .unconfirmed }
+            let rows = try? await historyRows(carID: carId, limit: 20, start: sentAt.addingTimeInterval(-60),
+                                             end: Date(), receiptToken: token)
+            guard await canReadReceipt(carID: carId, token: token, mayContinue: nil) else { return .unconfirmed }
+            if let rows {
+                switch VehicleControlReceipt.doorHistoryState(rows, taskID: taskID, carID: carId,
+                                                              command: command, sentAt: sentAt) {
+                case .completed: return .completed
+                case .failed(let reason): throw APIError(message: reason)
+                case .pending: return .awaitingDoorReceipt
+                default: break
+                }
+            }
+            if pending > 0 { return .awaitingDoorReceipt }
+            if incompatible > 0 { return .unmatchedDoorReceipt }
+            return .unavailableDoorReceipt
         }
         return .unconfirmed
     }
@@ -605,30 +608,6 @@ private extension String {
     }
 }
 private func text(_ value: Any?, _ fallback: String) -> String { (value as? String) ?? value.map(String.init(describing:)) ?? fallback }
-private func vehicleOperationTitle(_ raw: String, fallback: String) -> String {
-    let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    if let command = VehicleCommand.allCases.first(where: { $0.rawValue.lowercased() == normalized }) {
-        return command.title
-    }
-    switch normalized {
-    case "openair", "openaircondition", "openac": return "开启空调"
-    case "closeair", "closeaircondition", "closeac": return "关闭空调"
-    case "photograph": return "车外拍照"
-    default: return fallback
-    }
-}
-
-private func operationStatus(_ row: [String: Any]) -> String {
-    let description = firstText(row, ["handleStatusDesc", "statusDesc"], "")
-    if !description.isEmpty { return description }
-    let raw = firstText(row, ["handleStatus", "status", "result"], "未知")
-    switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-    case "1", "success", "succeed", "succeeded", "completed", "complete", "成功", "完成": return "成功"
-    case "0", "fail", "failed", "failure", "error", "失败": return "失败"
-    case "2", "pending", "processing", "执行中": return "执行中"
-    default: return raw
-    }
-}
 private func int(_ value: Any?, _ fallback: Int = -1) -> Int { (value as? NSNumber)?.intValue ?? Int(value as? String ?? "") ?? fallback }
 private func explicitInteger(_ value: Any?) -> Int? {
     if let string = value as? String { return Int(string.trimmingCharacters(in: .whitespacesAndNewlines)) }

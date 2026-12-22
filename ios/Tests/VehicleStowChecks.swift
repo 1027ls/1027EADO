@@ -64,6 +64,7 @@ enum VehicleStowChecks {
         precondition(sendCancelled == VehicleStowResult(completed: [], stoppedAt: .closeWindow, reason: .notConfirmed(.unconfirmed)))
 
         verifyReceiptParsing()
+        verifyDoorHistory()
         verifyAlreadyClosedReplies()
         sent = []
         let alreadyClosed = await VehicleStowSequence.run(canContinue: { true }) { command in
@@ -110,6 +111,46 @@ enum VehicleStowChecks {
     static func readReceipt(_ data: [String: Any], code: Any = 0) -> VehicleControlReceipt.State {
         VehicleControlReceipt.state(["code": code, "data": data], taskID: "roof-7",
                                     carID: "car-1", command: VehicleCommand.closeSunroof.rawValue)
+    }
+
+    static func verifyDoorHistory() {
+        typealias History = VehicleOperationHistory
+        let query: History.Row = ["tboxCmd": NSNull(), "cmdName": "查询车况", "handleStatus": "Timeout",
+                                  "cmdSendTime": "2026-12-22 09:17:53.0", "handleStatusDesc": "未成功",
+                                  "resultDesc": "车辆可能处于信号不稳定地区，激活车辆失败"]
+        let unlock: History.Row = ["taskID": "door-7", "carId": "car-1", "tboxCmd": "UnlockDoor",
+                                   "cmdSendTime": "2026-12-22 09:11:01.0", "handleStatus": "Completed"]
+        let old: History.Row = ["cmdSendTime": "2026-11-11 20:49:47.0", "handleStatus": "Completed", "cmd": "LockDoor"]
+        precondition(History.firstPage == 0)
+        let rows = History.rows(["data": ["data": [old, query, unlock]]])!
+        let entries = History.records(rows, carID: "car-1", limit: 20)
+        precondition(entries.map(\.title) == ["查询车况", "解锁", "锁车"])
+        precondition(entries[0].occurredAt == "2026-12-22 09:17:53" && entries[0].status == "超时")
+        precondition(!entries[0].isSuccess && entries[0].detail == query["resultDesc"] as? String)
+        precondition(History.records(Array(repeating: old, count: 25), carID: "car-1", limit: 99).count == 20)
+        let sentAt = History.formatter().date(from: "2026-12-22 09:11:00")!
+        func check(_ rows: [History.Row], _ command: VehicleCommand = .unlock) -> VehicleControlReceipt.State {
+            VehicleControlReceipt.doorHistoryState(rows, taskID: "door-7", carID: "car-1",
+                                                   command: command.rawValue, sentAt: sentAt)
+        }
+        func change(_ values: History.Row) -> History.Row { unlock.merging(values) { _, new in new } }
+        precondition(check(rows) == .completed)
+        precondition(check([query, old]) == .incompatible)
+        precondition(check([unlock, unlock]) == .incompatible)
+        precondition(check([unlock], .lock) == .incompatible)
+        precondition(check([change(["tboxCmd": "LockDoor"])], .lock) == .completed)
+        precondition(check([change(["handleStatus": "Timeout", "resultDesc": "激活车辆失败"])]) == .failed("激活车辆失败"))
+        precondition(check([change(["handleStatus": "Running"])]) == .pending)
+        for values: History.Row in [["cmd": "LockDoor"], ["carId": "car-2"], ["carID": "car-2"],
+                                    ["resultDesc": "激活车辆失败"], ["taskId": "door-8"],
+                                    ["tboxCmd": "QueryCarStatus"], ["cmdSendTime": "2026-11-11 20:49:47.0"],
+                                    ["handleStatus": "Success"], ["cmdSendTime": NSNull()], ["tboxCmd": NSNull()]] {
+            precondition(check([change(values)]) == .incompatible)
+        }
+        var noTask = unlock
+        noTask.removeValue(forKey: "taskID")
+        noTask["id"] = "door-7"
+        precondition(check([noTask]) == .incompatible)
     }
 
     static func verifyReceiptParsing() {
