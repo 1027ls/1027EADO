@@ -12,8 +12,9 @@ final class DriveInstruments {
     // AAOS, 0x11200402 is the parking brake and must not be used as a pedal.
     static final int PEDAL=0x11600310, FYT_BRAKE=0x11200402;
     final boolean useFytBrake;
+    private final boolean busInKmh;
     DriveInstruments() { this(false); }
-    DriveInstruments(boolean fyt) { useFytBrake=fyt; }
+    DriveInstruments(boolean fyt) { useFytBrake=fyt; busInKmh=fyt; }
     static final String SHOW="drive-instruments";
     static final int NONE=0, GPS=1;
     private static final int[] IDS={CLUSTER,DISPLAY,BUS,VALID,ENGINE,RPM,GEAR,LEFT,RIGHT,HAZARD,PEDAL,FYT_BRAKE};
@@ -74,8 +75,11 @@ final class DriveInstruments {
         switch (id) {
             case BUS:
             case DISPLAY:
-                // Android PERF values are signed metres per second, unlike the cluster.
-                value=Math.abs(value)*3.6f;
+                // On the Changan spm8666p1 Android 9 profile, 0x11600207 is
+                // already in km/h in the HAL and in the property log. Other
+                // profiles and the standard DISPLAY property still use m/s.
+                value=Math.abs(value);
+                if (id != BUS || !busInKmh) value*=3.6f;
                 // fall through
             case CLUSTER: valid &= value>=0 && value<=300; break;
             case PEDAL: valid &= value>=0 && value<=100; break;

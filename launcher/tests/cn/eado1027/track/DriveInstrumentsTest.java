@@ -11,6 +11,26 @@ public final class DriveInstrumentsTest {
         input.read(t,gps,t,out);
         require(out.kmh==expected && out.source==src,t+" got "+out.kmh+"/"+out.source);
     }
+    private static void checkChanganBus() {
+        DriveInstruments car=new DriveInstruments(true);
+        Reading display=new Reading();
+        car.begin(1000);
+        car.log("I/Ps-Ver@230625(1389): onPropertyChange: CarValue{PropId=0x11600207, AreaId=0x0, Value=58.1625, Status=0, Timestamp=1010000000}",0,1010);
+        car.read(1010,59,1000,display);
+        require(display.kmh==58 && display.source==BUS && display.logged
+                && Math.abs(display.wheelKmh-58.1625f)<0.001f,"FYT bus log is km/h");
+        car.accept(BUS,60.69375f,0,1020000000L,1020,false);
+        car.read(1020,60,1020,display);
+        require(display.kmh==61 && !display.logged,"FYT bus callback is km/h");
+        car.accept(BUS,0,0,1030000000L,1030,false);
+        car.read(1030,30,1020,display);
+        require(display.kmh==0 && display.motion==JadeSignal.STOPPED,"FYT stop");
+        car.accept(DISPLAY,10,0,1040000000L,1040,false);
+        car.read(1040,0,1040,display);
+        require(display.kmh==36 && display.source==DISPLAY,"standard display still m/s");
+        car.read(3000,42,2950,display);
+        require(display.kmh==42 && display.source==GPS,"FYT GPS fallback is km/h");
+    }
     private static void checkBrakeInput() {
         DriveInstruments normal = new DriveInstruments(), car = new DriveInstruments(true);
         normal.begin(1000); car.begin(1000);
@@ -59,6 +79,7 @@ public final class DriveInstrumentsTest {
     }
 
     public static void main(String[] argv) {
+        checkChanganBus();
         checkBrakeInput();
         input.begin(1000);
         speed(1000,-1,-1,NONE);
