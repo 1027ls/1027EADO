@@ -14,7 +14,7 @@ final class JadeVehicleEffects {
     private final RadialGradient amber = new RadialGradient(0,0,1,0xffffee86,0x00ff9200,Shader.TileMode.CLAMP);
     private final RadialGradient white = new RadialGradient(0,0,1,0xffefffff,0x00d8ffff,Shader.TileMode.CLAMP);
 
-    void speed(int kmh) { motion.speed(kmh); }
+    void speed(float kmh) { motion.speed(kmh); }
 
     void step(long now, int next) {
         if ((flags & JadeSignal.BOTH) != (next & JadeSignal.BOTH)) blinkStart = now;
@@ -44,7 +44,7 @@ final class JadeVehicleEffects {
     void draw(Canvas c) {
         wheels.draw(c,motion.angle());
         int lit = ((lastFrame-blinkStart)/360)%2==0 ? flags & JadeSignal.BOTH : 0;
-        boolean braking = (flags & JadeSignal.STOPPED)!=0;
+        boolean braking = JadeSignal.brakeLights(flags);
         boolean reversing = (flags & JadeSignal.REVERSE)!=0;
         if (braking) {
             glow(c,red,163,427,48,20);

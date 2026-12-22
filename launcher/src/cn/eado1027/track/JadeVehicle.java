@@ -132,7 +132,8 @@ final class JadeVehicle extends View {
         Boolean right=drive.right!=null ? drive.right : state.turnRightOn;
         Boolean hazard=drive.hazard!=null ? drive.hazard : state.hazardOn;
         int next=JadeSignal.compose(drive.motion,gear,left,right,hazard);
-        effects.speed(drive.kmh);
+        if (drive.braking) next|=JadeSignal.BRAKING;
+        effects.speed(drive.wheelKmh);
         if (active && flags==next) return;
         active=true;
         flags=next;

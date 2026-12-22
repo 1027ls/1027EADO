@@ -51,7 +51,7 @@ final class JadePanel extends FrameLayout {
                 if (showInstruments) invalidate();
             }
             car.update(liveState,true,reading);
-            postDelayed(this,200);
+            postDelayed(this,reading.motion==JadeSignal.MOVING ? 100 : 200);
         }
     };
     private final View ribbon;
@@ -371,7 +371,7 @@ final class JadePanel extends FrameLayout {
         String speed=reading.kmh<0 ? "—" : reading.kmh+" km/h   "+reading.speedAge+" ms 前";
         String rpm=reading.rpm<0 ? "—" : reading.rpm+" rpm   "+reading.rpmAge+" ms 前";
         return "车速  "+speed+"   "+reading.origin()+"\n转速  "+rpm+"   "+reading.revOrigin()
-                +"\n"+reader.status();
+                +"\n制动  "+reading.brakeStatus()+"\n"+reader.status();
     }
     void refreshDisplayPreference() {
         showInstruments=LauncherPreferences.prefs(activity).getBoolean(DriveInstruments.SHOW,true);

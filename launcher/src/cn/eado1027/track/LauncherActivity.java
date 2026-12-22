@@ -478,8 +478,7 @@ public final class LauncherActivity extends Activity {
         LinearLayout dock = column();
         themeBindings.add(() -> {
             int choice = clockPanel.backdrop();
-            dock.setBackgroundColor(night ? 0xff07131f : choice == 1 ? 0xff392625 : choice == 2 ? 0xff113a35 :
-                    choice == 3 ? 0xff191510 : 0xff00261e);
+            dock.setBackground(JadeRailItem.background(night,choice));
             musicPanel.setPalette(choice);
         });
         View home = dockItem("home", "首页", () -> {
@@ -904,7 +903,7 @@ public final class LauncherActivity extends Activity {
         if (Build.VERSION.SDK_INT>=23) {
             for (String permission : new String[]{"android.car.permission.CAR_SPEED",
                     "android.car.permission.CAR_ENGINE_DETAILED_3P","android.car.permission.CAR_POWERTRAIN",
-                    "android.car.permission.READ_CAR_EXTERIOR_LIGHTS"}) {
+                    "android.car.permission.READ_CAR_EXTERIOR_LIGHTS","android.car.permission.READ_CAR_PEDALS"}) {
                 try {
                     int type=getPackageManager().getPermissionInfo(permission,0).protectionLevel;
                     if ((type & 15)==android.content.pm.PermissionInfo.PROTECTION_DANGEROUS
@@ -1423,7 +1422,7 @@ public final class LauncherActivity extends Activity {
 
     private View dockItem(String kind, String title, Runnable action) {
         JadeRailItem item = new JadeRailItem(this, kind, title);
-        themeBindings.add(() -> item.setNight(night));
+        themeBindings.add(() -> item.setPalette(night,clockPanel.backdrop()));
         item.setLayoutParams(new LinearLayout.LayoutParams(-1, 0, 1));
         item.setOnClickListener(v -> action.run());
         return item;

@@ -11,7 +11,55 @@ public final class DriveInstrumentsTest {
         input.read(t,gps,t,out);
         require(out.kmh==expected && out.source==src,t+" got "+out.kmh+"/"+out.source);
     }
+    private static void checkBrakeInput() {
+        DriveInstruments normal = new DriveInstruments(), car = new DriveInstruments(true);
+        normal.begin(1000); car.begin(1000);
+        String log = "I/Ps-Ver@230625(282): onPropertyChange: CarValue{PropId=0x11200402, AreaId=0x0, Value=true, Status=0, Timestamp=1100000000}";
+        normal.log(log,0,1100);
+        normal.read(1100,60,1100,out);
+        require(!out.braking && out.brakeSource==NONE, "standard parking brake is not a pedal");
+        car.accept(CLUSTER,72,0,1050000000L,1050,false);
+        car.read(1050,-1,-1,out);
+        car.accept(CLUSTER,36,0,1090000000L,1090,false);
+        car.read(1090,-1,-1,out);
+        require(!out.braking && out.motion==JadeSignal.MOVING && !JadeSignal.brakeLights(out.motion),
+                "coasting must not light the brake lamps");
+        car.log(log,0,1100);
+        car.read(1100,-1,-1,out);
+        require(out.braking && out.brakeSource==FYT_BRAKE && out.motion==JadeSignal.MOVING
+                && out.wheelKmh==36, "switch and rolling at the same time");
+        car.read(3300,25,3290,out);
+        require(out.braking, "held switch is not a speed sample");
+        car.log(log.replace("true","false").replace("1100000000","3350000000"),0,3350);
+        car.read(3350,20,3350,out);
+        require(!out.braking, "switch release");
+        car.accept(FYT_BRAKE,1,0,3500000000L,3500,false);
+        car.accept(PEDAL,0,0,3510000000L,3510,false);
+        car.read(3520,19,3520,out);
+        require(!out.braking && out.brakeSource==PEDAL,"standard pedal takes priority");
+        car.accept(PEDAL,7.5f,0,3600000000L,3600,false);
+        car.read(3600,18,3600,out);
+        require(out.braking && out.motion==JadeSignal.MOVING,"pressed pedal");
+        car.read(5300,17,5300,out);
+        require(!out.braking && out.brakeSource==NONE,"stale switch must not replace expired pedal");
+        car.accept(PEDAL,101,0,5310000000L,5310,false);
+        car.read(5310,16,5310,out);
+        require(!out.braking,"invalid percentage");
+        car.accept(FYT_BRAKE,1,0,5500000000L,5500,false);
+        car.read(17501,10,17501,out);
+        require(!out.braking,"missed release bounded");
+        car.stop(); car.begin(20000);
+        car.log(log,0,20000);
+        car.read(20000,0,20000,out);
+        require(!out.braking && JadeSignal.brakeLights(out.motion),"parked visual retained");
+        int both=JadeSignal.compose(JadeSignal.MOVING,"R",false,false,true)|JadeSignal.BRAKING;
+        require((both & JadeSignal.REVERSE)!=0 && (both & JadeSignal.BOTH)==JadeSignal.BOTH
+                && JadeSignal.brakeLights(both),"independent brake, reverse and hazard");
+        System.out.println("Pedal and switch: rolling, coasting, release, expiry and parking passed");
+    }
+
     public static void main(String[] argv) {
+        checkBrakeInput();
         input.begin(1000);
         speed(1000,-1,-1,NONE);
         feed(BUS,-10,1010); speed(1010,74,36,BUS);

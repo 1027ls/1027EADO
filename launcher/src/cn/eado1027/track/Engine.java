@@ -28,7 +28,7 @@ public final class Engine {
         void onReverseEntered();
     }
 
-    final DriveInstruments instruments = new DriveInstruments();
+    final DriveInstruments instruments = new DriveInstruments(DesktopStartupController.vehicleProfile());
     private static volatile Engine instance;
     private static final String TAG = "EadoVehicleEvents";
     private static final long RECONNECT_DELAY_MS = 1_000L;

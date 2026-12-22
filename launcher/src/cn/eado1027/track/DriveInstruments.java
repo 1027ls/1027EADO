@@ -8,14 +8,20 @@ final class DriveInstruments {
     static final int CLUSTER=0x2160f381, DISPLAY=0x11600208, BUS=0x11600207, VALID=0x2140f270;
     static final int ENGINE=0x2160f315, RPM=0x11600305;
     static final int GEAR=0x11400400, LEFT=0x21400a36, RIGHT=0x21400a38, HAZARD=0x11400e03;
+    // The legacy FYT mapping is specific to the EADO head unit. On standard
+    // AAOS, 0x11200402 is the parking brake and must not be used as a pedal.
+    static final int PEDAL=0x11600310, FYT_BRAKE=0x11200402;
+    final boolean useFytBrake;
+    DriveInstruments() { this(false); }
+    DriveInstruments(boolean fyt) { useFytBrake=fyt; }
     static final String SHOW="drive-instruments";
     static final int NONE=0, GPS=1;
-    private static final int[] IDS={CLUSTER,DISPLAY,BUS,VALID,ENGINE,RPM,GEAR,LEFT,RIGHT,HAZARD};
+    private static final int[] IDS={CLUSTER,DISPLAY,BUS,VALID,ENGINE,RPM,GEAR,LEFT,RIGHT,HAZARD,PEDAL,FYT_BRAKE};
     private static final long LIVE=1600;
     private static final Pattern LOG=Pattern.compile(
             "^I/Ps-Ver@230625\\( *[1-9][0-9]*\\): onPropertyChange: CarValue\\{PropId=0x"
-            + "(2160[fF]381|1160020[78]|2140[fF]270|2160[fF]315|11600305), AreaId=0x0, Value="
-            + "(-?[0-9]{1,6}(?:\\.[0-9]{1,9})?), Status=([0-9]), Timestamp=([1-9][0-9]{0,18})\\}$");
+            + "(2160[fF]381|1160020[78]|2140[fF]270|2160[fF]315|11600305|11600310|11200402), AreaId=0x0, Value="
+            + "(true|false|-?[0-9]{1,6}(?:\\.[0-9]{1,9})?), Status=([0-9]), Timestamp=([1-9][0-9]{0,18})\\}$");
     private final long[] stamp=new long[IDS.length];
     private final float[] data=new float[IDS.length];
     private final boolean[] fromLog=new boolean[IDS.length];
@@ -50,13 +56,17 @@ final class DriveInstruments {
         Matcher m=LOG.matcher(line);
         if (!m.matches()) return;
         try {
-            accept(Integer.parseInt(m.group(1),16), Float.parseFloat(m.group(2)),
-                    Integer.parseInt(m.group(3)),Long.parseLong(m.group(4)),now,true);
+            int id=Integer.parseInt(m.group(1),16);
+            String raw=m.group(2);
+            float value=id==FYT_BRAKE && "true".equals(raw) ? 1 :
+                    id==FYT_BRAKE && "false".equals(raw) ? 0 : Float.parseFloat(raw);
+            accept(id,value,Integer.parseInt(m.group(3)),Long.parseLong(m.group(4)),now,true);
         } catch (NumberFormatException ignored) { }
     }
     synchronized void accept(int id,float value,int status,long ns,long now,boolean log) {
         int i=slot(id);
         long ms=ns/1000000L;
+        if (id==FYT_BRAKE && !useFytBrake) return;
         if (!active || i<0 || ns<=stamp[i] || ms<started || ms>now || now-ms>LIVE) return;
         stamp[i]=ns;
         fromLog[i]=log;
@@ -68,6 +78,7 @@ final class DriveInstruments {
                 value=Math.abs(value)*3.6f;
                 // fall through
             case CLUSTER: valid &= value>=0 && value<=300; break;
+            case PEDAL: valid &= value>=0 && value<=100; break;
             case RPM:
             case ENGINE: valid &= value>=0 && value<=9000; break;
             case LEFT:
@@ -90,6 +101,13 @@ final class DriveInstruments {
         String gear;
         Boolean left,right,hazard;
         boolean logged, rpmLogged;
+        float wheelKmh;
+        int brakeSource;
+        boolean braking;
+        String brakeStatus() {
+            if (brakeSource==NONE) return "等待信号";
+            return (braking ? "踩下" : "松开") + (brakeSource==PEDAL ? " · 踏板" : " · 车机开关");
+        }
         int rpmSource;
         long speedAge, rpmAge;
         String revOrigin() {
@@ -144,6 +162,25 @@ final class DriveInstruments {
         else if (source==GPS) motion=JadeSignal.gpsMotion(speed,motion);
         else if (speed>=1.5f) motion=JadeSignal.MOVING;
         else if (speed<=.5f) motion=JadeSignal.STOPPED;
+        out.wheelKmh=source==NONE ? 0 : speed;
+        // Do not derive pedal state from speed, deceleration, gear or engine rpm.
+        float pedal=get(PEDAL,now);
+        int legacy=slot(FYT_BRAKE);
+        // This switch reports changes only. Bound a missed release and discard
+        // the entire latch on pause, service disconnect or invalid status.
+        long age=now-stamp[legacy]/1000000L;
+        boolean hasSwitch=useFytBrake && stamp[legacy]>0 && age>=0 && age<=12000
+                && !Float.isNaN(data[legacy]);
+        if (!Float.isNaN(pedal)) {
+            out.brakeSource=PEDAL;
+            out.braking=pedal>0;
+        } else if (hasSwitch && stamp[legacy]>stamp[slot(PEDAL)]) {
+            out.brakeSource=FYT_BRAKE;
+            out.braking=data[legacy]==1;
+        } else {
+            out.brakeSource=NONE;
+            out.braking=false;
+        }
         out.motion=motion;
         motionAt=now;
     }

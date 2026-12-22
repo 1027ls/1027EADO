@@ -92,7 +92,7 @@ final class DrivePropertyReader {
         // A few vendor cabin managers report success even for unsupported IDs.
         // Try the standard manager once per silent stream, keeping the original
         // listener available in case the vendor starts reporting later.
-        private final int[] continuous={CLUSTER,DISPLAY,BUS,ENGINE,RPM};
+        private final int[] continuous={CLUSTER,DISPLAY,BUS,ENGINE,RPM,PEDAL};
         private final long[] silentSince=new long[continuous.length];
         private Object backup;
         void checkStreams(long now) {
@@ -134,7 +134,8 @@ final class DrivePropertyReader {
             boolean speed=false, rpm=false;
             backup=property;
             java.util.Arrays.fill(silentSince,-1);
-            for (int id:new int[]{CLUSTER,DISPLAY,BUS,VALID,ENGINE,RPM,GEAR,LEFT,RIGHT,HAZARD}) {
+            for (int id:new int[]{CLUSTER,DISPLAY,BUS,VALID,ENGINE,RPM,GEAR,LEFT,RIGHT,HAZARD,PEDAL,FYT_BRAKE}) {
+                if (id==FYT_BRAKE && !sink.useFytBrake) continue;
                 if (active!=this) return;
                 // Each unsupported vendor ID must fail independently of all other signals.
                 boolean primary=register(cabin,true,id);
@@ -173,7 +174,7 @@ final class DrivePropertyReader {
                         callback=Class.forName(base+"CarPropertyEventListener",false,loader);
                         add=type.getMethod("registerListener",callback,int.class,float.class);
                     }
-                    float rate=(id==BUS || id==DISPLAY || id==RPM || id==CLUSTER || id==ENGINE) ? 5f : 0f;
+                    float rate=id==PEDAL ? 10f : (id==BUS || id==DISPLAY || id==RPM || id==CLUSTER || id==ENGINE) ? 5f : 0f;
                     params=new Object[]{null,id,rate};
                 }
                 String remove=add.getName().equals("registerListener")?"unregisterListener":"unregisterCallback";
@@ -215,7 +216,7 @@ final class DrivePropertyReader {
                 int state=(Integer)t.getMethod("getStatus").invoke(event);
                 Object value=t.getMethod("getValue").invoke(event);
                 float number=value instanceof Number?((Number)value).floatValue():Float.NaN;
-                if ((expected==VALID || expected==HAZARD) && value instanceof Boolean)
+                if ((expected==VALID || expected==HAZARD || expected==FYT_BRAKE) && value instanceof Boolean)
                     number=Boolean.TRUE.equals(value) ? 1f : 0f;
                 synchronized (sink) {
                     if (active==this) sink.accept(expected,number,state,ns,SystemClock.elapsedRealtime(),false);

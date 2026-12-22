@@ -2,7 +2,8 @@ package cn.eado1027.track;
 
 /** A read-only dashboard display. Speed expires independently of the last reported gear. */
 final class JadeSignal {
-    static final int LEFT=1, RIGHT=2, BOTH=3, REVERSE=4, STOPPED=8, MOVING=16;
+    static final int LEFT=1, RIGHT=2, BOTH=3, REVERSE=4, STOPPED=8, MOVING=16, BRAKING=32;
+    static boolean brakeLights(int flags) { return (flags & (BRAKING|STOPPED))!=0; }
     static final long GPS_LIVE=4500;
     static int gpsMotion(float kmh,int previous) {
         if (kmh>=.8f*3.6f) return MOVING;

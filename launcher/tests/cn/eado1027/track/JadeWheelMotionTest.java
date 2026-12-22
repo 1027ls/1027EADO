@@ -2,8 +2,26 @@ package cn.eado1027.track;
 
 public final class JadeWheelMotionTest {
     private static void check(boolean ok) { if (!ok) throw new AssertionError(); }
+    private static void checkSpeedRange(int ms) {
+        JadeWheelMotion m=new JadeWheelMotion();
+        int t=0;
+        float previous=0; int lastKmh=0;
+        for(int kmh:new int[]{3,10,25,50,70,100,120,160,120,100,70,50,25,10,3}) {
+            m.speed(kmh);
+            for (int elapsed=0;elapsed<650;elapsed+=ms) m.step(t+=ms,JadeSignal.MOVING);
+            float at=m.angle();
+            m.step(t+=ms,JadeSignal.MOVING|JadeSignal.BRAKING);
+            float delta=(m.angle()-at+360)%360;
+            check(delta>0 && delta<30);
+            if (kmh>lastKmh) check(delta>previous);
+            else check(delta<previous);
+            previous=delta;
+            lastKmh=kmh;
+        }
+    }
     public static void main(String[] args) {
         for (int ms : new int[]{16,17,33,34,50}) {
+            checkSpeedRange(ms);
             JadeWheelMotion m = new JadeWheelMotion();
             int forward=JadeSignal.MOVING, reverse=forward|JadeSignal.REVERSE|JadeSignal.BOTH;
             long t=100;
