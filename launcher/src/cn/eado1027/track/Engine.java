@@ -130,6 +130,8 @@ public final class Engine {
     public void addListener(Listener listener) { if (listener != null) listeners.addIfAbsent(listener); }
     public void removeListener(Listener listener) { if (listener != null) listeners.remove(listener); }
     public CarState.Snapshot snapshot() { return state.snapshot(); }
+
+    CarState.Climate climateReading() { return state.climateReading(); }
     boolean closureOpen(String key) { return state.closureOpen(key); }
     public String status() { return status; }
     public boolean isRunning() { return listening && log.isRunning(); }
@@ -477,8 +479,8 @@ public final class Engine {
             clearAcAdjustments();
             lastAcSwitchAt = now;
         } else if ("ac_temp".equals(key) || "ac_fan".equals(key)) {
+            if (Boolean.FALSE.equals(update.after.acOn)) return;
             if ("ac_fan".equals(key)) {
-                if (Boolean.FALSE.equals(update.after.acOn)) return;
                 if (lastAcSwitchAt >= 0 && now - lastAcSwitchAt < AC_SWITCH_SETTLE_MS) {
                     // Ignore the automatic fan restore, not a second deliberate adjustment.
                     lastAcSwitchAt = -1L;
@@ -531,8 +533,11 @@ public final class Engine {
         CarState.Update temperature = pendingAcTemperature;
         clearAcAdjustments();
         if (!listening) return;
-        if (temperature != null) emitVehicleUpdate(temperature);
-        if (fan != null) emitVehicleUpdate(fan);
+        CarState.Snapshot latest = state.snapshot();
+        if (temperature != null && VoiceQueuePolicy.matches(temperature.event, temperature.after, latest, 0))
+            emitVehicleUpdate(new CarState.Update(temperature.before, latest, temperature.event));
+        if (fan != null && VoiceQueuePolicy.matches(fan.event, fan.after, latest, 0))
+            emitVehicleUpdate(new CarState.Update(fan.before, latest, fan.event));
     }
 
     private void emitVehicleUpdate(CarState.Update update) {

@@ -32,37 +32,23 @@ public final class CarState {
                     + "\\s*:\\s*R:\\s*Current_Gear\\s*:\\s*([PRND]|UNAVAILABLE)\\s*$");
     private static final Pattern EXPLICIT_GEAR = Pattern.compile(
             "\\s*(?:gear|挡位)\\s*[:=]\\s*([PRND])\\s*", Pattern.CASE_INSENSITIVE);
-    private static final Pattern AC_TEMP = Pattern.compile(
-            "(?:ac_temp|actemp|air_temp|air_temperature|ac_temperature|inside_temp|temperature|temp|空调温度)\\s*[:=]\\s*(-?\\d+(?:\\.\\d+)?)",
-            Pattern.CASE_INSENSITIVE);
-    private static final Pattern AC_FAN = Pattern.compile(
-            "(?:wind_level|windlevel|fan_level|fanlevel|blow_level|air_level|wind_speed|fan_speed|wind|fan|风速)\\s*[:=]\\s*(\\d+)",
-            Pattern.CASE_INSENSITIVE);
-    private static final Pattern AC_MODE = Pattern.compile(
-            "(?:ac_mode|acmode|air_mode|aircondition_mode|air_condition_mode|climate|空调模式)\\s*[:=]\\s*([A-Za-z0-9_+-]+)",
-            Pattern.CASE_INSENSITIVE);
-    // This head unit reports HVAC power for the whole cabin (area 0xf).
     // Only the property store supplies both endpoints of the first switch action.
     private static final Pattern AC_POWER_CHANGE = Pattern.compile(
             "^(?:[VDIWEF]/)?VehPropStore#2\\.4\\.0801\\s*\\(\\s*\\d+\\s*\\)\\s*:\\s*R:\\s*"
-                    + "[Pp]rop:\\s*0[xX]15400505\\s*,\\s*Value new:\\s*0[xX]0*([12])\\(\\1\\)"
-                    + "\\s*,\\s*old:\\s*0[xX]0*([12])\\(\\2\\)\\s*,\\s*are[ad]Id:\\s*0[xX]0*[fF]\\(15\\)\\s*$");
+            + "prop:\\s*0x(15400505|1540050a|15400510)\\s*,\\s*Value new:\\s*0x0*([123])\\(\\2\\)"
+            + "\\s*,\\s*old:\\s*0x0*([123])\\(\\3\\)\\s*,\\s*are[ad]Id:\\s*0x0*f\\(15\\)\\s*$",
+            Pattern.CASE_INSENSITIVE);
     // A second source for the lever release and fan position if a CarValue callback was missed.
     private static final Pattern STORE_SAMPLE = Pattern.compile(
             "^I/VehPropStore#2\\.4\\.0801\\s*\\(\\s*\\d+\\s*\\)\\s*:\\s*R:\\s*"
             + "prop:\\s*0x(21400a36|21400a38|15400514)\\s*,\\s*Value new:\\s*0x([0-9a-f]{1,8})\\((\\d{1,2})\\)\\s*,"
             + "\\s*old:\\s*0x([0-9a-f]{1,8})\\((\\d{1,2})\\)\\s*,\\s*are[ad]Id:\\s*0x(0+|0*f)\\((0|15)\\)\\s*$",
             Pattern.CASE_INSENSITIVE);
-    private static final Pattern AC_POWER_SAMPLE = Pattern.compile(
-            "\\bCarValue\\{\\s*PropId\\s*=\\s*(?:0x15400505|356517125)\\s*,\\s*AreaId\\s*=\\s*(?:0x0*f|15)"
-                    + "\\s*,\\s*Value\\s*=\\s*([12])(?:\\.0+)?\\s*,\\s*Status\\s*=\\s*0"
-                    + "(?:\\s*,\\s*Timestamp\\s*=\\s*\\d+)?\\s*\\}",
-            Pattern.CASE_INSENSITIVE);
     // Display only confirmed vehicle samples. Generic "temp" logs may describe the cabin or MCU.
     private static final Pattern CLIMATE_SAMPLE = Pattern.compile(
             "\\bCarValue\\{\\s*PropId\\s*=\\s*(0x[0-9a-f]+|\\d+)\\s*,\\s*AreaId\\s*=\\s*(0x[0-9a-f]+|\\d+)"
             + "\\s*,\\s*Value\\s*=\\s*(-?\\d+(?:\\.\\d+)?)\\s*,\\s*Status\\s*=\\s*(\\d+)"
-            + "(?:\\s*,\\s*Timestamp\\s*=\\s*\\d+)?\\s*\\}", Pattern.CASE_INSENSITIVE);
+            + "(?:\\s*,\\s*Timestamp\\s*=\\s*(\\d+))?\\s*\\}", Pattern.CASE_INSENSITIVE);
     private static final Pattern PROP = Pattern.compile(
             "PropId\\s*=\\s*(0x[0-9a-fA-F]+|\\d+)[^}]*Value\\s*=\\s*([-+]?\\d+(?:\\.\\d+)?)",
             Pattern.CASE_INSENSITIVE);
@@ -78,6 +64,8 @@ public final class CarState {
     private static final long HVAC_FAN = 0x15400514L;
     private static final long HVAC_TEMP = 0x15600503L;
     private static final long HVAC_FAN_DIR = 0x15400501L;
+    private static final long HVAC_AC = 0x15400505L;
+    private static final long HVAC_POWER = 0x15400510L;
     private static final long HVAC_AUTO = 0x1540050AL;
     private static final long TURN_LEFT = 0x21400A36L;
     private static final long TURN_RIGHT = 0x21400A38L;
@@ -95,24 +83,27 @@ public final class CarState {
     private long leftEdgeAt = -1, rightEdgeAt = -1, hazardEdgeAt = -1;
     private static final long CALLBACK_PAIR_MS = 500L;
     private Boolean hazardOn;
-    private Boolean acOn;
+    private final long[] climateTime = new long[6];
     private Boolean lastAcSwitchEvent;
+    private long lastAcOnAt = -1;
+    private Integer lastFanEvent;
     private Boolean acAuto;
     private String acMode;
-    private Float acTemperature;
-    private Integer acFan;
     private long updatedAt;
-    // Kept separate from the speech queue: a steady sample can update the panel silently.
+    // Speech and display share the same validated readings.
     private Climate climate = Climate.EMPTY;
+    private volatile Climate visibleClimate = Climate.EMPTY;
 
     static final class Climate {
-        static final Climate EMPTY = new Climate(null, null, null);
+        static final Climate EMPTY = new Climate(null, null, null, false);
+        final boolean automatic;
         final Boolean enabled;
         final Float setPoint;
         final Integer fan;
         final String temperatureText, fanText, description;
 
-        private Climate(Boolean enabled, Float setPoint, Integer fan) {
+        private Climate(Boolean enabled, Float setPoint, Integer fan, boolean automatic) {
+            this.automatic = automatic;
             this.enabled = enabled;
             this.setPoint = setPoint;
             this.fan = fan;
@@ -125,7 +116,10 @@ public final class CarState {
 
         Climate with(Boolean on, Float degrees, Integer level) {
             if (same(enabled, on) && same(setPoint, degrees) && same(fan, level)) return this;
-            return new Climate(on, degrees, level);
+            return new Climate(on, degrees, level, automatic);
+        }
+        Climate withAuto(boolean value) {
+            return automatic == value ? this : new Climate(enabled, setPoint, fan, value);
         }
     }
 
@@ -225,6 +219,8 @@ public final class CarState {
 
     public synchronized Snapshot snapshot() { return makeSnapshot(); }
 
+    Climate climateReading() { return visibleClimate; }
+
     synchronized boolean closureOpen(String key) { return closures.isOpen(key); }
 
     synchronized void resetSession() {
@@ -235,8 +231,7 @@ public final class CarState {
         stockPowerSeen = false;
         gear = lastConfirmedGear = null;
         hazardOn = null;
-        acOn = lastAcSwitchEvent = null;
-        climate = Climate.EMPTY;
+        resetClimate();
     }
 
     public synchronized Update apply(String original) {
@@ -255,13 +250,16 @@ public final class CarState {
         String previousConfirmedGear = lastConfirmedGear;
         String line = original.replace('：', ':');
         boolean powerReport = parsePower(line);
-        if (powerReport && power == Power.OFF) climate = Climate.EMPTY;
+        if (powerReport && power == Power.OFF) resetClimate();
         boolean stockGearReport = parseGear(line);
-        boolean acSwitched = parseAcPower(line);
-        parseAc(line);
+        boolean acSwitched = parseAc(line, stamp);
         boolean hazardReport = parseHazard(line);
         parseLights(line, allowLogHeadlight);
-        long leverEdge = parseStoreSample(line);
+        long storeChange = parseStoreSample(line);
+        if (climate != visibleClimate || before.acAuto != acAuto) {
+            climate = climate.withAuto(Boolean.TRUE.equals(acAuto));
+            visibleClimate = climate;
+        }
         if (closureEvent != null || !sameSnapshot(before, makeSnapshot())) {
             updatedAt = System.currentTimeMillis();
         }
@@ -276,20 +274,20 @@ public final class CarState {
             lastConfirmedPower = power;
         }
         if (acSwitched) addEvent(events, Events.get(after.acOn ? "ac_on" : "ac_off"));
-        events.addAll(eventsFor(before, after, previousConfirmedGear));
+        events.addAll(eventsFor(before, after, previousConfirmedGear, storeChange));
         // A native 1 -> 2 (or switch 0 -> 1) edge proves a new operation even
         // when the preceding release was lost. A repeated level never does.
         if (stamp >= 0) {
             if (Boolean.TRUE.equals(after.turnLeftOn)) {
                 if (!Boolean.TRUE.equals(before.turnLeftOn)) leftEdgeAt = stamp;
-                else if (leverEdge == TURN_LEFT && stamp - leftEdgeAt > CALLBACK_PAIR_MS) {
+                else if (storeChange == TURN_LEFT && stamp - leftEdgeAt > CALLBACK_PAIR_MS) {
                     leftEdgeAt = stamp;
                     addEvent(events, Events.get("turn_left_on"));
                 }
             }
             if (Boolean.TRUE.equals(after.turnRightOn)) {
                 if (!Boolean.TRUE.equals(before.turnRightOn)) rightEdgeAt = stamp;
-                else if (leverEdge == TURN_RIGHT && stamp - rightEdgeAt > CALLBACK_PAIR_MS) {
+                else if (storeChange == TURN_RIGHT && stamp - rightEdgeAt > CALLBACK_PAIR_MS) {
                     rightEdgeAt = stamp;
                     addEvent(events, Events.get("turn_right_on"));
                 }
@@ -312,7 +310,7 @@ public final class CarState {
         if (!same(before.headlightOn, headlightOn)) updatedAt = System.currentTimeMillis();
         Snapshot after = makeSnapshot();
         List<Events.Event> events = notify
-                ? eventsFor(before, after, lastConfirmedGear) : Collections.<Events.Event>emptyList();
+                ? eventsFor(before, after, lastConfirmedGear, 0) : Collections.<Events.Event>emptyList();
         return new Update(before, after, events);
     }
 
@@ -325,7 +323,7 @@ public final class CarState {
                 || lower.contains("headlight") || lower.contains("head_light") || lower.contains("近光")
                 || lower.contains("远光") || lower.contains("turn_") || lower.contains("hazard")
                 || lower.contains("双闪") || lower.contains("propi") || lower.contains("propid")
-                || lower.contains("0x2940341b") || lower.contains("0x15400505")
+                || lower.contains("0x2940341b") || lower.contains("0x15400505") || lower.contains("0x1540050a") || lower.contains("0x15400510")
                 || lower.contains("0x21400a3") || lower.contains("0x15400514");
     }
 
@@ -376,79 +374,102 @@ public final class CarState {
         return false;
     }
 
-    private boolean parseAcPower(String line) {
-        if (!line.contains("15400505") && !line.contains("356517125")) return false;
-        Matcher change = AC_POWER_CHANGE.matcher(line);
-        if (change.matches()) {
-            recordAcPower("2".equals(change.group(1)));
-            if (change.group(1).equals(change.group(2))) {
-                lastAcSwitchEvent = acOn;
-                return false;
+    private void resetClimate() {
+        lastAcSwitchEvent = null;
+        lastAcOnAt = -1;
+        lastFanEvent = null;
+        acAuto = null;
+        acMode = null;
+        visibleClimate = climate = Climate.EMPTY;
+        java.util.Arrays.fill(climateTime, 0L);
+    }
+
+    private boolean parseAc(String line, long stamp) {
+        Boolean before = climate.enabled;
+        Boolean wasAuto = acAuto;
+        boolean edge = false, autoEdge = false;
+        if (line.contains("154005") && line.contains("VehPropStore#")) {
+            Matcher change = AC_POWER_CHANGE.matcher(line);
+            if (change.matches()) {
+                long id = number("0x" + change.group(1));
+                int next = intValue(change.group(2), -1);
+                int old = intValue(change.group(3), -1);
+                if (id == HVAC_POWER || (old <= 2 && next <= 2)) {
+                    applySwitch(id, next);
+                    autoEdge = id == HVAC_AUTO && old == 1 && next == 2;
+                    edge = autoEdge || (old != next && ((id == HVAC_AC && !Boolean.TRUE.equals(acAuto))
+                            || (id == HVAC_POWER && next == 3)));
+                }
             }
-        } else {
-            Matcher sample = AC_POWER_SAMPLE.matcher(line);
-            if (!sample.find()) return false;
-            Boolean previous = acOn;
-            recordAcPower("2".equals(sample.group(1)));
-            if (previous == null || previous.equals(acOn)) return false;
         }
-        // Either callback may arrive first. Announce the same action only once.
-        if (acOn.equals(lastAcSwitchEvent)) return false;
-        lastAcSwitchEvent = acOn;
+        if (line.contains("CarValue{") || line.toLowerCase(Locale.US).contains("carvalue{")) {
+            Matcher m = CLIMATE_SAMPLE.matcher(line);
+            while (m.find()) {
+                long id = number(m.group(1)), area = number(m.group(2));
+                if (area != 15 && !(id == HVAC_TEMP && area == 1)) continue;
+                int slot = id == HVAC_AC ? 0 : id == HVAC_AUTO ? 1 : id == HVAC_POWER ? 2
+                        : id == HVAC_TEMP ? 3 : id == HVAC_FAN ? 4 : id == HVAC_FAN_DIR ? 5 : -1;
+                if (slot < 0) continue;
+                long timestamp = m.group(5) == null ? 0 : number(m.group(5));
+                if (timestamp > 0) {
+                    if (timestamp <= climateTime[slot]) continue;
+                    climateTime[slot] = timestamp;
+                }
+                float v = floatValue(m.group(3), Float.NaN);
+                boolean valid = "0".equals(m.group(4));
+                if (id == HVAC_TEMP) {
+                    Float degrees = valid && v >= 5 && v <= 45 ? Float.valueOf(v) : null;
+                    climate = climate.with(climate.enabled, degrees, climate.fan);
+                } else if (id == HVAC_FAN) {
+                    Integer level = valid && v >= 0 && v <= 12 && v == Math.round(v) ? Integer.valueOf((int)v) : null;
+                    climate = climate.with(climate.enabled, climate.setPoint, level);
+                } else if (id == HVAC_FAN_DIR) {
+                    acMode = valid ? fanDirection(Math.round(v)) : null;
+                } else if (valid && (v == 1 || v == 2 || (id == HVAC_POWER && v == 3))) {
+                    applySwitch(id, (int)v);
+                } else if (id == HVAC_AC && !Boolean.TRUE.equals(acAuto)) {
+                    climate = climate.with(null, climate.setPoint, climate.fan);
+                } else if (id == HVAC_AUTO) {
+                    acAuto = null;
+                }
+            }
+        }
+
+        // The first level is a baseline. A native old/new edge also identifies
+        // the first real action when no baseline reached the launcher.
+        Boolean after = climate.enabled;
+        boolean autoStarted = Boolean.FALSE.equals(wasAuto) && Boolean.TRUE.equals(acAuto);
+        if (after == null) {
+            lastAcSwitchEvent = null;
+            return false;
+        }
+        if (!edge && !autoStarted && (before == null || before.equals(after))) return false;
+        // A deliberate switch from manual to AUTO can leave the unit on.
+        // Pair its compressor echo without treating every AUTO level as a tap.
+        boolean enteredAuto = autoStarted || (autoEdge && !Boolean.TRUE.equals(wasAuto));
+        boolean paired = stamp >= 0 && lastAcOnAt >= 0 && stamp - lastAcOnAt <= CALLBACK_PAIR_MS;
+        if (after.equals(lastAcSwitchEvent) && (!enteredAuto || paired)) return false;
+        lastAcSwitchEvent = after;
+        lastAcOnAt = after ? stamp : -1;
         return true;
     }
 
-    private void recordAcPower(boolean enabled) {
-        acOn = enabled;
-        climate = climate.with(enabled, climate.setPoint, enabled ? climate.fan : null);
-    }
-
-    private void readClimate(String line) {
-        Matcher m = CLIMATE_SAMPLE.matcher(line);
-        while (m.find()) {
-            long id = number(m.group(1)), area = number(m.group(2));
-            boolean valid = "0".equals(m.group(4));
-            float v = floatValue(m.group(3), Float.NaN);
-            if (id == HVAC_TEMP && (area == 1 || area == 15)) {
-                Float value = valid && v >= 5 && v <= 45 ? Float.valueOf(v) : null;
-                climate = climate.with(climate.enabled, value, climate.fan);
-            } else if (id == HVAC_FAN && area == 15) {
-                Integer value = valid && v >= 0 && v <= 12 && v == Math.round(v) ? Integer.valueOf((int)v) : null;
-                climate = climate.with(climate.enabled, climate.setPoint, value);
-            } else if (id == 0x15400505L && area == 15 && (!valid || (v != 1 && v != 2))) {
-                climate = climate.with(null, climate.setPoint, climate.fan);
-            }
+    private void applySwitch(long id, int value) {
+        if (id == HVAC_AUTO) {
+            acAuto = value == 2;
+            // Leaving AUTO alone does not mean that the blower has stopped.
+            if (!acAuto) return;
+        } else if (id == HVAC_POWER) {
+            // Only the explicit OFF code is known. Do not infer ON from 1/2.
+            if (value != 3) return;
+            acAuto = false;
+        } else if (Boolean.TRUE.equals(acAuto) && value == 1) {
+            // The compressor can cycle off while automatic heating is active.
+            return;
         }
-    }
-
-    private void parseAc(String line) {
-        String lower = line.toLowerCase(Locale.US);
-        if (lower.contains("carvalue{")) readClimate(line);
-        Matcher property = PROP.matcher(line);
-        while (property.find()) {
-            long id = number(property.group(1));
-            float value = floatValue(property.group(2), Float.NaN);
-            if (Float.isNaN(value)) continue;
-            if (id == HVAC_FAN && value == Math.round(value) && value >= 0 && value <= 12) {
-                acFan = Math.round(value);
-            }
-            else if (id == HVAC_TEMP) setTemperature(value);
-            else if (id == HVAC_FAN_DIR) acMode = fanDirection(Math.round(value));
-            else if (id == HVAC_AUTO) acAuto = Math.round(value) != 0;
-        }
-        boolean climateLine = lower.contains("空调") || lower.contains("hvac")
-                || lower.contains("climate") || lower.contains("aircondition")
-                || lower.contains("ac_temp") || lower.contains("ac_fan");
-        if (!climateLine) return;
-        Matcher temp = AC_TEMP.matcher(line);
-        if (temp.find()) setTemperature(floatValue(temp.group(1), Float.NaN));
-        Matcher fan = AC_FAN.matcher(line);
-        if (fan.find()) {
-            int value = intValue(fan.group(1), -1);
-            if (value >= 0 && value <= 12) acFan = value;
-        }
-        Matcher mode = AC_MODE.matcher(line);
-        if (mode.find()) acMode = mode.group(1);
+        boolean on = value == 2;
+        if (!on) lastFanEvent = null;
+        climate = climate.with(on, climate.setPoint, on ? climate.fan : null);
     }
 
     private long parseStoreSample(String line) {
@@ -464,7 +485,7 @@ public final class CarState {
             // Only a change supplies an adjustment. A heartbeat must not announce startup.
             if (area == 15 && value >= 0 && value <= 12 && old >= 0 && old <= 12) {
                 climate = climate.with(climate.enabled, climate.setPoint, value);
-                if (value != old) acFan = value;
+                return value == old ? -HVAC_FAN : HVAC_FAN;
             }
             return 0;
         }
@@ -518,7 +539,6 @@ public final class CarState {
         else if (token.equals("OFF") || token.equals("0") || token.equals("FALSE")) headlightOn = false;
     }
 
-    private void setTemperature(float value) { if (!Float.isNaN(value) && value >= 5f && value <= 45f) acTemperature = value; }
     private static String fanDirection(int value) {
         if (value == 1) return "吹面";
         if (value == 2) return "吹脚";
@@ -537,7 +557,8 @@ public final class CarState {
         try { return Integer.parseInt(value); } catch (RuntimeException invalid) { return fallback; }
     }
 
-    private static List<Events.Event> eventsFor(Snapshot before, Snapshot after, String previousConfirmedGear) {
+    private List<Events.Event> eventsFor(Snapshot before, Snapshot after, String previousConfirmedGear,
+                                         long storeChange) {
         ArrayList<Events.Event> events = new ArrayList<Events.Event>();
         if (previousConfirmedGear != null && after.gear != null && !previousConfirmedGear.equals(after.gear))
             addEvent(events, Events.get("gear_" + after.gear.toLowerCase(Locale.US)));
@@ -549,10 +570,17 @@ public final class CarState {
             addEvent(events, Events.get("turn_right_on"));
         if (before.hazardOn != after.hazardOn && Boolean.TRUE.equals(after.hazardOn))
             addEvent(events, Events.get("hazard_on"));
-        if (before.acTemperature == null ? after.acTemperature != null : !before.acTemperature.equals(after.acTemperature))
-            addEvent(events, Events.get("ac_temp"));
-        if (before.acFan == null ? after.acFan != null : !before.acFan.equals(after.acFan))
-            addEvent(events, Events.get("ac_fan"));
+        if (!Boolean.FALSE.equals(after.acOn)) {
+            if (after.acTemperature != null && !after.acTemperature.equals(before.acTemperature))
+                addEvent(events, Events.get("ac_temp"));
+            // A steady native report sets the baseline silently. A later real
+            // edge can still arrive with the same level if a step was missed.
+            if (storeChange != -HVAC_FAN && after.acFan != null && (!after.acFan.equals(before.acFan)
+                    || (storeChange == HVAC_FAN && !after.acFan.equals(lastFanEvent)))) {
+                lastFanEvent = after.acFan;
+                addEvent(events, Events.get("ac_fan"));
+            }
+        }
         return events;
     }
     private static void addEvent(List<Events.Event> events, Events.Event event) {
@@ -567,7 +595,7 @@ public final class CarState {
     // A read-only copy. Speech must never update vehicle or reverse-assist state.
     synchronized Snapshot snapshotForSpeech(String reportedGear) {
         return new Snapshot(power, reportedGear, headlightOn, turnLeftOn, turnRightOn, hazardOn,
-                acOn, acAuto, acMode, acTemperature, acFan, updatedAt, climate);
+                climate.enabled, acAuto, acMode, climate.setPoint, climate.fan, updatedAt, climate);
     }
 
     private static boolean sameSnapshot(Snapshot first, Snapshot other) {

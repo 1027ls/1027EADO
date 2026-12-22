@@ -28,6 +28,7 @@ final class JadePanel extends FrameLayout {
     private String plate = "";
     private final MusicRhythmView rhythm;
     private final JadeClimate climate;
+    private final Engine vehicleEngine;
     private final DriveInstruments instruments;
     private final DriveInstruments.Reading reading=new DriveInstruments.Reading();
     private final DrivePropertyReader reader;
@@ -39,6 +40,8 @@ final class JadePanel extends FrameLayout {
             if (released || liveState==null) return;
             long now=android.os.SystemClock.elapsedRealtime();
             reader.connect();
+            // Read the current indicator, never a queued speech snapshot.
+            climate.display(vehicleEngine.climateReading());
             int oldSpeed=reading.kmh, oldRpm=reading.rpm;
             JadeSignal gps=TrackService.visualMotion;
             instruments.read(now,gps.gpsKmh(now),gps.gpsAt(),reading);
@@ -76,7 +79,8 @@ final class JadePanel extends FrameLayout {
               Runnable wallpaper, Runnable userAction, Runnable editPlate) {
         super(context);
         activity = context;
-        instruments=Engine.get(context).instruments;
+        vehicleEngine=Engine.get(context);
+        instruments=vehicleEngine.instruments;
         reader=new DrivePropertyReader(context,instruments);
         refreshDisplayPreference();
         setWillNotDraw(false);
@@ -397,7 +401,7 @@ final class JadePanel extends FrameLayout {
             reader.start();
             refreshInstruments.run();
         } else vehicleEvent(state);
-        climate.display(state == null ? CarState.Climate.EMPTY : state.climate);
+        if (state == null) climate.display(CarState.Climate.EMPTY);
     }
     void pauseVehicle() {
         liveState=null;

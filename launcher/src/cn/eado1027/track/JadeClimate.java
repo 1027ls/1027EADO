@@ -25,7 +25,7 @@ final class JadeClimate extends View {
     void display(CarState.Climate next) {
         if (reading == next) return;
         reading = next;
-        setContentDescription(next.description);
+        setContentDescription(next.automatic ? "自动模式，" + next.description : next.description);
         invalidate();
     }
 
@@ -54,7 +54,8 @@ final class JadeClimate extends View {
             label(c,"空调关闭",22,26,muted);
         } else {
             snow(c,-128,on ? accent : muted);
-            label(c,on ? "开" : "—",-94,24,on ? accent : muted);
+            if (on && reading.automatic) label(c,"自动",-92,19,accent);
+            else label(c,on ? "开" : "—",-94,24,on ? accent : muted);
             label(c,reading.temperatureText,-21,30,reading.setPoint == null ? muted : text);
             ink.setColor(night ? 0x5576b4c3 : 0x40396959);
             c.drawRect(39,-13,41,13,ink);

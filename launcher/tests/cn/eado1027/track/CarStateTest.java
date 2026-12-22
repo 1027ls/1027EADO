@@ -29,6 +29,7 @@ public final class CarStateTest {
         expect("headlight_off", state.apply(property("11400e10", "0", "0"), false));
         checkAcPower();
         checkClimateReadout();
+        checkAutomaticClimate();
         CarState.Update temperature = state.apply(property("15600503", "1", "29.0"));
         expect("ac_temp", temperature);
         if (temperature.after.acTemperature != 29f) throw new AssertionError("set temperature lost");
@@ -74,6 +75,77 @@ public final class CarStateTest {
         s.resetSession();
         if (s.closureOpen("window_open")) throw new AssertionError("stale window");
         expect("turn_left_on", s.apply(left, false, 8200));
+    }
+
+    private static void checkAutomaticClimate() {
+        CarState s = new CarState();
+        String autoOn = property("1540050a", "f", "2");
+        String autoOff = property("1540050a", "f", "1");
+        String compressorOff = property("15400505", "f", "1");
+        String systemOff = property("15400510", "f", "3");
+        String autoEdge = acChange(2, 1).replace("15400505", "1540050A");
+        String offEdge = acChange(3, 2).replace("15400505", "15400510");
+        expect(null, s.apply(autoOff));
+        if (!Boolean.FALSE.equals(s.snapshot().acAuto)) throw new AssertionError("AUTO off decoded as on");
+        expect(null, s.apply(compressorOff));
+        expect(null, s.apply(autoOn.replace("Status=0", "Status=1")));
+        expect(null, s.apply(autoOn.replace("0xf,", "0x4,")));
+        expect(null, s.apply(autoOn.replace("Value=2", "Value=3")));
+        climate(s, false, "--°C", "--档");
+        expect("ac_on", s.apply(autoOn));
+        expect(null, s.apply(autoEdge));
+        expect(null, s.apply(compressorOff));
+        expect(null, s.apply(acChange(1, 2)));
+        climate(s, true, "--°C", "--档");
+        if (!s.climateReading().automatic || !Boolean.TRUE.equals(s.snapshot().acAuto)) throw new AssertionError("AUTO missing");
+        String temp = property("15600503", "1", "24.5");
+        String fan = property("15400514", "f", "4");
+        expect("ac_temp", s.apply(temp.replace("}", ", Timestamp=2000}")));
+        expect("ac_fan", s.apply(fan));
+        expect(null, s.apply(temp.replace("24.5", "17").replace("}", ", Timestamp=1000}")));
+        expect(null, s.apply("I/HVAC: inside_temp=33.0 fan_speed=2"));
+        expect(null, s.apply(property("15600503", "4", "30")));
+        expect(null, s.apply(property("15400514", "1", "1")));
+        climate(s,true,"24.5°C","4档");
+        if (s.snapshot().acTemperature != 24.5f || s.snapshot().acFan != 4)
+            throw new AssertionError("speech and panel disagree");
+        expect(null, s.apply(fan.replace("Status=0", "Status=1")));
+        expect(null, s.apply(temp.replace("Status=0", "Status=2")));
+        if (s.snapshot().acTemperature != null || s.snapshot().acFan != null)
+            throw new AssertionError("invalid values still queued");
+        expect(null, s.apply(autoOff));
+        climate(s,true,"--°C","--档");
+        expect("ac_off", s.apply(offEdge));
+        expect(null, s.apply(systemOff));
+        climate(s,false,"--°C","--档");
+        expect("ac_on", s.apply(autoEdge));
+        expect(null, s.apply(autoOn));
+        expect("ac_off", s.apply(systemOff));
+        expect(null, s.apply(offEdge));
+        expect(null, s.apply(property("15400514", "f", "0")));
+        expect("ac_on", s.apply(autoOn.replace("0x1540050a", "356517130")));
+        s.apply("I/DefHal#2.4.0801: R: Current_PowerStatus:OFF");
+        climate(s,null,"--°C","--档");
+        if (s.snapshot().acAuto != null || s.snapshot().acOn != null || s.snapshot().acFan != null)
+            throw new AssertionError("power down left stale climate");
+        expect(null, s.apply(autoOn)); // startup baseline
+        climate(s,true,"--°C","--档");
+        s.resetSession();
+        expect("ac_on", s.apply(autoEdge));
+        expect(null, s.apply(autoOn));
+        s.resetSession();
+        expect(null, s.apply(autoOff));
+        expect("ac_on", s.apply(autoOn));
+        s.resetSession();
+        expect(null, s.apply(compressorOff, true, 1000));
+        expect(null, s.apply(autoOff, true, 1010));
+        expect("ac_on", s.apply(acChange(2, 1), true, 1100));
+        expect(null, s.apply(autoEdge, true, 1150));
+        expect(null, s.apply(autoOff, true, 2500));
+        expect("ac_on", s.apply(autoOn, true, 4000));
+        expect(null, s.apply(autoEdge, true, 4050));
+        expect(null, s.apply(autoOn, true, 5000));
+        System.out.println("Automatic HVAC: power, cycling, paired events, temperature, fan and restart passed");
     }
 
     private static void checkClimateReadout() {
