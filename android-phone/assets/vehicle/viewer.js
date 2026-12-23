@@ -6,7 +6,8 @@
   document.documentElement.classList.toggle('home',home);
   document.body.setAttribute('data-body',style);
   var disposed=false,active=false,frame=0,renderer,scene,camera,topCamera,car,shadow,ambient,keyLight,fillLight,resizeObserver;
-  var azimuth=.64,elevation=.13,radius=6.1,dragging=false,lastX=0,lastY=0,downX=0,downY=0;
+  var frontAngle=style==='standard' ? .64 : .756;
+  var azimuth=frontAngle,elevation=.13,radius=6.1,dragging=false,lastX=0,lastY=0,downX=0,downY=0;
   var paintMaterials=[],retiredMaterials=[],pendingPaint='#7B8784';
   var modelLoaded=false,contextLost=false,nightMode=false;
   var width=0,height=0,pixelRatio=0,shadowMap,wheelShadows=[];
@@ -462,7 +463,7 @@
   function setView(preset){
     if(disposed)return;
     settleEntry();settlePose();
-    if(preset==='front'){topView=false;azimuth=.64;elevation=.13;radius=6.1;}
+    if(preset==='front'){topView=false;azimuth=frontAngle;elevation=.13;radius=6.1;}
     else if(preset==='side'){topView=false;azimuth=.05;elevation=.13;radius=6.1;}
     else if(preset==='top'){
       if(!topView)orbitBeforeTop={azimuth:azimuth,elevation:elevation,radius:radius,view:document.body.getAttribute('data-view')||'front'};

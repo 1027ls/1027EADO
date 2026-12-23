@@ -12,6 +12,18 @@ const sizes = {};
 for (const style of ['sport', 'suv', 'estate']) {
   const {model, paint, animations} = create(T, style);
   const part = name => model.getObjectByName(name);
+  let meshes = 0;
+  model.traverse(node => {
+    if (!node.isMesh) return;
+    meshes++;
+    const geometry = node.geometry;
+    for (const attribute of ['position', 'normal']) {
+      assert(geometry.attributes[attribute].array.every(Number.isFinite));
+    }
+    assert(geometry.index.array.every(i => i < geometry.attributes.position.count));
+  });
+  assert(meshes < 90, 'batch static details without merging animated nodes');
+  assert(part('Light_DRL_LOn_Ext').geometry.attributes.position.count >= 64);
   const size = sizes[style] = new T.Box3().setFromObject(model).getSize(new T.Vector3());
   assert(size.z > 4 && size.z < 5 && size.y > 1 && size.y < 2 && size.x > 1.7 && size.x < 2.5);
   assert.equal(animations.length, 10);
