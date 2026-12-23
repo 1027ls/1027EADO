@@ -22,7 +22,11 @@ tests = """
         let stage = VehicleStage(paint: .blue, pose: pose, tirePressures: pressures,
                                  feedback: nil, isSelected: true, acknowledgeFeedback: { _ in })
         _ = stage
-        _ = SedanDiagram(paint: .mint, parts: pose.parts, top: true)
+        for style in ["standard", "sport", "suv", "estate"] {
+            for top in [false, true] {
+                _ = SedanDiagram(paint: .mint, parts: pose.parts, top: top, bodyStyle: style).body
+            }
+        }
         _ = DrivingIllustration(speedKmh: 48, lighting: .braking, running: true, reducedMotion: false)
         print("Vehicle diagram checks passed")
     }

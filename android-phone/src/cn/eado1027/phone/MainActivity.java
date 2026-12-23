@@ -419,7 +419,7 @@ public final class MainActivity extends Activity {
         soft = Color.parseColor(night ? "#243C57" : "#E7F0FE");
         heroStart = Color.parseColor("#102D44");
         heroEnd = Color.parseColor(night ? "#17395B" : "#105483");
-        getWindow().setStatusBarColor(night ? background : 0xffdbeaff);
+        getWindow().setStatusBarColor(background);
         getWindow().setNavigationBarColor(background);
         getWindow().getDecorView().setSystemUiVisibility(night ? 0 :
                 View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
@@ -456,6 +456,15 @@ public final class MainActivity extends Activity {
         fullPageBackdrop.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) ->
                 positionPageBackdrop((ImageView) view));
         page.addView(fullPageBackdrop, new FrameLayout.LayoutParams(-1, -1));
+        // Keep the photo behind the car. Fade into a reading surface under the controls.
+        boolean home = tab == TAB_HOME && !appearancePage && !syncPage && !allTrips && openedTripId == null;
+        View tint = new View(this);
+        int clear = background & 0x00ffffff;
+        int wash = clear | (night ? 0xaa000000 : 0x80000000);
+        tint.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                home ? new int[]{background,clear,clear,wash,background,background,background,background}
+                     : new int[]{background,wash,wash}));
+        page.addView(tint,new FrameLayout.LayoutParams(-1,-1));
         LinearLayout root = column();
         page.addView(root, new FrameLayout.LayoutParams(-1, -1));
         updateFullPageBackdrop();
@@ -470,16 +479,24 @@ public final class MainActivity extends Activity {
                     tab == TAB_HOME ? null : primary);
             brand.setPadding(dp(tab == TAB_HOME ? 0 : 5), dp(tab == TAB_HOME ? 0 : 5),
                     dp(tab == TAB_HOME ? 0 : 5), dp(tab == TAB_HOME ? 0 : 5));
-            brand.setBackground(rounded(tab == TAB_HOME ? Color.TRANSPARENT : soft, null, 9));
+            brand.setBackground(rounded(tab == TAB_HOME ? 0xff09121f : soft, null, 9));
+            brand.setClipToOutline(true);
             LinearLayout.LayoutParams brandSize = new LinearLayout.LayoutParams(dp(28), dp(28));
             brandSize.rightMargin = dp(9);
             head.addView(brand, brandSize);
         }
         LinearLayout heading = column();
-        if (!subpage && tab == TAB_HOME) heading.addView(text("1027EADO", 10, muted, true));
+        if (home) {
+            TextView brandLabel = text("1027EADO",10,primary,true);
+            brandLabel.setLetterSpacing(.14f);
+            heading.addView(brandLabel);
+        }
         String title = appearancePage ? "背景与车模" : openedTripId != null ? "行程详情" : syncPage ? "热点同步" : allTrips ? "行程记录"
                 : tab == TAB_TRIPS ? "车辆记录" : tab == TAB_SETTINGS ? "设置" : "我的爱车";
-        heading.addView(text(title, 21, ink, true));
+        TextView headingTitle = text(title,21,ink,true);
+        headingTitle.setSingleLine(true);
+        headingTitle.setAutoSizeTextTypeUniformWithConfiguration(15,21,1,TypedValue.COMPLEX_UNIT_SP);
+        heading.addView(headingTitle);
         head.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
         if (appearancePage) head.addView(textLink("恢复默认", this::confirmRestoreAppearance));
         else if (!subpage && tab == TAB_HOME) {
@@ -498,7 +515,7 @@ public final class MainActivity extends Activity {
         scroller.setFillViewport(true);
         scroller.setClipToPadding(false);
         content = column();
-        content.setPadding(dp(18), dp(4), dp(18), dp(subpage ? 24 : 106));
+        content.setPadding(dp(18), dp(4), dp(18), dp(22));
         content.setClipChildren(false);
         content.setClipToPadding(false);
         scroller.addView(content, new ScrollView.LayoutParams(-1, -2));
@@ -512,9 +529,9 @@ public final class MainActivity extends Activity {
         else if (tab == TAB_TRIPS) showTrips();
         else showSettings();
         if (!subpage) {
-            FrameLayout.LayoutParams nav = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(62), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-            nav.bottomMargin = dp(13);
-            viewport.addView(bottomBar(), nav);
+            LinearLayout.LayoutParams nav = new LinearLayout.LayoutParams(-1,dp(64));
+            nav.setMargins(dp(14),dp(5),dp(14),dp(7));
+            root.addView(bottomBar(),nav);
         }
         updateSpeed();
     }
@@ -644,26 +661,34 @@ public final class MainActivity extends Activity {
         String locked = lockSummary();
         flags.addView(statusPill(locked, "已锁车".equals(locked) ? R.drawable.ui_lock : R.drawable.ui_unlock,
                 "未锁车".equals(locked)), wrapWidth(7));
-        flags.addView(statusPill(dashboardConnectionSummary(), R.drawable.ui_sync, false));
+        flags.addView(statusPill(dashboardConnectionSummary(),R.drawable.ui_sync,false));
         View gap = new View(this);
         flags.addView(gap, new LinearLayout.LayoutParams(0, 1, 1));
-        TextView odometer = text(dashboardNumber("totalOdometer", 0, 10000000, 0, " km"), 11, muted, false);
+        TextView odometer = text(dashboardNumber("totalOdometer", 0, 10000000, 0, " km"), 12, ink, true);
+        odometer.setSingleLine(true);
+        odometer.setAutoSizeTextTypeUniformWithConfiguration(9,12,1,TypedValue.COMPLEX_UNIT_SP);
         odometer.setPadding(dp(8), dp(4), dp(8), dp(4));
         odometer.setBackground(rounded(surface, null, 13));
         flags.addView(odometer);
         add(content, flags, 1);
         addVehiclePreview();
         LinearLayout mainStats = card();
-        mainStats.setPadding(dp(7), dp(10), dp(7), dp(10));
+        mainStats.setPadding(dp(8), dp(13), dp(8), dp(10));
         LinearLayout reading = row();
         reading.addView(dashboardMetric(dashboardNumber("remainingFuel", 0, 100, 0, "%"), "剩余油量", R.drawable.ui_fuel));
         reading.addView(dashboardMetric(dashboardNumber("remainedOilMile", 0, 10000, 0, " km"), "续航里程", R.drawable.ui_speed));
         reading.addView(dashboardMetric(dashboardNumber("fuelConsumption100km", 0, 100, 1, " L"), "百公里油耗", R.drawable.ui_fuel));
         reading.addView(dashboardMetric(dashboardNumber("environmentalTemp", -80, 100, 0, "℃"), "车外温度", R.drawable.ui_temperature));
         mainStats.addView(reading);
-        add(content, mainStats, 0);
+
         String notice = dashboardLoading ? "正在请求车辆上报…" : dashboardNotice();
-        if (!notice.isEmpty()) add(content, text(notice, 11, muted, false), 5);
+        if (!notice.isEmpty()) {
+            addDivider(mainStats);
+            TextView stamp = centeredText(notice,11,muted,false);
+            stamp.setMaxLines(dashboardMessage.isEmpty() ? 2 : 5);
+            add(mainStats,stamp,2);
+        }
+        add(content,mainStats,0);
         if (account.sessionInfo().optString("carId", "").isEmpty()) {
             add(content, textLink("选择车辆后显示实时车况", () -> openCloudSection(0)), 5);
         }
@@ -674,9 +699,9 @@ public final class MainActivity extends Activity {
         LinearLayout speed = column();
         speed.setGravity(Gravity.CENTER);
         speed.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-        dashboardPhoneSpeed = text("—", 16, ink, true);
+        dashboardPhoneSpeed = text("—", 18, ink, true);
         dashboardPhoneSpeed.setMaxLines(1);
-        dashboardPhoneSpeed.setAutoSizeTextTypeUniformWithConfiguration(11, 16, 1, TypedValue.COMPLEX_UNIT_SP);
+        dashboardPhoneSpeed.setAutoSizeTextTypeUniformWithConfiguration(11, 18, 1, TypedValue.COMPLEX_UNIT_SP);
         dashboardPhoneSpeed.setGravity(Gravity.CENTER);
         speed.addView(dashboardPhoneSpeed);
         add(speed, metricCaption("手机测速", R.drawable.ui_speed), 3);
@@ -689,7 +714,6 @@ public final class MainActivity extends Activity {
         String warning = VehicleWatch.warning(this,AirTargetStore.scope(account.sessionInfo()),currentDashboardData());
         if (!warning.isEmpty()) add(details,text(warning,13,night ? 0xffffbf78 : 0xffa44914,true),8);
         add(content, details, 9);
-        showDashboardAirCard();
         LinearLayout controls = card();
         controls.addView(sectionHeading("快捷控制", "全部控制", () -> openCloudSection(2)));
         LinearLayout tiles = row();
@@ -703,10 +727,8 @@ public final class MainActivity extends Activity {
         add(controls, tiles, 9);
         addDivider(controls);
         controls.addView(closeAndLockEntry());
-        JSONObject currentReport = currentDashboardData();
-        String reported = currentReport == null ? "" : currentReport.optString("terminalTime", "");
-        if (!reported.isEmpty()) add(controls, text("车辆上报 " + reported, 10, muted, false), 7);
-        add(content, controls, 9);
+        add(content, controls, 10);
+        showDashboardAirCard();
         showParkingCard();
         LinearLayout tools = card();
         tools.addView(settingRow("停车助手","车位与提醒",R.drawable.ui_parking,
@@ -749,7 +771,7 @@ public final class MainActivity extends Activity {
         View offButton = dashboardAirAction(off, R.drawable.ui_air_off, 0xff6255d9,
                 () -> openDashboardAir(false, scope, identity));
         add(air, actions(onButton, offButton), 8);
-        add(air, text("目标待发送，进入确认页后执行。", 10, muted, false), 5);
+        add(air, centeredText("确认后发送指令", 11, muted, false), 6);
         add(content, air, 9);
     }
 
@@ -764,10 +786,12 @@ public final class MainActivity extends Activity {
         LinearLayout button = row();
         button.setPadding(dp(7), dp(5), dp(7), dp(5));
         button.setMinimumHeight(dp(46));
-        button.setBackground(ripple(night ? 0xff203244 : 0xfff4f7fb, null, 13));
+        boolean start = label == dashboardAirOn;
+        button.setBackground(ripple(start ? primary : soft, null, 14));
+        if (start) label.setTextColor(night ? 0xff102031 : Color.WHITE);
         LinearLayout.LayoutParams iconSize = new LinearLayout.LayoutParams(dp(28), dp(28));
         iconSize.rightMargin = dp(6);
-        button.addView(controlIcon(symbol, color), iconSize);
+        button.addView(start ? image(symbol,night ? 0xff102031 : Color.WHITE) : controlIcon(symbol, color), iconSize);
         label.setMaxLines(1);
         label.setAutoSizeTextTypeUniformWithConfiguration(10, 12, 1, TypedValue.COMPLEX_UNIT_SP);
         label.setGravity(Gravity.CENTER);
@@ -927,8 +951,11 @@ public final class MainActivity extends Activity {
         FrameLayout frame = new FrameLayout(this);
         frame.setBackgroundColor(Color.TRANSPARENT);
         String paint = currentVehiclePaint();
+        if (vehiclePreview != null && !vehiclePreview.body.equals(selectedBody())) {
+            vehiclePreview.release(); vehiclePreview=null;
+        }
         if (vehiclePreview == null) {
-            vehiclePreview = new VehiclePreview(this, paint, night);
+            vehiclePreview = new VehiclePreview(this, paint, night,selectedBody(),true);
             vehiclePreview.setViewPreset(currentViewPreset());
         }
         else {
@@ -940,38 +967,38 @@ public final class MainActivity extends Activity {
         vehiclePreview.setBackdropVisible(backdrop != null);
         vehiclePreview.setVehicleState(VehicleSceneState.fromStatus(currentDashboardData(), dashboardIsStale()));
         FrameLayout.LayoutParams modelSize = new FrameLayout.LayoutParams(-1, -1);
-        modelSize.bottomMargin = dp(12);
+        modelSize.bottomMargin = dp(8);
         frame.addView(vehiclePreview, modelSize);
-        hideEmbeddedVehicleHint(vehiclePreview, 0);
-        TextView hint = text("拖动旋转 · 点击切换俯视", 10, night ? 0xffe5eaf1 : 0xfff4eee5, false);
-        hint.setGravity(Gravity.CENTER);
-        FrameLayout.LayoutParams hintSize = new FrameLayout.LayoutParams(-1, dp(20), Gravity.BOTTOM);
-        frame.addView(hint, hintSize);
+        TextView switcher = text("  " + BodyChoice.title(selectedBody()) + "   ›  ",12,ink,true);
+        switcher.setGravity(Gravity.CENTER);
+        switcher.setBackground(ripple(night ? 0xe91b3044 : 0xefffffff,null,16));
+        switcher.setContentDescription("切换车模，当前" + BodyChoice.title(selectedBody()));
+        switcher.setOnClickListener(v -> chooseVehicleAppearance());
+        FrameLayout.LayoutParams chip = new FrameLayout.LayoutParams(-2,dp(32), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        frame.addView(switcher,chip);
+        Boolean engine = VehicleSceneState.engineOn(currentDashboardData(),dashboardIsStale());
+        if (engine!=null) {
+            View motor = statusPill(engine ? "发动机运行" : "已熄火",R.drawable.ui_engine,false);
+            FrameLayout.LayoutParams motorSize = new FrameLayout.LayoutParams(-2,-2,Gravity.START|Gravity.BOTTOM);
+            motorSize.setMargins(dp(18),0,0,dp(3));
+            frame.addView(motor,motorSize);
+        }
+        frame.post(() -> {
+            android.graphics.Rect hit = new android.graphics.Rect();
+            switcher.getHitRect(hit); hit.inset(-dp(9),-dp(8));
+            frame.setTouchDelegate(new android.view.TouchDelegate(hit,switcher));
+        });
         LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, vehicleStageHeight());
         size.leftMargin = size.rightMargin = -dp(18);
         size.topMargin = dp(4);
-        size.bottomMargin = dp(5);
+        size.bottomMargin = dp(10);
         content.addView(frame, size);
     }
 
     private int vehicleStageHeight() {
         float screenDp = getResources().getDisplayMetrics().heightPixels / getResources().getDisplayMetrics().density;
-        return dp(Math.max(168, Math.min(218, screenDp * .28f)));
-    }
-
-    private void hideEmbeddedVehicleHint(VehiclePreview preview, int attempt) {
-        if (closed || !visible || preview != vehiclePreview || tab != TAB_HOME || attempt >= 24) return;
-        WebView page = null;
-        for (int i = 0; i < preview.getChildCount(); i++) {
-            View child = preview.getChildAt(i);
-            if (child instanceof WebView) { page = (WebView) child; break; }
-        }
-        if (page == null) return;
-        String url = page.getUrl();
-        if (page.getProgress() == 100 && url != null && url.startsWith("https://eado-vehicle.invalid/")) {
-            page.evaluateJavascript("(function(){var h=document.getElementById('hint');if(h){h.style.display='none';return true;}return false;})()",
-                    result -> { if (!"true".equals(result)) main.postDelayed(() -> hideEmbeddedVehicleHint(preview, attempt + 1), 120); });
-        } else main.postDelayed(() -> hideEmbeddedVehicleHint(preview, attempt + 1), 120);
+        float width = getResources().getDisplayMetrics().widthPixels / getResources().getDisplayMetrics().density;
+        return dp(Math.max(180, Math.min(Math.min(246,width*.60f), screenDp*.29f)));
     }
 
     private void requestDashboard(boolean force) {
@@ -1107,9 +1134,9 @@ public final class MainActivity extends Activity {
         if (currentDashboardData() == null) return "暂无车况，点击右上角刷新，请求车辆上报。";
         JSONObject data = currentDashboardData();
         String reported = data.optString("terminalTime", "");
-        String time = reported.isEmpty() ? "车辆未提供上报时间" : "车辆上报 " + reported;
-        return (dashboardCached ? "上次车况 · " : "") + time
-                + (dashboardFetchedAt > 0 ? " · 读取于 " + date(dashboardFetchedAt, "HH:mm") : "");
+        return (dashboardIsStale() || dashboardCached ? "上次上报  " : "车辆上报  ")
+                + (reported.isEmpty() ? "时间未知" : reported.replaceFirst("[.]0+$",""))
+                + (dashboardFetchedAt > 0 ? "   ·   读取 " + date(dashboardFetchedAt, "HH:mm") : "");
     }
 
     private String dashboardIdentity() {
@@ -1910,11 +1937,15 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private String selectedBody() {
+        return BodyChoice.valid(settings.getString("vehicleBody","standard"));
+    }
+
     private void showAppearancePage() {
         FrameLayout stage = new FrameLayout(this);
         stage.setBackgroundColor(Color.TRANSPARENT);
         if (appearancePreview == null) {
-            appearancePreview = new VehiclePreview(this, paintDraft == null ? currentVehiclePaint() : paintDraft, night);
+            appearancePreview = new VehiclePreview(this, paintDraft == null ? currentVehiclePaint() : paintDraft, night,selectedBody(),false);
             appearancePreview.setViewPreset(currentViewPreset());
         } else {
             ViewGroup parent = (ViewGroup) appearancePreview.getParent();
@@ -1922,7 +1953,31 @@ public final class MainActivity extends Activity {
         }
         stage.addView(appearancePreview, new FrameLayout.LayoutParams(-1, -1));
         content.addView(stage, new LinearLayout.LayoutParams(-1, dp(204)));
-        add(content, text("背景和预设即选即存，自定义颜色点“应用”保存。", 11, muted, false), 7);
+        LinearLayout models = card();
+        models.addView(text("车模",16,ink,true));
+        String saved = BodyChoice.valid(settings.getString("vehicleBody","standard"));
+        for (int i=0;i<BodyChoice.KEYS.length;i+=2) {
+            LinearLayout pair = row();
+            for (int j=i;j<i+2;j++) {
+                if (j==BodyChoice.KEYS.length) { pair.addView(new View(this),new LinearLayout.LayoutParams(0,1,1)); break; }
+                String key = BodyChoice.KEYS[j];
+                boolean chosen = key.equals(saved);
+                TextView choice = centeredText((chosen ? "✓  " : "")+BodyChoice.title(key),14,chosen?primary:ink,chosen);
+                choice.setBackground(ripple(chosen?soft:Color.TRANSPARENT,chosen?primary:line,13));
+                choice.setSelected(chosen);
+                choice.setOnClickListener(v -> {
+                    if (key.equals(saved)) return;
+                    settings.edit().putString("vehicleBody",key).apply();
+                    releaseAppearancePreview();
+                    renderKeepingScroll();
+                });
+                LinearLayout.LayoutParams tile = new LinearLayout.LayoutParams(0,dp(46),1);
+                tile.setMargins(dp(3),0,dp(3),0); pair.addView(choice,tile);
+            }
+            add(models,pair,7);
+        }
+        add(models,text("仅更换外观，车况和控制仍对应已绑定车辆。",11,muted,false),9);
+        add(content,models,8);
 
         LinearLayout backgrounds = card();
         LinearLayout backgroundHeading = row();
@@ -2113,9 +2168,9 @@ public final class MainActivity extends Activity {
 
     private void confirmRestoreAppearance() {
         new AlertDialog.Builder(this).setTitle("恢复默认外观")
-                .setMessage("将背景、透明度、车漆和默认视角恢复为初始设置。")
+                .setMessage("将车模、背景、透明度、车漆和默认视角恢复为初始设置。")
                 .setNegativeButton("取消", null).setPositiveButton("恢复", (dialog, which) -> {
-                    settings.edit().putString("vehiclePaint", MODEL_REFERENCE_PAINT)
+                    settings.edit().remove("vehicleBody").putString("vehiclePaint", MODEL_REFERENCE_PAINT)
                             .putString("vehicleViewPreset", "front")
                             .putInt("backdropTransparency", 0).putInt("cardTransparency", 12).apply();
                     backdropTransparencyDraft = cardTransparencyDraft = -1;
@@ -2126,7 +2181,8 @@ public final class MainActivity extends Activity {
                         appearancePreview.setPaint(MODEL_REFERENCE_PAINT);
                         appearancePreview.resetView();
                     }
-                    refreshAppearanceSelections();
+                    releaseAppearancePreview();
+                    renderKeepingScroll();
                     loadBackdrop("default", true);
                 }).show();
     }
@@ -2631,8 +2687,8 @@ public final class MainActivity extends Activity {
         LinearLayout nav = row();
         nav.setGravity(Gravity.CENTER_VERTICAL);
         nav.setPadding(dp(5), dp(5), dp(5), dp(5));
-        nav.setBackground(panelBackground(night ? 0xff233344 : Color.WHITE, line, 32));
-        nav.setElevation(dp(7));
+        nav.setBackground(panelBackground(night ? 0xff1d3042 : Color.WHITE, line, 21));
+        nav.setElevation(dp(3));
         String[] labels = {"车辆", "记录", "设置"};
         int[] icons = {R.drawable.ui_car, R.drawable.ui_history, R.drawable.ui_settings};
         for (int index = 0; index < labels.length; index++) {
@@ -2640,9 +2696,9 @@ public final class MainActivity extends Activity {
             boolean selected = tab == index;
             LinearLayout item = column();
             item.setGravity(Gravity.CENTER);
-            item.setBackground(ripple(selected ? soft : Color.TRANSPARENT, null, 27));
-            item.addView(image(icons[index], selected ? primary : ink), new LinearLayout.LayoutParams(dp(23), dp(23)));
-            TextView label = centeredText(labels[index], 10, selected ? primary : ink, selected);
+            item.setBackground(ripple(selected ? soft : Color.TRANSPARENT, null, 16));
+            item.addView(image(icons[index], selected ? primary : muted), new LinearLayout.LayoutParams(dp(22), dp(22)));
+            TextView label = centeredText(labels[index], 10, selected ? primary : muted, selected);
             add(item, label, 2);
             item.setSelected(selected);
             item.setContentDescription(labels[index]);
@@ -2721,7 +2777,8 @@ public final class MainActivity extends Activity {
         row.setPadding(dp(7), dp(4), dp(8), dp(4));
         row.setBackground(rounded(highlighted ? soft : surface, highlighted ? primary : null, 14));
         row.addView(image(symbol, highlighted ? primary : muted), new LinearLayout.LayoutParams(dp(12), dp(12)));
-        TextView value = text(label, 11, highlighted ? primary : muted, false);
+        TextView value = text(label, 11, highlighted ? (night ? 0xffffbf78 : 0xffa44914) : ink, true);
+        value.setSingleLine(true);
         LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-2, -2);
         size.leftMargin = dp(4);
         row.addView(value, size);
@@ -2732,9 +2789,9 @@ public final class MainActivity extends Activity {
         LinearLayout cell = column();
         cell.setGravity(Gravity.CENTER);
         cell.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-        TextView reading = centeredText(value, 16, ink, true);
+        TextView reading = centeredText(value, 18, ink, true);
         reading.setMaxLines(1);
-        reading.setAutoSizeTextTypeUniformWithConfiguration(11, 16, 1, TypedValue.COMPLEX_UNIT_SP);
+        reading.setAutoSizeTextTypeUniformWithConfiguration(11, 18, 1, TypedValue.COMPLEX_UNIT_SP);
         cell.addView(reading);
         add(cell, metricCaption(label, symbol), 4);
         return cell;
@@ -2744,7 +2801,9 @@ public final class MainActivity extends Activity {
         LinearLayout row = row();
         row.setGravity(Gravity.CENTER);
         row.addView(image(symbol, muted), new LinearLayout.LayoutParams(dp(10), dp(10)));
-        TextView value = text(label, 10, muted, false);
+        TextView value = text(label, 11, muted, false);
+        value.setSingleLine(true);
+        value.setAutoSizeTextTypeUniformWithConfiguration(9,11,1,TypedValue.COMPLEX_UNIT_SP);
         LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-2, -2);
         size.leftMargin = dp(3);
         row.addView(value, size);
@@ -2878,7 +2937,7 @@ public final class MainActivity extends Activity {
     private LinearLayout card() {
         LinearLayout card = column();
         card.setPadding(dp(14), dp(11), dp(14), dp(11));
-        card.setBackground(panelBackground(surface, line, 22));
+        card.setBackground(panelBackground(surface, line, 19));
         return card;
     }
 

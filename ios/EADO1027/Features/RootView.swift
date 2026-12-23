@@ -375,6 +375,7 @@ struct DashboardView: View {
     @State private var didLoadVehicleBackdrop = false
     @AppStorage("appearance.vehicleBackdropChoice") private var vehicleBackdropChoice = VehicleBackdropChoice.original
     @AppStorage(ParkingStore.summaryKey) private var parkingSummary = ""
+    @AppStorage("appearance.vehicleBody") private var vehicleBody = "standard"
     @AppStorage("appearance.vehiclePaint") private var vehiclePaint = VehiclePaintPreference.defaultHex
 
     private var style: DashboardStyle { .init(scheme: colorScheme) }
@@ -685,7 +686,7 @@ struct DashboardView: View {
         return VehicleStage(paint: VehiclePaintPreference.color(for: paint), pose: status.modelPose, tirePressures: status.tirePressures,
                      feedback: session.message == nil ? session.modelFeedback : nil,
                      isSelected: selectedTab == .vehicle,
-                     acknowledgeFeedback: session.acknowledgeModelFeedback)
+                     acknowledgeFeedback: session.acknowledgeModelFeedback, bodyStyle: vehicleBody)
             .frame(height: height)
             .padding(.horizontal, -18)
     }
@@ -1911,6 +1912,7 @@ private struct SettingsPage: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Binding var vehicleBackdropImage: UIImage?
     @Binding var vehicleBackdropChoice: VehicleBackdropChoice
+    @AppStorage("appearance.vehicleBody") private var vehicleBody = "standard"
     @Binding var vehiclePaint: String
     @Binding var appearanceMode: AppDisplayMode
     @State private var destination: Destination?
@@ -2033,6 +2035,17 @@ private struct SettingsPage: View {
         settingsDetail("背景与车模") {
             settingsCard("背景图片") {
                 VehicleBackdropControls(image: $vehicleBackdropImage, choice: $vehicleBackdropChoice)
+            }
+            settingsCard("车模") {
+                Picker("车身样式", selection: $vehicleBody) {
+                    Text("经典轿车").tag("standard")
+                    Text("运动轿跑").tag("sport")
+                    Text("都市 SUV").tag("suv")
+                    Text("旅行车").tag("estate")
+                }
+                .pickerStyle(.menu)
+                Text("仅更换展示外观，绑定车辆和车况数据保持不变。")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
             settingsCard("车模颜色") { paintPicker }
         }
@@ -2547,6 +2560,7 @@ private struct VehicleStage: View {
     let feedback: VehicleModelFeedback?
     let isSelected: Bool
     let acknowledgeFeedback: (UUID) -> Void
+    var bodyStyle = "standard"
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @State private var top = false
@@ -2566,7 +2580,7 @@ private struct VehicleStage: View {
             } label: {
                 VStack(spacing: 4) {
                     ZStack {
-                        SedanDiagram(paint: paint, parts: parts, top: top, lights: lights)
+                        SedanDiagram(paint: paint, parts: parts, top: top, lights: lights, bodyStyle: bodyStyle)
                         if top, let tirePressures {
                             TopViewTirePressureOverlay(pressures: tirePressures)
                         }
@@ -2630,6 +2644,10 @@ private struct SedanDiagram: View {
     var lights = false
     var braking = false
     var rotation: Double = 0
+    var bodyStyle = "standard"
+    private var sport: Bool { bodyStyle == "sport" }
+    private var suv: Bool { bodyStyle == "suv" }
+    private var longRoof: Bool { suv || bodyStyle == "estate" }
 
     static func openLabels(_ parts: [String: Bool]) -> [String] {
         let labels = [("leftFrontDoor", "左前门"), ("rightFrontDoor", "右前门"),
@@ -2663,12 +2681,14 @@ private struct SedanDiagram: View {
 
     private func drawProfile(_ c: inout GraphicsContext) {
         c.fill(Path(ellipseIn: CGRect(x: 22, y: 114, width: 352, height: 23)), with: .color(.black.opacity(0.22)))
+        let roofY: CGFloat = suv ? 5 : (sport ? 27 : 12)
+        let tail: CGFloat = suv ? 44 : (longRoof ? 38 : (sport ? 86 : 132))
         let body = Path { p in
             p.move(to: CGPoint(x: 17, y: 97))
             p.addQuadCurve(to: CGPoint(x: 26, y: 52), control: CGPoint(x: 11, y: 75))
-            p.addLine(to: CGPoint(x: 67, y: 47))
-            p.addCurve(to: CGPoint(x: 182, y: 12), control1: CGPoint(x: 105, y: 26), control2: CGPoint(x: 132, y: 11))
-            p.addQuadCurve(to: CGPoint(x: 274, y: 53), control: CGPoint(x: 221, y: 10))
+            p.addLine(to: CGPoint(x: longRoof ? 30 : 67, y: 47))
+            p.addCurve(to: CGPoint(x: 182, y: roofY), control1: CGPoint(x: longRoof ? 44 : 105, y: roofY + 2), control2: CGPoint(x: tail, y: roofY - 1))
+            p.addQuadCurve(to: CGPoint(x: 274, y: 53), control: CGPoint(x: 221, y: roofY - 2))
             p.addQuadCurve(to: CGPoint(x: 365, y: 72), control: CGPoint(x: 340, y: 56))
             p.addQuadCurve(to: CGPoint(x: 380, y: 110), control: CGPoint(x: 382, y: 82))
             p.addLine(to: CGPoint(x: 363, y: 116))
@@ -2681,9 +2701,9 @@ private struct SedanDiagram: View {
                 endPoint: CGPoint(x: 190, y: 118)))
         c.stroke(body, with: .color(.black.opacity(0.4)), lineWidth: 1.2)
         let windows = Path { p in
-            p.move(to: CGPoint(x: 92, y: 50))
-            p.addQuadCurve(to: CGPoint(x: 181, y: 17), control: CGPoint(x: 137, y: 14))
-            p.addQuadCurve(to: CGPoint(x: 258, y: 54), control: CGPoint(x: 216, y: 17))
+            p.move(to: CGPoint(x: longRoof ? 44 : (sport ? 112 : 92), y: 50))
+            p.addQuadCurve(to: CGPoint(x: 181, y: roofY + 5), control: CGPoint(x: longRoof ? 46 : 137, y: roofY + 3))
+            p.addQuadCurve(to: CGPoint(x: 258, y: 54), control: CGPoint(x: 216, y: roofY + 5))
             p.closeSubpath()
         }
         c.fill(windows, with: .linearGradient(glass, startPoint: CGPoint(x: 147, y: 15), endPoint: CGPoint(x: 155, y: 57)))
@@ -2691,7 +2711,13 @@ private struct SedanDiagram: View {
         func line(_ x: CGFloat, _ y: CGFloat, _ dx: CGFloat, _ dy: CGFloat) -> Path {
             var p = Path(); p.move(to: CGPoint(x: x, y: y)); p.addLine(to: CGPoint(x: dx, y: dy)); return p
         }
-        c.stroke(line(175, 18, 168, 51), with: .color(.black.opacity(0.87)), lineWidth: 6)
+        if longRoof {
+            c.stroke(line(56, roofY - 2, 178, roofY - 2), with: .color(.gray), lineWidth: 3)
+            c.stroke(line(94, roofY + 6, 89, 50), with: .color(.black.opacity(0.85)), lineWidth: 5)
+        }
+        if suv { c.stroke(line(118, 114, 272, 114), with: .color(.black.opacity(0.75)), lineWidth: 8) }
+        if sport { c.stroke(line(119, 114, 275, 114), with: .color(.red), lineWidth: 3) }
+        c.stroke(line(175, roofY + 6, 168, 51), with: .color(.black.opacity(0.87)), lineWidth: 6)
         c.stroke(line(44, 61, 340, 69), with: .color(.white.opacity(0.47)), lineWidth: 1.6)
         c.stroke(line(121, 109, 277, 106), with: .color(.white.opacity(0.49)), lineWidth: 1.4)
         for x: CGFloat in [111, 178] {
@@ -2704,6 +2730,7 @@ private struct SedanDiagram: View {
         for x: CGFloat in [82, 311] {
             var wheel = c
             wheel.translateBy(x: x, y: 104)
+            if suv { wheel.scaleBy(x: 1.10, y: 1.10) }
             wheel.rotate(by: .radians(rotation))
             for (r, color) in [(CGFloat(30), Color.black), (21, Color.gray), (18, Color.black.opacity(0.8)), (6, Color.white)] {
                 wheel.fill(Path(ellipseIn: CGRect(x: -r, y: -r, width: 2 * r, height: 2 * r)), with: .color(color))
@@ -2719,18 +2746,19 @@ private struct SedanDiagram: View {
         func box(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: CGFloat) -> Path {
             Path(roundedRect: CGRect(x: x, y: y, width: w, height: h), cornerRadius: r)
         }
-        let body = box(15, 6, 90, 220, 28)
+        let body = box(15, 6, 90, 220, suv ? 14 : (sport ? 38 : 28))
         c.fill(body, with: .color(paint))
         c.fill(body, with: .linearGradient(Gradient(colors: [.black.opacity(0.48), .white.opacity(0.36),
                     .clear, .white.opacity(0.36), .black.opacity(0.48)]), startPoint: CGPoint(x: 15, y: 0),
                     endPoint: CGPoint(x: 105, y: 0)))
         c.stroke(body, with: .color(.black.opacity(0.4)), lineWidth: 1.6)
-        c.fill(box(23, 54, 74, 136, 25), with: .linearGradient(glass, startPoint: CGPoint(x: 35, y: 55),
+        c.fill(box(23, 54, 74, longRoof ? 151 : (sport ? 119 : 136), longRoof ? 14 : 25), with: .linearGradient(glass, startPoint: CGPoint(x: 35, y: 55),
                                                             endPoint: CGPoint(x: 72, y: 171)))
-        c.fill(box(32, 87, 56, 73, 10), with: .color(paint))
+        c.fill(box(32, 87, 56, longRoof ? 101 : (sport ? 56 : 73), 10), with: .color(paint))
         let roof = box(36, 91, 48, 33, 6)
         c.fill(roof, with: .color(parts["sunroof"] == true ? .orange : .black.opacity(0.68)))
         for left in [true, false] {
+            if longRoof { c.fill(box(left ? 29 : 88, 78, 3, 108, 1), with: .color(.gray)) }
             let x: CGFloat = left ? 25 : 74
             c.fill(box(x, 16, 21, 6, 3), with: .color(lights ? .yellow : .white))
             c.fill(box(x, 211, 21, 6, 3), with: .color(lights ? .yellow : .red))

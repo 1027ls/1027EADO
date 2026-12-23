@@ -24,9 +24,11 @@ body.entering canvas,body.entering #tire-pressure{animation:vehicle-enter .8s cu
 [hidden]{display:none!important}
 #loading,#error{position:absolute;top:0;right:0;bottom:0;left:0;align-items:center;justify-content:center;text-align:center;font-size:13px;padding:24px;box-sizing:border-box;flex-direction:column} #loading>*+*,#error>*+*{margin-top:12px} #loading{display:flex;pointer-events:none} #error{display:none} #loading i{width:22px;height:22px;border:2px solid #c3ced2;border-top-color:#66858b;border-radius:50%;animation:turn .8s linear infinite} #retry{border:0;border-radius:14px;padding:8px 18px;color:inherit;background:#cbdce366;font-size:13px}@keyframes turn{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){body.entering canvas,body.entering #tire-pressure{animation:none}#loading i{animation:none}}
+html.home #hint,html.home #vehicle-status{display:none!important}
 </style>
 <script src="three.min.js" defer></script>
 <script src="sedan.js" defer></script>
+<script src="bodies.js" defer></script>
 <script src="viewer.js" defer></script>
 </head>
 <body data-state="loading"><div id="hint">车辆外观示意 · 拖动旋转</div><div id="vehicle-status" role="status" aria-live="polite" hidden><span id="lock-state" hidden></span><span id="engine-state" hidden></span><span id="state-note">车况未上报</span></div><div id="tire-pressure" aria-label="胎压，车辆前方朝上" hidden><div id="tire-fl" class="tire-label unknown"><span class="direction">左前</span><strong>--</strong><span class="unit">kPa</span></div><div id="tire-fr" class="tire-label unknown"><span class="direction">右前</span><strong>--</strong><span class="unit">kPa</span></div><div id="tire-rl" class="tire-label unknown"><span class="direction">左后</span><strong>--</strong><span class="unit">kPa</span></div><div id="tire-rr" class="tire-label unknown"><span class="direction">右后</span><strong>--</strong><span class="unit">kPa</span></div></div><div id="loading" role="status"><i></i><span>正在加载车辆</span></div><div id="error" role="status"><span>车辆暂时无法加载</span><button id="retry" type="button">重新加载</button></div></body>

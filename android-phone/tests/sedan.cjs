@@ -37,3 +37,5 @@ assert.equal(model.getObjectByName('Pane_FR').scale.y,1);
 assert.equal(model.getObjectByName('Boot').rotation.x,0);
 assert(!/XMLHttpRequest|\.glb\b|\.hdr\b|cube\//.test(source('viewer.js')));
 console.log('Sedan dimensions, four tyre anchors, ten open/close animations and local rendering passed');
+
+require('./bodies.cjs');

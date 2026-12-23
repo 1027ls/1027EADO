@@ -1,6 +1,10 @@
 /* Local vehicle renderer. Model, textures, lighting and presentation effects stay on this device. */
 (function () {
   'use strict';
+  var route=/^#(home|preview)-(standard|sport|suv|estate)$/.exec(location.hash);
+  var style=route?route[2]:'standard',home=!!route&&route[1]==='home';
+  document.documentElement.classList.toggle('home',home);
+  document.body.setAttribute('data-body',style);
   var disposed=false,active=false,frame=0,renderer,scene,camera,topCamera,car,shadow,ambient,keyLight,fillLight,resizeObserver;
   var azimuth=.64,elevation=.13,radius=6.1,dragging=false,lastX=0,lastY=0,downX=0,downY=0;
   var paintMaterials=[],retiredMaterials=[],pendingPaint='#7B8784';
@@ -368,7 +372,7 @@
     wheelShadows.forEach(function(m){m.material.opacity=m.userData.contactCore?(nightMode?.72:.64):(nightMode?.55:.48);});
   }
   function buildVehicle(){
-    var sedan=makeEadoSedan(THREE),model=sedan.model;
+    var sedan=style==='standard'?makeEadoSedan(THREE):makeTouringBody(THREE,style),model=sedan.model;
     car.add(model);car.updateMatrixWorld(true);
     var size=new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3());
     topWidth=size.x;topLength=size.z;
@@ -376,7 +380,7 @@
     configureEntryLights(model);configureEntryWheels(model);configureHeadlights(model);
     paintMaterials=[sedan.paint];retiredMaterials=entryLightMaterials.concat(entryHeadlightMaterials);
     modelLoaded=true;applyPaint();
-    document.body.setAttribute('data-model','sedan');
+    document.body.setAttribute('data-model',style==='standard'?'sedan':style);
     document.getElementById('hint').textContent='拖动旋转 · 点按俯视';updateStateLabels();schedule();
   }
   function schedule(){if(!disposed&&active&&!document.hidden&&!contextLost&&document.body.getAttribute('data-state')!=='error'&&!frame)frame=requestAnimationFrame(draw);}
@@ -387,7 +391,7 @@
     var w=Math.max(1,document.documentElement.clientWidth),h=Math.max(1,document.documentElement.clientHeight);
     var ratio=Math.min(window.devicePixelRatio||1,dragging||entryWheelTween||entryLightsRunning?2:3,Math.sqrt(1300000/(w*h)));
     if(w!==width||h!==height||Math.abs(ratio-pixelRatio)>.01){width=w;height=h;pixelRatio=ratio;renderer.setPixelRatio(ratio);renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();}
-    var fit=radius*(width/height<1.2?1.2:1),viewCamera=camera;
+    var fit=radius*Math.max(home?.88:1,1.49/camera.aspect),viewCamera=camera;
     if(topView){
       // The sedan's nose is +Z. A separate vertical camera keeps it pointing up,
       // with a fitted orthographic frame instead of a diagonal elevated view.

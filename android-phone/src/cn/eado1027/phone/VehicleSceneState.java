@@ -64,7 +64,7 @@ public final class VehicleSceneState {
         return missing ? null : Boolean.TRUE;
     }
 
-    private static Boolean engineOn(JSONObject status, boolean stale) {
+    static Boolean engineOn(JSONObject status, boolean stale) {
         // engineStatus=2 can mean electrical power only. Use actual RPM instead;
         // 60000+ (notably 65535) is unavailable. Never infer from battery voltage.
         if (stale || !Boolean.TRUE.equals(online(status))) return null;

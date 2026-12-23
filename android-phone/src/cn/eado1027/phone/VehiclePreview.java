@@ -35,6 +35,7 @@ import org.json.JSONObject;
 public final class VehiclePreview extends FrameLayout {
     private static final String HOST = "eado-vehicle.invalid";
     private static final String PAGE = "https://" + HOST + "/index.html";
+    final String body;
     private String paint;
     private boolean night, ready, released, backdropVisible;
     private String viewPreset = "front";
@@ -50,7 +51,12 @@ public final class VehiclePreview extends FrameLayout {
 
     /** Construct and manipulate this View on the main thread. Call release() when its owner ends. */
     public VehiclePreview(Context context, String paintHex, boolean night) {
+        this(context,paintHex,night,"standard",false);
+    }
+
+    VehiclePreview(Context context, String paintHex, boolean night, String choice, boolean home) {
         super(context);
+        body = BodyChoice.valid(choice);
         this.paint = normalizePaint(paintHex);
         this.night = night;
         setContentDescription("三维车辆外观示意，可拖动旋转");
@@ -97,7 +103,7 @@ public final class VehiclePreview extends FrameLayout {
                     return localResource(request);
                 }
                 @Override public void onPageFinished(WebView view, String url) {
-                    if (!released && PAGE.equals(url) && view == web) {
+                    if (!released && (PAGE.equals(url) || url != null && url.startsWith(PAGE+"#")) && view == web) {
                         ready = true;
                         view.evaluateJavascript("window.vehiclePreview&&window.vehiclePreview.useNativeEntry&&window.vehiclePreview.useNativeEntry()", null);
                         publishState();
@@ -111,7 +117,7 @@ public final class VehiclePreview extends FrameLayout {
             web.setAlpha(0f);
             addView(web, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
             showEntryLoading();
-            web.loadUrl(PAGE);
+            web.loadUrl(PAGE + (home ? "#home-" : "#preview-") + body);
         } catch (RuntimeException unavailable) {
             destroyWeb();
             showUnavailable();
@@ -238,7 +244,7 @@ public final class VehiclePreview extends FrameLayout {
         if (SystemClock.uptimeMillis() - entryWatchStarted > 25_000) { finishEntry(); return; }
         entryChecking = true;
         final int generation = entryGeneration;
-        page.evaluateJavascript("({state:document.body.getAttribute('data-state'),model:document.body.getAttribute('data-model'),"
+        page.evaluateJavascript("({state:document.body.getAttribute('data-state'),body:document.body.getAttribute('data-body'),"
                 + "reduced:!!(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches)})", raw -> {
             if (generation != entryGeneration || page != web || entryPlayed) return;
             entryChecking = false;
@@ -250,7 +256,7 @@ public final class VehiclePreview extends FrameLayout {
                 page.setAlpha(1f); hideEntryLoading(); entryWatchStarted = 0; removeCallbacks(entryDeadline);
                 return; // Keep the real error/retry controls usable without consuming its first successful entry.
             }
-            if (!"ready".equals(status.optString("state")) || !"sedan".equals(status.optString("model"))) {
+            if (!"ready".equals(status.optString("state")) || !body.equals(status.optString("body"))) {
                 postDelayed(entryPoll, 120); return;
             }
             final boolean reduced = status.optBoolean("reduced", false);
@@ -320,6 +326,7 @@ public final class VehiclePreview extends FrameLayout {
             if ("/index.html".equals(path)) asset = "index.html";
             else if ("/three.min.js".equals(path)) asset = "three.min.js";
             else if ("/viewer.js".equals(path)) asset = "viewer.js";
+            else if ("/bodies.js".equals(path)) asset = "bodies.js";
             else if ("/sedan.js".equals(path)) asset = "sedan.js";
         }
         if (asset == null) return response("text/plain", 403, "Blocked", new ByteArrayInputStream(new byte[0]));
