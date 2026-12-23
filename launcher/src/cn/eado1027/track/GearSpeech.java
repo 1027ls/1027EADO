@@ -28,8 +28,10 @@ final class GearSpeech {
     private long lastAt = -1, lastPropertyNs;
     private String current, confirmed;
     private Change pending;
+    private boolean poweredDown;
 
     synchronized void reset() {
+        poweredDown = false;
         current = confirmed = null;
         pending = null;
         lastAt = -1;
@@ -58,6 +60,19 @@ final class GearSpeech {
             age = 0;
         }
         if (age < 0 || age > MAX_AGE_MS || age > now || now - age < lastAt) return null;
+        if (input.stamp >= 0 && input.brief.contains("Current_PowerStatus")) {
+            String power = input.stockPower();
+            if (power != null) {
+                if (poweredDown || !"ON".equals(power)) lastAt = now - age;
+                poweredDown = !"ON".equals(power);
+                if (poweredDown) {
+                    pending = null;
+                    current = confirmed = null;
+                }
+            }
+            return null;
+        }
+        if (poweredDown) return null;
         String gear = input.stockGear();
         if (gear == null && input.stamp >= 0 && input.brief.startsWith("I/VehPropStore#")) {
             Matcher store = STORE.matcher(input.brief);

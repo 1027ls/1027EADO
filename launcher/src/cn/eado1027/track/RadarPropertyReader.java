@@ -103,6 +103,13 @@ final class RadarPropertyReader {
         disconnect();
     }
 
+    // A shift out of D is not a change of vehicle permissions. Keep a confirmed
+    // denial until Engine.stop(), but never retain a connection outside D.
+    void pause() {
+        if ("DENIED".equals(lastFailure)) disconnect();
+        else stop();
+    }
+
     void stop() {
         lastFailure = null;
         nextAttempt = 0L;

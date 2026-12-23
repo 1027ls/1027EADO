@@ -34,7 +34,7 @@ public final class Engine {
     private static final long RECONNECT_DELAY_MS = 1_000L;
     private static final long RECONNECT_MAX_MS = 30_000L;
     private static final long STABLE_READER_MS = 30_000L;
-    private static final long AC_ADJUSTMENT_SETTLE_MS = 150L;
+    private static final long AC_ADJUSTMENT_SETTLE_MS = 380L;
     private static final long AC_SWITCH_SETTLE_MS = 300L;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final CarState state = new CarState();
@@ -97,6 +97,9 @@ public final class Engine {
                 if (!listening) return;
                 int session = generation;
                 RearAssist.Report report = RearAssist.Report.parse(line, System.currentTimeMillis());
+                // Same authenticated HAL inputs and same latch as the merged reader.
+                // The display/parser fallback never authorizes a request.
+                consumeShift(report, session);
                 observeGear(report, session, false, "gear");
                 if (first && report.stamp >= 0 && gearSpeech.current() != null) {
                     first = false;
@@ -292,7 +295,8 @@ public final class Engine {
         if (!listening) return;
         int currentGeneration = generation;
         RearAssist.Report source = RearAssist.Report.parse(line, System.currentTimeMillis());
-        if (source.brief.contains("Current_Gear") || source.brief.contains("PropId=0x11400400")) {
+        if (source.brief.contains("Current_Gear") || source.brief.contains("0x11400400")
+                || source.brief.contains("Current_PowerStatus")) {
             observeGear(source, currentGeneration, line.startsWith("I/DefHal#"), "main");
         }
         line = source.brief;
@@ -345,7 +349,7 @@ public final class Engine {
             recordRadar("D_SUBSCRIBED", 0L, radarReader.registered() ? "1" : "0");
             main.postDelayed(refreshRadar, 9000L);
         } else {
-            radarReader.stop();
+            radarReader.pause();
         }
     }
 
@@ -415,14 +419,21 @@ public final class Engine {
         if (listening && DesktopStartupController.vehicleProfile() && reverseLog.hasPermission()) reverseLog.start();
     }
 
+    private void consumeShift(RearAssist.Report input, int session) {
+        if (!listening || generation != session || !reverseLog.isRunning()) return;
+        RearAssist.Shift shift = reverse.accept(SystemClock.elapsedRealtime(), input);
+        if (shift != null) requestReverseFlash(shift, session, input);
+    }
+
     private void reverseLine(String line) {
         if (!listening) return;
         int session = generation;
         RearAssist.Report input = RearAssist.Report.parse(line, System.currentTimeMillis());
-        RearAssist.Shift shift = reverse.accept(SystemClock.elapsedRealtime(), input);
-        if (shift != null) requestReverseFlash(shift, session, input);
+        consumeShift(input, session);
         // Reuse the narrow HAL stream without putting speech in the flash decision.
-        if (input.brief.contains("Current_Gear")) observeGear(input, session, false, "hal");
+        if (input.brief.contains("Current_Gear") || input.brief.contains("0x11400400")
+                || input.brief.contains("Current_PowerStatus"))
+            observeGear(input, session, false, "hal");
     }
 
     private void requestReverseFlash(RearAssist.Shift shift, int session, RearAssist.Report input) {
@@ -507,6 +518,10 @@ public final class Engine {
         } else if ("ac_temp".equals(key) || "ac_fan".equals(key)) {
             if (Boolean.FALSE.equals(update.after.acOn)) return;
             if ("ac_fan".equals(key)) {
+                if (update.after.acFan == null || update.after.acFan <= 0) {
+                    pendingAcFan = null;
+                    return;
+                }
                 if (lastAcSwitchAt >= 0 && now - lastAcSwitchAt < AC_SWITCH_SETTLE_MS) {
                     // Ignore the automatic fan restore, not a second deliberate adjustment.
                     lastAcSwitchAt = -1L;
@@ -532,6 +547,8 @@ public final class Engine {
     private void observeGear(RearAssist.Report input, int session, boolean brief, String path) {
         if (!listening || generation != session) return;
         long readAt = SystemClock.elapsedRealtime();
+        if (input.age > 1000 && input.brief.contains("Current_Gear"))
+            Log.w("EadoGear", "late path=" + path + " ageMs=" + input.age);
         GearSpeech.Change next = gearSpeech.observe(readAt, input, brief);
         if (next == null) return;
         gearHandler.postDelayed(() -> {

@@ -79,6 +79,12 @@ public final class GearSpeechTest {
         n = raw(store.replace("new:0x4(4)", "new:0x1(1)"), 93009, 9);
         check(n != null && lane.take(n, 93220), "stable N");
         check(shift("N", 93905, 905) == null, "late second stream does not repeat");
+        String power = HAL.replace("Current_Gear:", "Current_PowerStatus:");
+        r = shift("R", 95000, 1);
+        raw(power+"OFF", 95010, 0);
+        check(!lane.take(r,95080) && shift("P",101000,1)==null,"no late gear after engine stop");
+        raw(power+"ON",102000,1);
+        check(shift("P",102010,1)==null && shift("D",102200,1)!=null,"new session baseline");
         System.out.println("GearSpeechTest passed: fast path, selector, stale, handover, legacy");
     }
 }

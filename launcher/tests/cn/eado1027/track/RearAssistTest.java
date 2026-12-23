@@ -11,6 +11,7 @@ public final class RearAssistTest {
     public static void main(String[] args) {
         new RearAssistTest().firstR();
         new RearAssistTest().recordedTransition();
+        new RearAssistTest().parkingBurst();
         new RearAssistTest().heartbeat();
         new RearAssistTest().manualPriority();
         new RearAssistTest().unchangedSwitch();
@@ -68,6 +69,41 @@ public final class RearAssistTest {
             RearAssist.Report r = RearAssist.Report.parse("         17000000" + samples[i], WALL + times[i] + 3);
             RearAssist.Shift shift = trigger.accept(times[i] + 3, r);
             check((shift != null) == (i == 3), "only the first R from the trace should trigger");
+        }
+    }
+
+    private void parkingBurst() {
+        String edge = "I/VehPropStore#2.4.0801( 521): R: prop: 0x11400400,Value new:0x2(2), old:0x0(0), aredId:0x0(0)";
+        check(RearAssist.Report.relevant(edge) && RearAssist.Report.relevant(gear("P"))
+                && RearAssist.Report.relevant(lights(1)) && RearAssist.Report.relevant("Current_PowerStatus:OFF")
+                && !RearAssist.Report.relevant("onWindowInfoChange"), "native main filter");
+        for (boolean edgeFirst : new boolean[]{false,true}) {
+            RearAssist.Trigger t = new RearAssist.Trigger();
+            RearAssist.Report r = RearAssist.Report.parse(source(gear("R")), WALL + 824);
+            RearAssist.Report prop = RearAssist.Report.parse(source(edge), WALL + 825);
+            if (edgeFirst) check(t.accept(10825, prop) == null, "a property cannot request");
+            RearAssist.Shift pending = t.accept(10824, r);
+            check(pending != null && t.accept(10825, prop) == null, "single request");
+            check(t.accept(10830, r) == null && t.valid(12097,pending), "824 ms input plus 1273 ms preparation");
+            check(t.valid(12824,pending) && !t.valid(12825,pending), "no unbounded extension");
+            t.accept(12830,RearAssist.Report.parse(source(lights(1)),WALL));
+            check(!t.valid(12831,pending), "manual switch cancels");
+        }
+        for (String bad : new String[]{source(edge).replace("1000:", "2000:"),
+                source(edge).replace("521", "529"), source(edge).replace("old:0x0(0)", "old:0x2(2)"),
+                source(edge).replace(".000 ", ".001 "), source(edge).replace("0x2(2)", "0x2(1)")}) {
+            RearAssist.Trigger t = new RearAssist.Trigger();
+            RearAssist.Shift s = t.accept(10824, RearAssist.Report.parse(source(gear("R")), WALL+824));
+            t.accept(10825,RearAssist.Report.parse(bad,WALL+825));
+            check(!t.valid(12097,s),"wrong origin or different sample cannot extend");
+        }
+        for (String stop : new String[]{gear("UNAVAILABLE"),gear("P"),gear("D"),gear("N"),lights(1),
+                "I/DefHal#2.4.0801( 521): R: Current_PowerStatus:OFF"}) {
+            RearAssist.Trigger t = new RearAssist.Trigger();
+            RearAssist.Shift s = t.accept(10824,RearAssist.Report.parse(source(gear("R")),WALL+824));
+            t.accept(10825,RearAssist.Report.parse(source(edge),WALL+825));
+            t.accept(10900,RearAssist.Report.parse(source(stop),WALL+900));
+            check(!t.valid(12097,s),"no extra time after a change");
         }
     }
 

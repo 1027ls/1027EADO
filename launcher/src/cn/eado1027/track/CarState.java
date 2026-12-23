@@ -497,7 +497,11 @@ public final class CarState {
     private boolean parseAc(String line, long stamp, Boolean before, long storeChange) {
         Boolean wasCompressor = compressor;
         Boolean wasAuto = acAuto;
-        boolean edge = false, autoEdge = false;
+        // A native 0 -> nonzero fan edge is a deliberate start even when
+        // the compressor stays off and no initial level reached the reader.
+        boolean edge = before == null && storeChange == HVAC_FAN && positiveFan()
+                && oldFanWasZero(line);
+        boolean autoEdge = false;
         if (line.contains("154005") && line.contains("VehPropStore#")) {
             Matcher change = AC_POWER_CHANGE.matcher(line);
             if (change.matches()) {
@@ -574,6 +578,11 @@ public final class CarState {
         lastAcSwitchEvent = after;
         lastAcOnAt = after ? stamp : -1;
         return true;
+    }
+
+    private static boolean oldFanWasZero(String line) {
+        Matcher sample = STORE_SAMPLE.matcher(line);
+        return sample.matches() && intValue(sample.group(5), -1) == 0;
     }
 
     private boolean positiveFan() {

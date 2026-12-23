@@ -19,6 +19,16 @@ final class RearAssist {
         private static final String HAL = "^I/DefHal#2\\.4\\.0801 *\\([0-9]+\\): *R: *";
         private static final Pattern GEAR = Pattern.compile(HAL + "Current_Gear *: *([PRND]|UNAVAILABLE) *$");
         private static final Pattern POWER = Pattern.compile(HAL + "Current_PowerStatus *: *(ON|OFF|ACC) *$");
+        // Native selector and HAL are emitted by the same controller on this
+        // firmware. A store edge alone never schedules a lamp command.
+        private static final Pattern REVERSE_EDGE = Pattern.compile(
+                "^I/VehPropStore#2\\.4\\.0801\\(([1-9][0-9]*)\\): R: prop: 0x11400400,\\s*"
+                + "Value new:0x2\\(2\\),\\s*old:0x([0148])\\(\\2\\),\\s*are[ad]Id:0x0\\(0\\)$");
+
+        static boolean relevant(String line) {
+            return line.contains("Current_Gear") || line.contains("Current_PowerStatus")
+                    || line.contains("0x11400400") || line.contains("2940341b") || line.contains("2940341B");
+        }
         private static final Pattern LIGHT = Pattern.compile(
                 "(?:" + HAL + "|^I/VehPropStore#2\\.4\\.0801\\([0-9]+\\): *R: *)"
                 + "[Pp]rop: *0[xX]2940341[bB] *, *Value new: *0x0*([01])\\(\\1\\) *,"
@@ -30,6 +40,11 @@ final class RearAssist {
 
         String stockGear() {
             Matcher match = GEAR.matcher(brief);
+            return match.matches() ? match.group(1) : null;
+        }
+
+        String stockPower() {
+            Matcher match = POWER.matcher(brief);
             return match.matches() ? match.group(1) : null;
         }
 
@@ -49,30 +64,52 @@ final class RearAssist {
     }
 
     static final class Shift {
-        private final long observedAt;
-        private Shift(long observedAt) { this.observedAt = observedAt; }
+        private final long observedAt, receivedAt, stamp;
+        private final String process;
+        private boolean paired;
+        private Shift(long now, Report report) {
+            observedAt = now - report.age;
+            receivedAt = now;
+            stamp = report.stamp;
+            process = report.brief.substring(report.brief.indexOf('(') + 1, report.brief.indexOf(')'));
+        }
     }
 
-    /** Only this small reader handles requests. The display and speech path cannot trigger them. */
+    /** The two native readers share one latch. Display and speech cannot trigger a write. */
     static final class Trigger {
         private static final long MAX_INPUT_AGE_MS = 1000L, MAX_WRITE_AGE_MS = 2000L;
         private Shift pending;
         private boolean latched, manuallyOn, poweredDown;
+        private long edgeStamp = -1;
+        private String edgeProcess;
         private long lastStamp = -1L;
         private String result = "等待 R 挡";
 
         synchronized void disconnected() {
             pending = null;
+            edgeStamp = -1;
+            edgeProcess = null;
             lastStamp = -1L;
             // A reconnect in the same R must not schedule another flash.
         }
 
         synchronized Shift accept(long now, Report report) {
             if (report.stamp < 0 || report.age < 0 || report.stamp < lastStamp) return null;
+            if (report.brief.contains("0x11400400")) {
+                Matcher edge = Report.REVERSE_EDGE.matcher(report.brief);
+                if (report.age <= MAX_INPUT_AGE_MS && edge.matches()) {
+                    edgeStamp = report.stamp;
+                    edgeProcess = edge.group(1);
+                    if (pending != null && latched && pending.stamp == edgeStamp
+                            && pending.process.equals(edgeProcess)) pending.paired = true;
+                }
+                return null;
+            }
             Matcher gear = Report.GEAR.matcher(report.brief);
             if (gear.matches()) {
                 lastStamp = report.stamp;
                 String value = gear.group(1);
+                if (!"R".equals(value) && pending != null) pending.paired = false;
                 if ("UNAVAILABLE".equals(value)) return null;
                 if (!"R".equals(value)) {
                     // P/N/D only rearm, they are never prerequisites for the first R.
@@ -87,7 +124,8 @@ final class RearAssist {
                 else if (manuallyOn) result = "双闪已开";
                 else {
                     result = "已识别 R 挡";
-                    pending = new Shift(now - report.age);
+                    pending = new Shift(now, report);
+                    pending.paired = edgeStamp == pending.stamp && pending.process.equals(edgeProcess);
                 }
                 return pending;
             }
@@ -116,7 +154,12 @@ final class RearAssist {
         }
 
         synchronized boolean valid(long now, Shift shift) {
-            return shift != null && shift == pending && fresh(now, shift.observedAt, MAX_WRITE_AGE_MS);
+            if (shift == null || shift != pending) return false;
+            if (fresh(now, shift.observedAt, MAX_WRITE_AGE_MS)) return true;
+            // Only a second, matching R edge may recover the time spent in the
+            // log pipe. No new trigger, retry, or extension on gear heartbeats.
+            return shift.paired && latched && fresh(now, shift.receivedAt, MAX_WRITE_AGE_MS)
+                    && fresh(now, shift.observedAt, MAX_INPUT_AGE_MS + MAX_WRITE_AGE_MS);
         }
 
         synchronized String result() { return result; }

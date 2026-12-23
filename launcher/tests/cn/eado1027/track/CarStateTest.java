@@ -29,6 +29,7 @@ public final class CarStateTest {
         expect("headlight_off", state.apply(property("11400e10", "0", "0"), false));
         checkAcPower();
         checkManualBlower();
+        checkBlowerDrive();
         checkClimateReadout();
         checkTemperatureRestore();
         checkPanelTemperature();
@@ -246,6 +247,24 @@ public final class CarStateTest {
         CarState.Climate reading = s.snapshot().climate;
         if (reading.enabled != enabled || !temp.equals(reading.temperatureText) || !fan.equals(reading.fanText))
             throw new AssertionError("unexpected climate " + reading.description);
+    }
+
+    private static void checkBlowerDrive() {
+        CarState s = new CarState();
+        String fan = "I/VehPropStore#2.4.0801(441): R: prop: 0x15400514,Value new:0x1(1), old:0x0(0), aredId:0xf(15)";
+        expect("ac_on",new CarState().apply(fan,true,900));
+        s.apply(property("15400514","f","0"));
+        s.apply(property("15400505","f","2"));
+        s.apply(fan,true,1000);
+        expect(null,s.apply(acChange(1,2),true,2522));
+        if (!s.climateReading().blowing()) throw new AssertionError("A/C off with blower on");
+        expect("ac_fan",s.apply(property("15400514","f","2"),true,6700));
+        expect("ac_temp",s.apply(property("15600503","1","26.5"),true,8118));
+        expect("ac_temp",s.apply(property("15600503","1","26.0"),true,9237));
+        expect("ac_off",s.apply(property("15400514","f","0"),true,14495));
+        expect("ac_on",s.apply(fan,true,16000));
+        if (!s.climateReading().blowing() || s.snapshot().acTemperature!=26f)
+            throw new AssertionError("manual restart must retain temperature");
     }
 
     private static void checkManualBlower() {

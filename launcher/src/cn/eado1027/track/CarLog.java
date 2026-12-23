@@ -28,8 +28,7 @@ public final class CarLog {
             + "|mPropertyId|0[xX](15400505|1540050[aA]|15400510|15400514|21400[aA]3[68])|" + CarState.HAZARD_CHANGE_PREFIX + "|" + RearSensors.LOG_REGEX + ")";
     static final String NO_PERMISSION = "车辆日志未授权";
     private static final String REVERSE_REGEX =
-            "(Current_Gear|Current_PowerStatus|" + CarState.HAZARD_CHANGE_PREFIX + ")";
-    private static final String GEAR_REGEX = "(Current_Gear|0x11400400)";
+            "(Current_Gear|Current_PowerStatus|0x11400400|" + CarState.HAZARD_CHANGE_PREFIX + ")";
     private final boolean reverseOnly, gearOnly;
     private final Context app;
     private final Listener listener;
@@ -142,15 +141,17 @@ public final class CarLog {
             // R reports must not wait behind the camera and radar stream.
             // Gear reports are in main. Keep this stream independent of system
             // buffer merging, vehicle-wide parsing and the reverse request worker.
+            // The main-only lane uses logcat's tag filter. Avoid running a regex
+            // over the camera burst on this path. Keep the other reader independent.
             ProcessBuilder command = gearOnly
-                    ? new ProcessBuilder("/system/bin/logcat", "-b", "main", "-T", since, "--regex=" + GEAR_REGEX)
+                    ? new ProcessBuilder("/system/bin/logcat", "-b", "main", "-T", since)
                     : new ProcessBuilder("/system/bin/logcat", "-b", "main", "-b", "system",
                             "-T", since, "--regex=" + (reverseOnly ? REVERSE_REGEX : VEHICLE_REGEX));
             if (briefOnly) java.util.Collections.addAll(command.command(), "-v", "brief");
             else java.util.Collections.addAll(command.command(), "-v", "time", "-v", "epoch",
                     "-v", "uid", "-v", "printable");
             if (gearOnly) java.util.Collections.addAll(command.command(), "-s",
-                    "DefHal#2.4.0801:I", "VehPropStore#2.4.0801:I", "Ps-Ver@230625:I");
+                    "DefHal#2.4.0801:I", "VehPropStore#2.4.0801:I");
             if (reverseOnly) java.util.Collections.addAll(command.command(), "-s",
                     "DefHal#2.4.0801:I", "VehPropStore#2.4.0801:I");
             child = command.redirectErrorStream(true).start();
@@ -180,6 +181,7 @@ public final class CarLog {
                     retryable = false;
                     break;
                 }
+                if (gearOnly && !RearAssist.Report.relevant(line)) continue;
                 synchronized (lock) {
                     if (reader != worker) break;
                     if (listener != null) listener.onLine(line);
