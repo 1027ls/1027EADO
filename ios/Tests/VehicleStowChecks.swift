@@ -9,6 +9,13 @@ enum VehicleStowChecks {
 
     @MainActor
     static func main() async {
+        precondition(VehicleControlReceipt.tokenRejected(["code": "2", "msg": "Token 已过期"]))
+        precondition(VehicleControlReceipt.tokenRejected(["code": 401]))
+        precondition(VehicleControlReceipt.tokenRejected(["code": 2]))
+        precondition(VehicleControlReceipt.tokenRejected(["message": "token expired"]))
+        precondition(!VehicleControlReceipt.tokenRejected(["code": 0, "msg": "token已过期"]))
+        precondition(!VehicleControlReceipt.tokenRejected(["code": 2, "msg": "控车码错误"]))
+        precondition(!VehicleControlReceipt.tokenRejected(["code": 1, "msg": "车辆离线"]))
         let expected: [VehicleCommand] = [.closeWindow, .closeSunroof, .lock]
         precondition(VehicleStowSequence.commands == expected)
 

@@ -13,12 +13,6 @@ final class AppSession: ObservableObject {
     private static let hourlyVehicleWakeEnabledAtKey = "monitor.hourlyVehicleWakeEnabledAt"
     private static let lastLiveVehicleStatusAttemptKey = "monitor.lastLiveVehicleStatusAttempt"
     private enum VehicleAuthentication { case biometricsOnly, deviceOwner }
-    private struct VehicleControlContext: Equatable {
-        let pin: String
-        let token: String
-        let carID: String
-        let account: String?
-    }
     private struct AirControlContext: Equatable {
         let token: String
         let carID: String
@@ -358,8 +352,7 @@ final class AppSession: ObservableObject {
         modelFeedback = nil
         defer { busy = false }
         do {
-            let result = try await APIClient.shared.execute(command, pin: context.pin,
-                                                             expectedCarID: context.carID, expectedToken: context.token)
+            let result = try await APIClient.shared.execute(command, context: context)
             var refreshWarning: String?
             do {
                 try await updateVehicleStatus()
@@ -444,9 +437,7 @@ final class AppSession: ObservableObject {
         let result = await VehicleStowSequence.run(canContinue: canContinue) { command in
             let step = (commands.firstIndex(of: command) ?? 0) + 1
             self.stowProgress = "第 \(step)/\(commands.count) 步 · \(self.stowStepTitle(command))"
-            return try await APIClient.shared.execute(command, pin: context.pin,
-                                                      expectedCarID: context.carID, expectedToken: context.token,
-                                                      mayDispatch: canContinue)
+            return try await APIClient.shared.execute(command, context: context, mayDispatch: canContinue)
         }
         guard loggedIn else { return }
         guard controlContext() == context else {
@@ -491,7 +482,10 @@ final class AppSession: ObservableObject {
         return status.speed.isFinite && status.speed > 0
     }
 
+    static var canDispatchVehicleControl: Bool { UIApplication.shared.applicationState == .active }
+
     private func controlContext(showProblem: Bool = false) -> VehicleControlContext? {
+        let owner = KeychainStore.sessionID
         guard let pin = KeychainStore.get("controlPIN"), !pin.isEmpty else {
             if showProblem { message = "请先在设置中保存控车码" }
             return nil
@@ -501,7 +495,8 @@ final class AppSession: ObservableObject {
             if showProblem { message = "请先登录并确认已绑定车辆" }
             return nil
         }
-        return VehicleControlContext(pin: pin, token: token, carID: carID, account: KeychainStore.get("phone"))
+        guard owner == KeychainStore.sessionID else { return nil }
+        return VehicleControlContext(pin: pin, owner: owner, carID: carID, account: KeychainStore.get("phone"))
     }
 
     private func airControlContext(showProblem: Bool = false) -> AirControlContext? {
@@ -526,18 +521,16 @@ final class AppSession: ObservableObject {
     }
 
     func capturePhoto() async {
-        guard !busy, !vehicleActionInProgress else { return }
-        guard let pin = KeychainStore.get("controlPIN"), !pin.isEmpty else {
-            message = "请先在设置中保存控车码"
-            return
-        }
+        guard !busy, !vehicleActionInProgress, loggedIn,
+              let context = controlContext(showProblem: true) else { return }
         vehicleActionInProgress = true
         defer { vehicleActionInProgress = false }
-        guard await authenticate(reason: "确认调用车辆摄像头拍照") else { return }
+        guard await authenticate(reason: "确认调用车辆摄像头拍照"),
+              loggedIn, controlContext() == context, UIApplication.shared.applicationState != .background else { return }
         busy = true
         defer { busy = false }
         do {
-            _ = try await APIClient.shared.capturePhoto(pin: pin)
+            _ = try await APIClient.shared.capturePhoto(context: context)
             try? await Task.sleep(for: .seconds(3))
             photos = try await APIClient.shared.photos()
             message = photos.isEmpty ? "拍照指令已执行，但服务器暂未返回照片，请稍后下拉刷新" : "拍照完成，已更新照片"

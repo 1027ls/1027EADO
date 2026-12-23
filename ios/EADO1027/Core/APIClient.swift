@@ -25,6 +25,24 @@ struct VehicleStatusRead {
     }
 }
 
+// A renewed token belongs to the same login. Switching accounts, signing in
+// again, changing cars or editing the PIN invalidates the pending gesture.
+struct VehicleControlContext: Equatable, Sendable {
+    let pin: String
+    let owner: UUID
+    let carID: String
+    let account: String?
+
+    func currentToken() throws -> String {
+        try Task.checkCancellation()
+        guard owner == KeychainStore.sessionID, carID == KeychainStore.get("carId"),
+              account == KeychainStore.get("phone"), pin == KeychainStore.get("controlPIN"),
+              let token = KeychainStore.get("token"), !token.isEmpty,
+              owner == KeychainStore.sessionID else { throw CancellationError() }
+        return token
+    }
+}
+
 actor APIClient {
     static let shared = APIClient()
     private let base = URL(string: "https://incallapi.changan.com.cn")!
@@ -238,10 +256,8 @@ actor APIClient {
         }
     }
 
-    func capturePhoto(pin: String) async throws -> String {
-        let token = try required("token"), carID = try required("carId")
-        return try await executeRaw(command: "photograph", pin: pin, expectedCarID: carID,
-                                    expectedToken: token, mayDispatch: nil).message
+    func capturePhoto(context: VehicleControlContext) async throws -> String {
+        try await executeRaw(command: "photograph", context: context, mayDispatch: nil).message
     }
 
     /// Factory air control uses the OpenOAuth path from the Android 1027EADO
@@ -274,22 +290,20 @@ actor APIClient {
         return result.message
     }
 
-    /// A partial response must never replace the last good history by itself.
-    func execute(_ command: VehicleCommand, pin: String, expectedCarID: String, expectedToken: String,
+    func execute(_ command: VehicleCommand, context: VehicleControlContext,
                  mayDispatch: (@MainActor @Sendable () -> Bool)? = nil) async throws -> VehicleControlOutcome {
-        try await executeRaw(command: command.rawValue, pin: pin, expectedCarID: expectedCarID,
-                             expectedToken: expectedToken, mayDispatch: mayDispatch)
+        try await executeRaw(command: command.rawValue, context: context, mayDispatch: mayDispatch)
     }
 
-    private func executeRaw(command: String, pin: String, expectedCarID: String, expectedToken: String,
-                            mayDispatch: (@MainActor @Sendable () -> Bool)?) async throws -> VehicleControlOutcome {
-        guard commandsInFlight.insert(command).inserted else {
-            throw APIError(message: "该指令正在执行，请勿重复点击")
+    private func requireControlAuthorization(_ response: [String: Any]) throws {
+        if VehicleControlReceipt.tokenRejected(response) {
+            throw APIError(message: "登录凭证已过期", isAuthenticationFailure: true)
         }
-        defer { commandsInFlight.remove(command) }
-        let token = try required("token"), carId = try required("carId")
-        guard token == expectedToken, carId == expectedCarID else { throw CancellationError() }
+    }
+
+    private func controlInputs(token: String, carId: String) async throws -> (String, String) {
         let verify = try await request(path: "/app2/api/control/createPinVerifyCode", method: "POST", form: ["token": token], authenticated: false)
+        try requireControlAuthorization(verify)
         guard int(verify["code"]) == 0 else {
             throw APIError(message: "PIN 验证码获取失败")
         }
@@ -299,16 +313,67 @@ actor APIClient {
         }
         let key = try await request(path: "/app2/api/v2/security/key", method: "GET",
                                     query: ["carId": carId, "moblie": "", "token": token], authenticated: false)
+        try requireControlAuthorization(key)
         guard int(key["code"]) == 0, let publicKey = key["data"] as? String else { throw APIError(message: "车辆公钥获取失败") }
+        return (challenge, publicKey)
+    }
+
+    // Only the preflight can be restarted. The command and its receipt stay
+    // outside the retry boundary, even if the server times out or rejects them.
+    private func prepareControl(_ context: VehicleControlContext) async throws -> (String, String, String) {
+        _ = try context.currentToken()
+        try await refreshTokenIfNeeded(owner: context.owner)
+        if let raw = KeychainStore.get("expiresAt"), let expiry = TimeInterval(raw),
+           expiry > 0, expiry <= Date().timeIntervalSince1970 {
+            throw APIError(message: "登录已过期，未发送指令，请重新登录", isAuthenticationFailure: true)
+        }
+        var token = try context.currentToken()
+        for attempt in 0...1 {
+            do {
+                let (challenge, key) = try await controlInputs(token: token, carId: context.carID)
+                let current = try context.currentToken()
+                if token == current { return (token, challenge, key) }
+                // A concurrent status read rotated the token while obtaining the challenge.
+                token = current
+            } catch let error as APIError where error.isAuthenticationFailure || error.httpStatus == 401 {
+                guard attempt == 0 else { break }
+                if try context.currentToken() == token {
+                    try await refreshTokenIfNeeded(owner: context.owner, force: true)
+                }
+                token = try context.currentToken()
+            }
+        }
+        throw APIError(message: "登录校验未通过，未发送指令，请重新登录", isAuthenticationFailure: true)
+    }
+
+    private func executeRaw(command: String, context: VehicleControlContext,
+                            mayDispatch: (@MainActor @Sendable () -> Bool)?) async throws -> VehicleControlOutcome {
+        guard commandsInFlight.insert(command).inserted else {
+            throw APIError(message: "该指令正在执行，请勿重复点击")
+        }
+        defer { commandsInFlight.remove(command) }
+        let carId = context.carID
+        let (token, challenge, publicKey) = try await prepareControl(context)
         let payload: [String: Any] = ["pinVerifyCode": challenge, "cmd": command,
-                                      "type": command, "pin": pin, "wifiPassword": ""]
+                                      "type": command, "pin": context.pin, "wifiPassword": ""]
         let encrypted = try encrypt(JSONSerialization.data(withJSONObject: payload), publicKey: publicKey)
         if let mayDispatch, !(await mayDispatch()) { throw CancellationError() }
-        try Task.checkCancellation()
-        guard KeychainStore.get("token") == token, KeychainStore.get("carId") == carId else { throw CancellationError() }
+        guard await AppSession.canDispatchVehicleControl, try context.currentToken() == token else {
+            throw CancellationError()
+        }
         let sentAt = Date()
-        let result = try await request(path: "/app2/api/v3/control/execute", method: "POST",
+        let result: [String: Any]
+        do {
+            result = try await request(path: "/app2/api/v3/control/execute", method: "POST",
                                        form: ["carId": carId, "token": token, "isNev": "0", "s": encrypted], authenticated: false)
+            try requireControlAuthorization(result)
+        } catch let error as APIError where error.isAuthenticationFailure || error.httpStatus == 401 {
+            if try context.currentToken() == token {
+                try await refreshTokenIfNeeded(owner: context.owner, force: true)
+            }
+            _ = try context.currentToken()
+            throw APIError(message: "登录已续期，本次指令未重发，请核对车况")
+        }
         let isStow = mayDispatch != nil
         guard VehicleControlReceipt.requestSucceeded(result) else {
             if isStow, VehicleControlReceipt.dispatchConfirmsAlreadyClosed(result, carID: carId, command: command) {

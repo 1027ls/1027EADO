@@ -543,6 +543,18 @@ enum VehicleControlReceipt {
         responseCode(envelope) == 0
     }
 
+    static func tokenRejected(_ envelope: [String: Any]) -> Bool {
+        guard !requestSucceeded(envelope) else { return false }
+        if responseCode(envelope) == 401 { return true }
+        let messages = ["msg", "message"].compactMap { envelope[$0] as? String }
+        for message in messages {
+            let normalized = message.lowercased().filter { !$0.isWhitespace }
+            if ["token已过期", "token过期", "token已失效", "token失效", "tokenexpired",
+                "登录已过期", "登录已失效"].contains(normalized) { return true }
+        }
+        return responseCode(envelope) == 2 && messages.allSatisfy { $0.isEmpty }
+    }
+
     private static func responseCode(_ envelope: [String: Any]) -> Int? {
         if let text = envelope["code"] as? String {
             return Int(text.trimmingCharacters(in: .whitespacesAndNewlines))
