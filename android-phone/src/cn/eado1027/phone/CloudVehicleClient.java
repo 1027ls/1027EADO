@@ -58,6 +58,7 @@ public final class CloudVehicleClient {
             "CloseWindow", "SkyWindowLiftUp", "OpenDormer", "CloseDormer", "OpenEngine",
             "CloseEngine", "FlashLight", "RemoteSearchCar"};
     private final Object stateLock = new Object(), refreshLock = new Object();
+    private final Context app;
     private final AtomicFile sessionFile;
     private final VehicleStatusCache statusCache;
     private JSONObject session = new JSONObject();
@@ -66,6 +67,15 @@ public final class CloudVehicleClient {
     private volatile String storageWarning;
     private final AtomicBoolean controlInFlight = new AtomicBoolean();
     private String pendingTaskId;
+    private long refreshAt, refreshGeneration = -1;
+    private final Map<String, ReceiptContext> receipts = new LinkedHashMap<>();
+    private static final class ReceiptContext {
+        final String command;
+        final long generation, sent;
+        ReceiptContext(String command, long generation, long sent) {
+            this.command = command; this.generation = generation; this.sent = sent;
+        }
+    }
     private long pendingControlUntil;
     private String pendingAirHandle;
     private final Map<String, AirReceiptContext> airReceipts = new LinkedHashMap<>();
@@ -178,6 +188,7 @@ public final class CloudVehicleClient {
     }
 
     public CloudVehicleClient(Context context) {
+        app = context.getApplicationContext();
         sessionFile = new AtomicFile(new File(context.getApplicationContext().getNoBackupFilesDir(), "cloud-session.enc"));
         statusCache = new VehicleStatusCache(context.getApplicationContext().getNoBackupFilesDir());
         if (sessionFile.getBaseFile().exists()) {
@@ -348,7 +359,17 @@ public final class CloudVehicleClient {
 
     /** Returns only fields actually supplied by the vehicle service. */
     public JSONObject status() throws IOException {
-        Scope scope = authenticatedScope(true);
+        return readStatus(authenticatedScope(true));
+    }
+    void scheduledStatus(long identity, String owner) throws IOException {
+        Scope current = authenticatedScope(true);
+        if (current.generation != identity || !owner.equals(AirTargetStore.scope(sessionInfo()))
+                || !VehicleWatch.hourly(app,owner) || VehicleWatch.low(app,owner,cachedStatus())
+                || System.currentTimeMillis()-cachedStatusFetchedAt()<VehicleWatch.HOUR
+                || Thread.currentThread().isInterrupted()) return;
+        readStatus(current);
+    }
+    private JSONObject readStatus(Scope scope) throws IOException {
         JSONObject result = statusData(request(scope, "/app2/api/car/data", "POST", pairs("carId", scope.carId,
                 "keys", "*", "isNev", "0", "senderType", "app", "toast", "false", "ErrorAutoProjectile", "false"), true));
         rememberStatus(scope.generation, result);
@@ -358,7 +379,9 @@ public final class CloudVehicleClient {
         synchronized (stateLock) {
             checkGeneration(expectedGeneration);
             if (!isLoggedIn()) throw new SessionExpiredException();
-            statusCache.save(AirTargetStore.scope(session), result, System.currentTimeMillis());
+            String key = AirTargetStore.scope(session);
+            statusCache.save(key, result, System.currentTimeMillis());
+            try { VehicleWatch.reading(app,key,result); } catch (RuntimeException ignored) { }
         }
     }
     public JSONObject location() throws IOException {
@@ -399,7 +422,13 @@ public final class CloudVehicleClient {
 
     public void logout() throws IOException {
         synchronized (stateLock) {
+            String owner = AirTargetStore.scope(session);
+            if (!owner.isEmpty()) {
+                ControlPin.remove(app,owner);
+                if (VehicleWatch.hourly(app,owner)) VehicleWatch.enable(app,owner,false);
+            }
             generation++;
+            receipts.clear();
             session = new JSONObject();
             permittedCars.clear();
             airReceipts.clear();
@@ -426,8 +455,35 @@ public final class CloudVehicleClient {
         } finally { controlInFlight.set(false); }
     }
 
-    private JSONObject dispatchCommand(String command, String pin) throws IOException {
-        Scope scope = authenticatedScope(true);
+    private interface Read<T> { T run(Scope scope) throws IOException; }
+
+    // Only read requests and preparation can be retried. Never put execute in this helper.
+    private <T> T renewable(Scope initial, Read<T> read) throws IOException {
+        checkScope(initial);
+        try { return read.run(initial); }
+        catch (SessionExpiredException expired) {
+            Scope fresh = renew(initial);
+            try { return read.run(fresh); }
+            catch (SessionExpiredException rejected) {
+                throw new IOException("续期后授权仍不可用，请重新登录");
+            }
+        }
+    }
+
+    private Scope renew(Scope initial) throws IOException {
+        refresh(initial, true);
+        Scope fresh = scope(!initial.carId.isEmpty());
+        if (fresh.generation != initial.generation || !fresh.carId.equals(initial.carId)) throw new SessionChangedException();
+        return fresh;
+    }
+
+    private static final class Prepared {
+        final Scope scope;
+        final String encrypted;
+        Prepared(Scope scope, String encrypted) { this.scope = scope; this.encrypted = encrypted; }
+    }
+
+    private Prepared prepare(Scope scope, String command, String pin) throws IOException {
         JSONObject verify = http(BASE + "/app2/api/control/createPinVerifyCode", "POST", form("token", scope.token));
         checkScope(scope);
         requireSuccess(verify, false);
@@ -445,39 +501,102 @@ public final class CloudVehicleClient {
         put(payload, "pin", pin);
         put(payload, "wifiPassword", "");
         String encrypted = encryptCommand(payload.toString().getBytes(StandardCharsets.UTF_8), publicKey);
+        return new Prepared(scope, encrypted);
+    }
+
+    private JSONObject dispatchCommand(String command, String pin) throws IOException {
+        Prepared ready = renewable(authenticatedScope(true), current -> prepare(current, command, pin));
+        Scope scope = ready.scope;
+        long sent = System.currentTimeMillis();
         synchronized (stateLock) {
             checkGeneration(scope.generation);
+            if (!scope.token.equals(session.optString("token"))) throw new IOException("登录已更新，请重新确认指令");
             // A lost response does not establish that the command was never accepted.
             pendingControlUntil = System.currentTimeMillis() + 30_000;
             pendingTaskId = null;
             pendingAirHandle = null;
         }
-        JSONObject result = http(BASE + "/app2/api/v3/control/execute", "POST",
-                form("carId", scope.carId, "token", scope.token, "isNev", "0", "s", encrypted));
-        checkScope(scope);
-        requireSuccess(result, false);
+        JSONObject result;
+        try {
+            result = http(BASE + "/app2/api/v3/control/execute", "POST",
+                    form("carId", scope.carId, "token", scope.token, "isNev", "0", "s", ready.encrypted));
+            checkScope(scope);
+            if (VehicleOperations.alreadyClosed(result, scope.carId, command)) {
+                synchronized (stateLock) { checkGeneration(scope.generation); pendingControlUntil = 0; }
+                throw new VehicleCloseSequence.AlreadyClosed(command);
+            }
+            requireSuccess(result, false);
+        } catch (SessionExpiredException rejected) {
+            try { renew(scope); }
+            catch (SessionChangedException changed) { throw changed; }
+            catch (IOException unavailable) { throw new IOException("授权不可用，指令未重发，请核对车况并重新登录"); }
+            throw new IOException("登录已续期，指令未重发，请核对车况");
+        }
         synchronized (stateLock) {
             checkGeneration(scope.generation);
-            JSONObject data = result.optJSONObject("data");
-            pendingTaskId = data == null ? null : data.optString("taskId", null);
+            String task = VehicleOperations.task(result);
+            if (!task.isEmpty()) {
+                if (receipts.containsKey(task) && receipts.get(task).generation == scope.generation)
+                    throw new IOException("任务编号重复，请通过操作记录核对车况");
+                if (receipts.size() >= 20) receipts.remove(receipts.keySet().iterator().next());
+                pendingTaskId = task;
+                receipts.put(task, new ReceiptContext(command, scope.generation, sent));
+            }
         }
-        // code=0 is server acceptance, not proof that the physical command completed.
         return result;
     }
 
     public JSONObject controlReceipt(String taskId) throws IOException {
-        if (taskId == null || taskId.trim().isEmpty() || taskId.length() > 256) throw new IOException("任务编号无效");
         Scope scope = authenticatedScope(true);
-        JSONObject result = http(BASE + "/api/car/getControlInfo", "POST",
-                form("token", scope.token, "carId", scope.carId, "id", taskId, "isNev", "0"));
+        final ReceiptContext context;
+        synchronized (stateLock) {
+            checkGeneration(scope.generation);
+            context = receipts.get(taskId);
+            if (context == null || context.generation != scope.generation)
+                throw new IOException("本次任务已失效，请查看操作记录");
+        }
+        JSONObject result;
+        try {
+            result = renewable(scope, current -> {
+                JSONObject response = http(BASE + "/api/car/getControlInfo", "POST",
+                        form("token", current.token, "carId", current.carId, "id", taskId, "isNev", "0"));
+                checkScope(current);
+                requireSuccess(response, false);
+                return response;
+            });
+        } catch (ApiException failure) {
+            if (!VehicleOperations.isDoor(context.command) || failure instanceof SessionExpiredException
+                    || failure.code == 403 || failure.code == 401 || failure.code == 2) throw failure;
+            JSONObject fallback = VehicleOperations.doorReceipt(historyRows(scope),taskId,scope.carId,context.command,context.sent);
+            if (fallback == null) throw failure;
+            result = new JSONObject();
+            put(result,"code",0);
+            put(result,"data",fallback);
+        }
         checkScope(scope);
-        requireSuccess(result, false);
         JSONObject data = result.optJSONObject("data");
-        if (data != null && ("Completed".equals(data.optString("handleStatus")) || "Failed".equals(data.optString("handleStatus")))) {
-            synchronized (stateLock) {
-                checkGeneration(scope.generation);
-                if (taskId.equals(pendingTaskId)) { pendingTaskId = null; pendingControlUntil = 0; }
-            }
+        String cmd = context.command;
+        if (!VehicleOperations.matches(result, taskId, scope.carId, cmd)
+                || data != null && !VehicleOperations.matches(data, taskId, scope.carId, cmd))
+            throw new IOException("回执与本次车辆任务不符");
+        String state = VehicleOperations.terminal(data);
+        if (state.isEmpty() && VehicleOperations.isDoor(cmd)
+                && (data == null || System.currentTimeMillis() - context.sent >= 5000)) {
+            JSONObject row = VehicleOperations.doorReceipt(historyRows(scope), taskId, scope.carId, cmd, context.sent);
+            if (row != null) { data = row; state = VehicleOperations.terminal(row); }
+        }
+        if (data == null) data = new JSONObject();
+        String raw = VehicleOperations.text(data,"handleStatus");
+        if ("Failed".equals(state) && VehicleOperations.closedReceipt(data, cmd)) state = "VerifiedClosed";
+        String detail = VehicleOperations.safe(VehicleOperations.text(data,"resultDesc","handleStatusDesc"),160);
+        if ("Timeout".equalsIgnoreCase(raw) || "TimedOut".equalsIgnoreCase(raw)) detail = "执行超时 " + detail;
+        if ("Offline".equalsIgnoreCase(raw)) detail = "车辆离线 " + detail;
+        put(data,"handleStatusDesc",detail.trim());
+        put(data,"handleStatus",state.isEmpty() ? "Pending" : state);
+        put(result,"data",data);
+        synchronized (stateLock) {
+            checkGeneration(scope.generation);
+            if (!state.isEmpty() && taskId.equals(pendingTaskId)) { pendingTaskId = null; pendingControlUntil = 0; }
         }
         return result;
     }
@@ -678,16 +797,36 @@ public final class CloudVehicleClient {
         return result;
     }
 
+    java.util.List<VehicleOperations> operations() throws IOException {
+        Scope current = authenticatedScope(true);
+        JSONArray rows = historyRows(current);
+        checkScope(current);
+        return VehicleOperations.recent(rows, current.carId);
+    }
+
+    private JSONArray historyRows(Scope scope) throws IOException {
+        checkScope(scope);
+        JSONArray rows = VehicleOperations.rows(historyPage(scope, 0, 20));
+        if (rows.length() != 0) return rows;
+        Scope fresh = authenticatedScope(true);
+        checkScope(scope);
+        return VehicleOperations.rows(historyPage(fresh, 1, 20));
+    }
+
     private JSONArray readAirHistory(Scope scope) throws IOException {
+        return airHistoryData(historyPage(scope, 0, 6));
+    }
+
+    private JSONObject historyPage(Scope scope, int page, int size) throws IOException {
         TimeZone zone = TimeZone.getTimeZone("Asia/Shanghai");
         Calendar now = Calendar.getInstance(zone), start = (Calendar) now.clone();
         start.add(Calendar.MONTH, -6);
         SimpleDateFormat date = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT);
         date.setTimeZone(zone);
         JSONObject result = request(scope, "/appserver/api/car/getControlActionHistory", "POST",
-                pairs("carId", scope.carId, "pageSize", "6", "page", "0", "startTime", date.format(start.getTime()),
+                pairs("carId", scope.carId, "pageSize", String.valueOf(size), "page", String.valueOf(page), "startTime", date.format(start.getTime()),
                         "endTime", date.format(now.getTime()), "toast", "false", "ErrorAutoProjectile", "false", "isNev", "0"), true);
-        return airHistoryData(result);
+        return result;
     }
 
     static JSONArray airHistoryData(JSONObject result) throws IOException {
@@ -756,9 +895,15 @@ public final class CloudVehicleClient {
         synchronized (refreshLock) {
             Scope current = scope(false);
             if (current.generation != initial.generation) throw new SessionChangedException();
+            if (!initial.token.equals(current.token)) return;
             if (!force && System.currentTimeMillis() < current.expiresAt - 60_000) return;
+            long now = SystemClock.elapsedRealtime();
+            if (refreshGeneration == current.generation && now - refreshAt < 60_000) {
+                if (!force && current.expiresAt > System.currentTimeMillis()) return;
+                throw new IOException("登录刚刚续期，请稍后再试或重新登录");
+            }
             if (current.refresh.isEmpty()) {
-                if (force) throw new SessionExpiredException();
+                if (force || current.expiresAt > 0 && System.currentTimeMillis() >= current.expiresAt) throw new SessionExpiredException();
                 return; // Older original responses may omit refresh_token; server validates access_token.
             }
             JSONObject result = http(REFRESH + "?" + form("client_id", CLIENT_ID, "refresh_token", current.refresh), "GET", null);
@@ -769,36 +914,35 @@ public final class CloudVehicleClient {
                 JSONObject next = copy(session);
                 put(next, "token", result.optString("access_token"));
                 String replacement = result.optString("refresh_token", "");
-                if (!replacement.isEmpty()) put(next, "refresh", replacement);
+                if (!replacement.isEmpty() && !"null".equalsIgnoreCase(replacement)) put(next, "refresh", replacement);
                 put(next, "expiresAt", expiration(result));
                 writeSession(next);
                 session = next;
+                refreshGeneration = current.generation;
+                refreshAt = SystemClock.elapsedRealtime();
             }
         }
     }
 
     /** Only success is documented here; unknown refresh errors do not prove logout. */
     static void requireUsableRefresh(JSONObject result) throws IOException {
+        if ("invalid_grant".equals(result.optString("error"))) throw new SessionExpiredException();
         Object status = result.opt("status_code");
         if (status == null || status == JSONObject.NULL) throw new IOException("登录凭据刷新服务返回格式错误，请稍后重试");
         if (!"0".equals(String.valueOf(status))) {
             int code = result.optInt("status_code", -1);
             throw new ApiException("登录凭据暂时无法刷新，请稍后重试", code);
         }
-        if (result.optString("access_token", "").isEmpty()) throw new IOException("登录凭据刷新服务未返回有效数据，请稍后重试");
+        if (!(result.opt("access_token") instanceof String) || VehicleOperations.text(result,"access_token").isEmpty()) throw new IOException("登录凭据刷新服务未返回有效数据，请稍后重试");
     }
 
     private JSONObject request(Scope scope, String path, String method, Map<String, String> query, boolean mayRefresh) throws IOException {
         checkScope(scope);
+        if (mayRefresh) return renewable(scope, current -> request(current, path, method, query, false));
         Map<String, String> values = new LinkedHashMap<>(query);
         values.put("token", scope.token);
         JSONObject result = http(BASE + path + "?" + encode(values), method, null);
         checkScope(scope);
-        if (result.optInt("code", -1) == 2 && mayRefresh) {
-            refresh(scope, true);
-            Scope next = scope(!scope.carId.isEmpty());
-            return request(next, path, method, query, false);
-        }
         requireSuccess(result, false);
         return result;
     }
@@ -833,7 +977,11 @@ public final class CloudVehicleClient {
                 try (OutputStream out = connection.getOutputStream()) { out.write(bytes); }
             }
             int status = connection.getResponseCode();
-            if (status == 401 || status == 403) throw new SessionExpiredException();
+            if (status == 401) {
+                if (address.startsWith(REFRESH + "?")) throw new IOException("续期服务暂不可用，请稍后重试或重新登录");
+                throw new SessionExpiredException();
+            }
+            if (status == 403) throw new ApiException("该功能未获授权", 403);
             if (status < 200 || status >= 300) throw new IOException("车辆服务请求失败（HTTP " + status + "）");
             byte[] bytes;
             try (InputStream in = connection.getInputStream()) { bytes = readLimited(in, MAX_RESPONSE); }
@@ -849,10 +997,10 @@ public final class CloudVehicleClient {
     static void requireSuccess(JSONObject json, boolean allow200) throws IOException {
         int code = json.optInt("code", -1);
         if (allow200 && json.optBoolean("success", false)) return;
-        if (code == 2) throw new SessionExpiredException();
+        if (VehicleOperations.expired(json)) throw new SessionExpiredException();
         if (code == 0 || allow200 && code == 200) return;
         String message = firstText(json, "msg", "message");
-        if (message.isEmpty() || message.length() > 160 || message.contains("token") || message.contains("http"))
+        if (VehicleOperations.safe(message,160).isEmpty())
             message = "车辆服务未完成请求";
         throw new ApiException(message + "（" + code + "）", code);
     }

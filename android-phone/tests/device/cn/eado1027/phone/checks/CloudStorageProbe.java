@@ -29,6 +29,7 @@ public final class CloudStorageProbe extends Instrumentation {
             Context context = getTargetContext();
             if (!context.getPackageName().equals("cn.eado1027.phone.offlinechecks"))
                 throw new AssertionError("isolated test sandbox required");
+            cn.eado1027.phone.OwnerFeatureChecks.main(new String[0]);
             String client = CloudVehicleClientChecks.run(context);
             String vehicleStatus = CloudVehicleStatusChecks.run(context);
             String vehicleScene = VehicleSceneStateChecks.run();

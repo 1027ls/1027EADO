@@ -686,14 +686,20 @@ public final class MainActivity extends Activity {
         values.addView(dashboardMetric(dashboardNumber("vehicleTemperature", -80, 100, 0, "℃"), "车内温度", R.drawable.ui_temperature));
         values.addView(dashboardMetric(tireSummary(), "胎压上报", R.drawable.ui_tire));
         add(details, values, 10);
+        String warning = VehicleWatch.warning(this,AirTargetStore.scope(account.sessionInfo()),currentDashboardData());
+        if (!warning.isEmpty()) add(details,text(warning,13,night ? 0xffffbf78 : 0xffa44914,true),8);
         add(content, details, 9);
         showDashboardAirCard();
         LinearLayout controls = card();
         controls.addView(sectionHeading("快捷控制", "全部控制", () -> openCloudSection(2)));
         LinearLayout tiles = row();
         tiles.addView(quickTile("寻车", R.drawable.ui_search, 0xff6255d9, () -> openQuickCommand("RemoteSearchCar")));
-        tiles.addView(quickTile("锁车", R.drawable.ui_lock, primary, () -> openQuickCommand("LockDoor")));
-        tiles.addView(quickTile("解锁", R.drawable.ui_unlock, primary, () -> openQuickCommand("UnLockDoor")));
+        int[] shortcuts = shortcuts();
+        for (int slot = 0; slot < 3; slot++) {
+            int command = shortcuts[slot];
+            tiles.addView(quickTile(CloudVehicleActivity.COMMAND_NAMES[command], CloudVehicleActivity.commandIcon(command),
+                    command == 8 ? 0xffb27716 : primary, () -> openQuickCommand(CloudVehicleActivity.COMMANDS[command])));
+        }
         add(controls, tiles, 9);
         addDivider(controls);
         controls.addView(closeAndLockEntry());
@@ -702,6 +708,13 @@ public final class MainActivity extends Activity {
         if (!reported.isEmpty()) add(controls, text("车辆上报 " + reported, 10, muted, false), 7);
         add(content, controls, 9);
         showParkingCard();
+        LinearLayout tools = card();
+        tools.addView(settingRow("停车助手","车位与提醒",R.drawable.ui_parking,
+                () -> startActivity(new Intent(this,OwnerToolsActivity.class))));
+        addDivider(tools);
+        tools.addView(settingRow("加油账单","油费与油耗",R.drawable.ui_fuel,
+                () -> startActivity(new Intent(this,OwnerToolsActivity.class).putExtra("fuel",true))));
+        add(content,tools,9);
         renderedDashboardStale = dashboardIsStale();
     }
 
@@ -831,7 +844,7 @@ public final class MainActivity extends Activity {
             parking.setOnClickListener(v -> openSync());
         } else {
             long parkedAt = point.timeMillis > 0 ? point.timeMillis : car.endedAtMs;
-            add(data, text(date(parkedAt, "MM-dd HH:mm"), 13, ink, false), 3);
+            add(data, text(date(parkedAt, "yyyy-MM-dd HH:mm:ss"), 13, ink, false), 3);
             TextView place = text(knownAddress(point, "已记录停车位置"), 11, muted, false);
             add(data, place, 3);
             if (lookUpAddresses()) resolveAddress(point, place, false);
@@ -864,14 +877,49 @@ public final class MainActivity extends Activity {
                 .putExtra(CloudVehicleActivity.EXTRA_QUICK_COMMAND, command));
     }
 
+    private int[] shortcuts() {
+        int[] result = {0,1,8,3,4,2,7,6,5,10,11};
+        String[] order = settings.getString("quickOrder","").split(",");
+        int next = 0;
+        for (String key : order) {
+            for (int i = next; i < result.length; i++) {
+                if (!CloudVehicleActivity.COMMANDS[result[i]].equals(key)) continue;
+                int selected = result[i];
+                System.arraycopy(result, next, result, next + 1, i - next);
+                result[next++] = selected;
+                break;
+            }
+        }
+        return result;
+    }
+
+    private void editShortcuts() {
+        int[] order = shortcuts();
+        String[] titles = new String[order.length];
+        for (int i=0;i<order.length;i++) titles[i] = (i < 3 ? "首页 " + (i+2) + "    " : "备选    ")
+                + CloudVehicleActivity.COMMAND_NAMES[order[i]];
+        new AlertDialog.Builder(this).setTitle("寻车固定首位，选择要移动的操作")
+                .setItems(titles,(dialog,index) -> new AlertDialog.Builder(this).setTitle("放到首页")
+                        .setItems(new String[]{"第二位","第三位","第四位"},(d,slot) -> {
+                            java.util.List<String> keys = new java.util.ArrayList<>();
+                            for (int command : order) keys.add(CloudVehicleActivity.COMMANDS[command]);
+                            keys.add(slot,keys.remove(index));
+                            settings.edit().putString("quickOrder",android.text.TextUtils.join(",",keys)).apply();
+                            render(); editShortcuts();
+                        }).setNegativeButton("取消",null).show())
+                .setNeutralButton("恢复默认",(d,i) -> { settings.edit().remove("quickOrder").apply(); render(); })
+                .setPositiveButton("完成",null).show();
+    }
+
     private void showMainMenu() {
         new AlertDialog.Builder(this).setTitle("我的爱车")
-                .setItems(new String[]{"查看全部车况", "查看全部控制", "驾驶仪表", "背景与车模", "车机轨迹同步"}, (d, index) -> {
+                .setItems(new String[]{"查看全部车况", "查看全部控制", "驾驶仪表", "背景与车模", "车机轨迹同步", "播报缓存车况"}, (d, index) -> {
                     if (index == 0) openCloudSection(0);
                     else if (index == 1) openCloudSection(2);
                     else if (index == 2) openDriving();
                     else if (index == 3) chooseVehicleAppearance();
-                    else openSync();
+                    else if (index == 4) openSync();
+                    else startActivity(new Intent(this,CachedStatusActivity.class));
                 }).setNegativeButton("取消", null).show();
     }
 
@@ -940,6 +988,7 @@ public final class MainActivity extends Activity {
             dashboardCached = false;
             lastDashboardAttempt = -AUTO_VEHICLE_INTERVAL;
         }
+        if (!force && VehicleWatch.low(this,AirTargetStore.scope(account.sessionInfo()),account.cachedStatus())) return;
         long now = SystemClock.elapsedRealtime();
         if (!force && now - lastDashboardAttempt < AUTO_VEHICLE_INTERVAL) return;
         if (account.sessionInfo().optString("carId", "").isEmpty()) return;
@@ -953,7 +1002,8 @@ public final class MainActivity extends Activity {
             boolean allowed = !closed && visible && sessionReady && attempt == dashboardAttempt
                     && identity == account.sessionGeneration() && scope.equals(dashboardIdentity())
                     && (force || tab == TAB_HOME && !appearancePage && !syncPage && openedTripId == null
-                    && settings.getBoolean("autoVehicleWake", false));
+                    && settings.getBoolean("autoVehicleWake", false)
+                    && !VehicleWatch.low(this,AirTargetStore.scope(account.sessionInfo()),account.cachedStatus()));
             if (!allowed) {
                 main.post(() -> {
                     if (attempt != dashboardAttempt || closed) return;
@@ -1811,13 +1861,33 @@ public final class MainActivity extends Activity {
         add(content, sharing, 10);
         LinearLayout vehicle = card();
         vehicle.addView(text("车辆与提醒", 16, ink, true));
+        String owner = AirTargetStore.scope(account.sessionInfo());
         Switch wake = compactSwitch("前台自动唤醒并刷新车况", settings.getBoolean("autoVehicleWake", false));
         wake.setOnCheckedChangeListener((button, enabled) -> {
+            if (enabled) VehicleWatch.enable(this,owner,false);
             settings.edit().putBoolean("autoVehicleWake", enabled).apply();
             if (enabled) lastDashboardAttempt = -AUTO_VEHICLE_INTERVAL;
+            renderKeepingScroll();
         });
         add(vehicle, wake, 3);
-        add(vehicle, text("开启后在车辆首页每5分钟请求一次；关闭后仅手动刷新。后台不自动唤醒，车端未更新时显示上次上报。", 11, muted, false), 4);
+        Switch hourly = compactSwitch("每小时唤醒刷新车况",VehicleWatch.hourly(this,owner));
+        hourly.setOnCheckedChangeListener((button,enabled) -> {
+            if (!VehicleWatch.enable(this,owner,enabled)) showToast("无法设置定时刷新，请检查车辆和系统设置");
+            else if (enabled) settings.edit().putBoolean("autoVehicleWake",false).apply();
+            renderKeepingScroll();
+        });
+        add(vehicle,hourly,3);
+        add(vehicle,text("前台模式每 5 分钟刷新。两种模式互斥，默认关闭。定时请求可能唤醒车辆并消耗电瓶电量。后台由系统调度，低电压时暂停。",11,muted,false),4);
+        addDivider(vehicle);
+        vehicle.addView(settingRow("电瓶保护",VehicleWatch.low(this,owner,account.cachedStatus()) ? "电压偏低" : "",
+                R.drawable.ui_battery,() -> VehicleWatch.configure(this,this::renderKeepingScroll)));
+        addDivider(vehicle);
+        vehicle.addView(settingRow("控车码", ControlPin.saved(this,owner) ? "已保存" : Build.VERSION.SDK_INT>=30 ? "未保存" : "手动输入",
+                R.drawable.ui_lock,() -> ControlPin.setup(this,this::renderKeepingScroll)));
+        addDivider(vehicle);
+        vehicle.addView(settingRow("操作记录", "最近 20 条", R.drawable.ui_history, () -> openCloudSection(5)));
+        addDivider(vehicle);
+        vehicle.addView(settingRow("快捷控制排序", "", R.drawable.ui_flash, this::editShortcuts));
         addDivider(vehicle);
         add(vehicle, settingRow("保养提醒", "", R.drawable.ui_calendar,
                 () -> startActivity(new Intent(this, MaintenanceActivity.class))), 3);
@@ -2493,7 +2563,8 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void openMap(TripStore.Point point, String name) {
+    private void openMap(TripStore.Point point, String name) { openMap(this,point,name); }
+    static void openMap(android.app.Activity host,TripStore.Point point, String name) {
         String lat = Double.toString(point.latitude);
         String lon = Double.toString(point.longitude);
         Uri amap = new Uri.Builder().scheme("androidamap").authority("viewMap")
@@ -2503,13 +2574,13 @@ public final class MainActivity extends Activity {
                 .appendQueryParameter("lon", lon)
                 .appendQueryParameter("dev", "1").build();
         try {
-            startActivity(new Intent(Intent.ACTION_VIEW, amap).setPackage("com.autonavi.minimap"));
+            host.startActivity(new Intent(Intent.ACTION_VIEW, amap).setPackage("com.autonavi.minimap"));
         } catch (ActivityNotFoundException unavailable) {
             Uri geo = Uri.parse("geo:" + lat + "," + lon + "?q=" + lat + "," + lon + "(" + Uri.encode(name) + ")");
             try {
-                startActivity(new Intent(Intent.ACTION_VIEW, geo));
+                host.startActivity(new Intent(Intent.ACTION_VIEW, geo));
             } catch (ActivityNotFoundException noMap) {
-                new AlertDialog.Builder(this).setTitle(name).setMessage(coordinates(point))
+                new AlertDialog.Builder(host).setTitle(name).setMessage(coordinates(point))
                         .setPositiveButton("关闭", null).show();
             }
         }
@@ -2687,7 +2758,10 @@ public final class MainActivity extends Activity {
         tile.setBackground(ripple(night ? 0xff203244 : 0xfff4f7fb, null, 13));
         ImageView icon = controlIcon(symbol, color);
         tile.addView(icon, new LinearLayout.LayoutParams(dp(33), dp(33)));
-        add(tile, centeredText(label, 11, ink, true), 5);
+        TextView caption = centeredText(label, 11, ink, true);
+        caption.setSingleLine(true);
+        caption.setAutoSizeTextTypeUniformWithConfiguration(9,11,1,TypedValue.COMPLEX_UNIT_SP);
+        add(tile,caption,5);
         LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(0, dp(68), 1);
         size.leftMargin = size.rightMargin = dp(3);
         tile.setLayoutParams(size);

@@ -48,10 +48,10 @@ public final class CloudVehicleActivity extends Activity {
     public static final String EXTRA_AIR_TARGET_TEMPERATURE = "cn.eado1027.phone.extra.AIR_TARGET_TEMPERATURE";
     public static final String EXTRA_AIR_DRAFT_SCOPE = "cn.eado1027.phone.extra.AIR_DRAFT_SCOPE";
     private static final int AIR_MIN_TARGET = 16, AIR_MAX_TARGET = 32, AIR_DEFAULT_TARGET = 24;
-    private static final String[] COMMANDS = {"LockDoor", "UnLockDoor", "CloseWindow", "OpenWindow",
+    static final String[] COMMANDS = {"LockDoor", "UnLockDoor", "CloseWindow", "OpenWindow",
             "WindowSlit", "CloseDormer", "OpenDormer", "SkyWindowLiftUp", "FlashLight",
             "RemoteSearchCar", "OpenEngine", "CloseEngine"};
-    private static final String[] COMMAND_NAMES = {"锁车", "解锁", "关窗", "开窗", "车窗留缝", "关天窗",
+    static final String[] COMMAND_NAMES = {"锁车", "解锁", "关窗", "开窗", "车窗留缝", "关天窗",
             "开天窗", "天窗翘起", "闪灯", "寻车", "启动发动机", "关闭发动机"};
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -64,6 +64,44 @@ public final class CloudVehicleActivity extends Activity {
     private EditText phoneInput, codeInput;
     private String phone = "", message = "", statusError = "", locationError = "";
     private String taskId = "", commandMessage = "";
+    private int receiptChecks;
+    private List<VehicleOperations> operations;
+    private String operationScope = "";
+    private void loadOperations() {
+        if (!hasVehicle()) { setMessage("请先选择车辆"); return; }
+        String expected = airPreferenceScope(client.sessionInfo());
+        long identity = client.sessionGeneration();
+        run("正在读取操作记录…", () -> {
+            requireSnapshotCurrent(identity, expected);
+            return client.operations();
+        }, rows -> {
+            if (!snapshotStillCurrent(identity, expected)) return;
+            operations = rows; operationScope = expected;
+            message = ""; render();
+        });
+    }
+
+    private void showOperations() {
+        if (!hasVehicle()) { add(body, action("选择车辆", this::chooseVehicle, true), 10); return; }
+        LinearLayout summary = card();
+        title(summary,"近半年 · 最近 20 条",R.drawable.ui_history);
+        add(summary,action("刷新操作记录",this::loadOperations,false),8);
+        add(body,summary,6);
+        if (operations == null || !operationScope.equals(airPreferenceScope(client.sessionInfo()))) return;
+        if (operations.isEmpty()) add(summary,text("暂无查询或控制记录",14,muted,false),12);
+        for (VehicleOperations item : operations) {
+            LinearLayout box = card(), head = row();
+            head.addView(text(item.title,16,ink,true),new LinearLayout.LayoutParams(0,-2,1));
+            int color = "成功".equals(item.status) ? (night ? 0xff70e3ba : 0xff007655)
+                    : "执行中".equals(item.status) ? accent : "未知".equals(item.status) ? muted
+                    : (night ? 0xffffa28d : 0xffba432f);
+            head.addView(text(item.status,14,color,true));
+            box.addView(head);
+            add(box,text(item.time,13,muted,false),5);
+            if (!item.detail.isEmpty()) add(box,text(item.detail,14,ink,false),6);
+            add(body,box,9);
+        }
+    }
     private String airReceiptHandle = "", airCommandMessage = "";
     private String airDraftScope = "";
     private int airTargetTemperature = AIR_DEFAULT_TARGET;
@@ -160,7 +198,8 @@ public final class CloudVehicleActivity extends Activity {
         foreground = true;
         if (!loginOnly && client != null && !client.isLoggedIn()) { returnToLoginGate(); return; }
         if (!loginOnly && client != null && !busy) {
-            if (!statusScope.isEmpty() && !statusScope.equals(airPreferenceScope(client.sessionInfo()))) {
+            if ((!statusScope.isEmpty() && !statusScope.equals(airPreferenceScope(client.sessionInfo())))
+                    || (!operationScope.isEmpty() && !operationScope.equals(airPreferenceScope(client.sessionInfo())))) {
                 clearVehicleData(); cars = new JSONArray();
             }
             hydrateCachedStatus();
@@ -202,7 +241,7 @@ public final class CloudVehicleActivity extends Activity {
         else super.onBackPressed();
     }
 
-    private static int validSection(int value) { return value == 2 || value == 3 || value == 4 ? value : 0; }
+    private static int validSection(int value) { return value == 2 || value == 3 || value == 4 || value == 5 ? value : 0; }
 
     private void render() {
         if (destroyed) return;
@@ -225,7 +264,7 @@ public final class CloudVehicleActivity extends Activity {
         LinearLayout heading = column();
         heading.addView(text(loginOnly ? "1027EADO" : vehicleName(), 11, muted, false));
         heading.addView(text(loginOnly ? "欢迎登录" : section == 3 ? "空调"
-                : section == 2 ? "车辆控制" : section == 4 ? "拍照历史" : "车辆详情", 22, ink, true));
+                : section == 2 ? "车辆控制" : section == 4 ? "拍照历史" : section == 5 ? "操作记录" : "车辆详情", 22, ink, true));
         header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
         if (!loginOnly) header.addView(iconButton(R.drawable.ui_more, "车辆选项", this::showVehicleMenu),
                 new LinearLayout.LayoutParams(dp(40), dp(40)));
@@ -234,8 +273,8 @@ public final class CloudVehicleActivity extends Activity {
             LinearLayout categories = row();
             categories.setPadding(dp(4), dp(4), dp(4), dp(4));
             categories.setBackground(shape(night ? 0xff203247 : 0xffe0e9f6, 16));
-            String[] names = {"车况", "空调", "车控", "影像"};
-            int[] pages = {0, 3, 2, 4};
+            String[] names = {"车况", "空调", "车控", "影像", "记录"};
+            int[] pages = {0, 3, 2, 4, 5};
             for (int i = 0; i < names.length; i++) {
                 final int target = pages[i];
                 TextView item = text(names[i], 14, section == target ? accent : muted, section == target);
@@ -262,6 +301,7 @@ public final class CloudVehicleActivity extends Activity {
         setContentView(root);
         if (loginOnly || !client.isLoggedIn()) showLogin();
         else if (section == 0) showOverview();
+        else if (section == 5) showOperations();
         else if (section == 4) showCamera();
         else if (section == 3) showAirPage();
         else showControls();
@@ -279,6 +319,7 @@ public final class CloudVehicleActivity extends Activity {
                 .setItems(new String[]{"切换车辆", "刷新当前页面", "退出登录"}, (d, index) -> {
                     if (index == 0) chooseVehicle();
                     else if (index == 2) confirmLogout();
+                    else if (section == 5) loadOperations();
                     else if (section == 4) loadCameraPhotos();
                     else if (section == 3) loadAirStatus();
                     else loadOverview();
@@ -425,6 +466,7 @@ public final class CloudVehicleActivity extends Activity {
             if (overview && values.length() > 0) {
                 if (section == 0) loadOverview(false);
                 else if (section == 3) loadAirStatus(false);
+                else if (section == 5) loadOperations();
                 else if (section == 4) loadCameraPhotos();
             }
         });
@@ -449,6 +491,7 @@ public final class CloudVehicleActivity extends Activity {
                 message = "";
                 render();
                 if (section == 0) loadOverview(false);
+                else if (section == 5) loadOperations();
                 else if (section == 4) loadCameraPhotos();
                 else if (section == 3) loadAirStatus(false);
             });
@@ -457,6 +500,7 @@ public final class CloudVehicleActivity extends Activity {
 
     private void clearVehicleData() {
         vehicleStatus = vehicleLocation = null;
+        operations = null; operationScope = "";
         statusError = locationError = taskId = commandMessage = "";
         closeCancelled = true;
         closeSummary = closeTaskId = closeScope = "";
@@ -487,6 +531,7 @@ public final class CloudVehicleActivity extends Activity {
         message = "";
         render();
         if (section == 0 && !overviewLoaded && hasVehicle()) loadOverview(false);
+        else if (section == 5 && hasVehicle()) loadOperations();
         else if (section == 4 && !cameraLoaded && hasVehicle()) loadCameraPhotos();
         else if (section == 3 && vehicleStatus == null && hasVehicle()) loadAirStatus(false);
     }
@@ -499,7 +544,8 @@ public final class CloudVehicleActivity extends Activity {
     }
 
     private boolean autoVehicleWakeEnabled() {
-        return getSharedPreferences("display", MODE_PRIVATE).getBoolean("autoVehicleWake", false);
+        return getSharedPreferences("display", MODE_PRIVATE).getBoolean("autoVehicleWake", false)
+                && !VehicleWatch.low(this,airPreferenceScope(client.sessionInfo()),client.cachedStatus());
     }
 
     /** Automatic page navigation is a cache read when the user has not opted in. */
@@ -722,6 +768,7 @@ public final class CloudVehicleActivity extends Activity {
         pin.setFilters(new InputFilter[]{new InputFilter.LengthFilter(12)}); add(form, pin, 12);
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("确认一键收车")
                 .setView(form).setNegativeButton("取消", null).setPositiveButton("确认收车", null).create();
+        ControlPin.attach(this,form,pin,dialog,"一键收车");
         dialog.setOnShowListener(v -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
             char[] value = pin.getText().toString().trim().toCharArray();
             boolean valid = value.length >= 4 && value.length <= 12;
@@ -746,7 +793,7 @@ public final class CloudVehicleActivity extends Activity {
                         @Override public String send(String command, char[] secret) throws IOException {
                             requireCurrent();
                             JSONObject accepted = client.executeCommand(command, new String(secret));
-                            return first(accepted.optJSONObject("data"), "taskId");
+                            return VehicleOperations.task(accepted);
                         }
                         @Override public String receipt(String task) throws IOException {
                             requireCurrent();
@@ -910,6 +957,7 @@ public final class CloudVehicleActivity extends Activity {
         pin.setFilters(new InputFilter[]{new InputFilter.LengthFilter(12)}); add(form, pin, 12);
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("确认 360 拍照")
                 .setView(form).setNegativeButton("取消", null).setPositiveButton("确认拍照", null).create();
+        ControlPin.attach(this,form,pin,dialog,"360 拍照");
         dialog.setOnShowListener(v -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
             String value = pin.getText().toString().trim();
             if (!value.matches("[0-9]{4,12}")) { pin.setError("请输入车辆控制 PIN"); return; }
@@ -920,7 +968,7 @@ public final class CloudVehicleActivity extends Activity {
                         || !account.equals(first(current, "phone"))) throw new IOException("账号或车辆已变化，请重新确认拍照。");
                 return client.capture360(value);
             }, result -> {
-                cameraTaskId = first(result.optJSONObject("data"), "taskId");
+                cameraTaskId = VehicleOperations.task(result);
                 cameraMessage = cameraTaskId.isEmpty() ? "拍照请求已受理，服务未返回任务编号，请按照片时间手动核对结果。"
                         : "拍照请求已受理，等待车辆回执和照片上传。";
                 message = ""; render();
@@ -1003,6 +1051,13 @@ public final class CloudVehicleActivity extends Activity {
             add(empty, action("选择车辆", this::chooseVehicle, true), 12);
             add(body, empty, 7); return;
         }
+        if (!commandMessage.isEmpty() || !taskId.isEmpty()) {
+            LinearLayout receipt = card();
+            title(receipt, "操作回执", R.drawable.ui_history);
+            if (!commandMessage.isEmpty()) add(receipt, text(commandMessage, 14, ink, false), 9);
+            if (!taskId.isEmpty()) add(receipt, action("查询执行回执", this::readReceipt, true), 10);
+            add(body, receipt, 10);
+        }
         showCloseCard();
         add(body, text("选择操作后确认车辆与 PIN，执行结果以车辆回执为准。", 12, muted, false), 10);
         controlGroup("车门", R.drawable.ui_lock, new int[]{0, 1});
@@ -1014,13 +1069,7 @@ public final class CloudVehicleActivity extends Activity {
         title(air, "空调", R.drawable.ui_air);
         add(air, action("空调开关与设定温度", () -> switchSection(3), false), 10);
         add(body, air, 10);
-        if (!commandMessage.isEmpty() || !taskId.isEmpty()) {
-            LinearLayout receipt = card();
-            title(receipt, "操作回执", R.drawable.ui_history);
-            if (!commandMessage.isEmpty()) add(receipt, text(commandMessage, 14, ink, false), 9);
-            if (!taskId.isEmpty()) add(receipt, action("查询执行回执", this::readReceipt, true), 10);
-            add(body, receipt, 10);
-        }
+
     }
 
     private void controlGroup(String heading, int resource, int[] commands) {
@@ -1038,7 +1087,7 @@ public final class CloudVehicleActivity extends Activity {
         add(panel, tiles, 12); add(body, panel, 10);
     }
 
-    private int commandIcon(int command) {
+    static int commandIcon(int command) {
         if (command == 0) return R.drawable.ui_car_lock;
         if (command == 1) return R.drawable.ui_car_unlock;
         if (command == 2) return R.drawable.ui_window_closed;
@@ -1288,6 +1337,7 @@ public final class CloudVehicleActivity extends Activity {
         add(form, pin, 12);
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("确认发送车控指令")
                 .setView(form).setNegativeButton("取消", null).setPositiveButton("确认发送", null).create();
+        ControlPin.attach(this,form,pin,dialog,COMMAND_NAMES[index]);
         dialog.setOnShowListener(unused -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             String value = pin.getText().toString().trim();
             if (!value.matches("[0-9]{4,12}")) { pin.setError("请输入车辆控制 PIN"); return; }
@@ -1299,8 +1349,10 @@ public final class CloudVehicleActivity extends Activity {
                         || !expectedAccount.equals(first(current, "phone"))) throw new IOException("账号或车辆已变化，请重新确认操作。");
                 return client.executeCommand(COMMANDS[index], value);
             }, result -> {
-                taskId = first(result.optJSONObject("data"), "taskId");
+                taskId = VehicleOperations.task(result);
                 commandMessage = "指令请求已受理，尚未确认车辆执行完成。";
+                receiptChecks = 0;
+                scheduleReceipt();
                 if (taskId.isEmpty()) commandMessage += "\n服务未返回任务编号，无法查询执行回执。";
                 message = "";
                 render();
@@ -1309,6 +1361,16 @@ public final class CloudVehicleActivity extends Activity {
         dialog.setOnDismissListener(unused -> pin.setText(""));
         dialog.show();
         if (dialog.getWindow() != null) dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+    }
+
+    private void scheduleReceipt() {
+        if (receiptChecks >= 6 || taskId.isEmpty()) return;
+        String task = taskId;
+        int attempt = ++receiptChecks;
+        main.postDelayed(() -> {
+            if (foreground && !busy && !destroyed && section == 2 && task.equals(taskId) && attempt == receiptChecks)
+                readReceipt();
+        }, attempt < 3 ? 1800 : 3500);
     }
 
     private void readReceipt() {
@@ -1333,7 +1395,11 @@ public final class CloudVehicleActivity extends Activity {
             String detail = first(data, "handleStatusDesc");
             if ("Completed".equals(status)) { commandMessage = "车辆回执：执行完成。"; taskId = ""; }
             else if ("Failed".equals(status)) { commandMessage = "车辆回执：执行失败。"; taskId = ""; }
-            else commandMessage = "尚未取得最终执行回执，可稍后再次查询。";
+            else if ("VerifiedClosed".equals(status)) { commandMessage = "车辆已确认关闭。"; taskId = ""; }
+            else {
+                commandMessage = receiptChecks < 6 ? "正在等待车辆回执…" : "尚未取得最终执行回执，可稍后再次查询。";
+                scheduleReceipt();
+            }
             if (!detail.isEmpty()) commandMessage += "\n" + detail;
             message = "";
             render();

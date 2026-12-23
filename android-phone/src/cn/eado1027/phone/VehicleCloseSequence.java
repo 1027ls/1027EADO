@@ -55,7 +55,14 @@ final class VehicleCloseSequence {
             for (int step = 0; step < COMMANDS.length; step++) {
                 port.requireCurrent();
                 publish(step, step, "sending", "", "", listener);
-                String task = port.send(COMMANDS[step], pin);
+                String task;
+                try { task = port.send(COMMANDS[step], pin); }
+                catch (AlreadyClosed closed) {
+                    if (step >= 2) throw closed;
+                    port.requireCurrent();
+                    publish(step + 1, step, "completed", "", "", listener);
+                    continue;
+                }
                 if (task == null || task.trim().isEmpty()) {
                     publish(step, step, "unconfirmed", "", "服务未返回本次任务编号。", listener);
                     return snapshot;
@@ -69,7 +76,7 @@ final class VehicleCloseSequence {
                     port.requireCurrent();
                     String state = port.receipt(task);
                     port.requireCurrent();
-                    if ("Completed".equals(state)) {
+                    if ("Completed".equals(state) || step < 2 && "VerifiedClosed".equals(state)) {
                         publish(step + 1, step, "completed", "", "", listener); break;
                     }
                     if ("Failed".equals(state)) {
@@ -89,6 +96,9 @@ final class VehicleCloseSequence {
             publish(snapshot.completed, snapshot.step, state, snapshot.taskId, reason, listener);
             throw failure;
         }
+    }
+    static final class AlreadyClosed extends IOException {
+        AlreadyClosed(String cmd) { super("CloseWindow".equals(cmd) ? "车窗已关闭" : "天窗已关闭"); }
     }
     static IOException cancelled() { return new InterruptedIOException("已取消剩余收车操作，请核对车辆状态。"); }
 }

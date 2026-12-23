@@ -65,7 +65,7 @@ with ZipFile(apk) as archive:
             classes.extend(found); source_names.update(sources)
     required = ['MainActivity', 'DashcamActivity', 'DrivingActivity', 'CarQrScannerActivity',
                 'MaintenanceActivity', 'CloudVehicleActivity', 'PhoneTrackService',
-                'MaintenanceActivity$ReminderReceiver']
+                'MaintenanceActivity$ReminderReceiver', 'OwnerToolsActivity', 'OwnerToolsActivity$Reminder', 'VehicleWatch', 'CachedStatusActivity']
     assert all('Lcn/eado1027/phone/' + name + ';' in classes for name in required), 'manifest component missing from DEX'
     assert any(name.startswith('Lp/') for name in classes), 'internal classes were not obfuscated'
     for name in ['vehicle/LICENSE-three.txt', 'vehicle/LICENSE-meshoptimizer.txt',
