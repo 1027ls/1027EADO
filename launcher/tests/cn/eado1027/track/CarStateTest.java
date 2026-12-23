@@ -28,6 +28,7 @@ public final class CarStateTest {
         expect(null, state.setHeadlightFromVehicle(false, true));
         expect("headlight_off", state.apply(property("11400e10", "0", "0"), false));
         checkAcPower();
+        checkManualBlower();
         checkClimateReadout();
         checkTemperatureRestore();
         checkPanelTemperature();
@@ -93,7 +94,7 @@ public final class CarStateTest {
         expect(null, s.apply(autoOn.replace("Status=0", "Status=1")));
         expect(null, s.apply(autoOn.replace("0xf,", "0x4,")));
         expect(null, s.apply(autoOn.replace("Value=2", "Value=3")));
-        climate(s, false, "--°C", "--档");
+        climate(s, null, "--°C", "--档");
         expect("ac_on", s.apply(autoOn));
         expect(null, s.apply(autoEdge));
         expect(null, s.apply(compressorOff));
@@ -215,7 +216,7 @@ public final class CarStateTest {
         s.apply(temp);
         String fan = "I/VehPropStore#2.4.0801(441): R: prop: 0x15400514,Value new:0x3(3), old:0x3(3), aredId:0xf(15)";
         expect(null, s.apply(fan));
-        climate(s, null, "23.5°C", "3档");
+        climate(s, true, "23.5°C", "3档");
         expect(null, s.apply(property("15400505", "f", "2")));
         climate(s, true, "23.5°C", "3档");
         s.apply("I/HVAC: inside_temp=17.0");
@@ -228,7 +229,9 @@ public final class CarStateTest {
         climate(s, true, "24°C", "0档");
         s.apply(property("15400514", "f", "12"));
         climate(s, true, "24°C", "12档");
-        expect("ac_off",s.apply(acChange(1, 2)));
+        expect(null,s.apply(acChange(1, 2)));
+        climate(s, true, "24°C", "12档");
+        expect("ac_off",s.apply(property("15400510", "f", "3")));
         if (!"空调关闭".equals(s.snapshot().climate.description)) throw new AssertionError("off display");
         expect("ac_on",s.apply(acChange(2, 1)));
         climate(s, true, "24°C", "--档");
@@ -243,6 +246,68 @@ public final class CarStateTest {
         CarState.Climate reading = s.snapshot().climate;
         if (reading.enabled != enabled || !temp.equals(reading.temperatureText) || !fan.equals(reading.fanText))
             throw new AssertionError("unexpected climate " + reading.description);
+    }
+
+    private static void checkManualBlower() {
+        String acOff = property("15400505","f","1");
+        String acOn = property("15400505","f","2");
+        String fan = property("15400514","f","4");
+        String temp = property("15600503","1","25.5");
+        String shutdown = property("15400510","f","3");
+        String heartbeat = "I/VehPropStore#2.4.0801(441): R: prop: 0x15400514,Value new:0x4(4), old:0x4(4), aredId:0xf(15)";
+        for (boolean compressorFirst : new boolean[]{true,false}) {
+            CarState s = new CarState();
+            if (compressorFirst) expect(null,s.apply(acOff));
+            expect(null,s.apply(heartbeat));
+            expect(null,s.apply(acOff));
+            expect("ac_temp",s.apply(temp));
+            climate(s,true,"25.5°C","4档");
+            if (!s.climateReading().blowing()) throw new AssertionError("manual mode missing");
+            expect(null,s.apply(acOn));
+            if (s.climateReading().blowing()) throw new AssertionError("compressor active");
+            expect(null,s.apply(acChange(1,2)));
+            expect(null,s.apply(acOff));
+            expect("ac_fan",s.apply(property("15400514","f","3")));
+            climate(s,true,"25.5°C","3档");
+            expect("ac_off",s.apply(shutdown));
+            expect(null,s.apply(heartbeat));
+            climate(s,false,"25.5°C","--档");
+            expect("ac_on",s.apply(fan));
+            climate(s,true,"25.5°C","4档");
+            expect(null,s.apply(acOff));
+            expect("ac_off",s.apply(property("15400514","f","0")));
+            expect("ac_on",s.apply(fan));
+            climate(s,true,"25.5°C","4档");
+            s.apply("I/DefHal#2.4.0801: R: Current_PowerStatus:OFF");
+            climate(s,null,"--°C","--档");
+        }
+        String wind = "I/SystemUI(1396): mHvacWindLevel = > 4";
+        CarState s = new CarState();
+        CarState.SetPointHistory history = new CarState.SetPointHistory();
+        history.observePanelFan(wind,31000);
+        history.observePanelFan(wind.replace("SystemUI","Other"),10);
+        if (s.restoreFan(history,s.fanRevision())) throw new AssertionError("stale or unrelated fan");
+        history.observePanelFan(wind,400);
+        long revision=s.fanRevision();
+        s.apply(acOff);
+        if (!s.restoreFan(history,revision)) throw new AssertionError("fan not restored");
+        s.observePanel("I/SystemUI(1396): mDriverTemp = > 25.5");
+        if (!s.climateReading().blowing() || !"25.5°C".equals(s.climateReading().temperatureText))
+            throw new AssertionError("panel-only HVAC");
+        s.observePanel("I/SystemUI(1396): HvacController> onAirWindLevelChange mHvacWindLevel=2");
+        if (s.restoreFan(history,revision)) throw new AssertionError("overwrote live fan");
+        if (!"2档".equals(s.climateReading().fanText)) throw new AssertionError("panel level");
+        s.observePanel(wind.replace("> 4","> 15"));
+        if (!"2档".equals(s.climateReading().fanText)) throw new AssertionError("invalid level");
+        s.apply(shutdown);
+        s.observePanel(wind);
+        if (s.climateReading().enabled != Boolean.FALSE) throw new AssertionError("off lost");
+        s.observePanel("I/SystemUI(1396): HvacController> hvacEventCallback ID_HVAC_FAN_SPEED_ACK windLevel=3");
+        if (!s.climateReading().blowing() || !"3档".equals(s.climateReading().fanText))
+            throw new AssertionError("blower failed to resume without compressor");
+        s.resetSession();
+        if (s.restoreFan(history,revision)) throw new AssertionError("previous session");
+        System.out.println("Manual HVAC: blower, A/C, AUTO, power off, restart and panel fallback passed");
     }
 
     private static void checkAcPower() {
@@ -268,7 +333,8 @@ public final class CarStateTest {
         if (!Boolean.TRUE.equals(state.snapshot().acOn)) throw new AssertionError("initial HVAC sample missing");
         expect(null, state.apply(on));
         expect(null, state.apply("I/Car: 空调关闭"));
-        expect("ac_off", state.apply(off));
+        expect(null, state.apply(off));
+        climate(state, null, "--°C", "--档");
         expect(null, state.apply(turnOff));
         expect("ac_on", state.apply(turnOn));
         expect(null, state.apply(on));
@@ -283,7 +349,8 @@ public final class CarStateTest {
         expect(null, state.apply(acChange(2, 2)));
         expect(null, state.apply(on));
         state.resetSession();
-        expect("ac_off", state.apply(turnOff));
+        expect(null, state.apply(turnOff));
+        climate(state, null, "--°C", "--档");
         expect(null, state.apply(turnOff));
         state.resetSession();
         expect(null, state.apply(on));

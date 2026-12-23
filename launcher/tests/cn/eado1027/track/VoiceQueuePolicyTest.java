@@ -16,7 +16,10 @@ public final class VoiceQueuePolicyTest {
         CarState.Snapshot second = car.apply(property("15400514", "5")).after;
         check(matches(get("ac_fan"), second, second, 25), "current value dropped");
         check(!matches(get("ac_fan"), first, second, 335), "stale value repeated");
-        CarState.Snapshot off = car.apply(property("15400505", "1")).after;
+        CarState.Snapshot fanOnly = car.apply(property("15400505", "1")).after;
+        check(matches(get("ac_fan"), second, fanOnly, 101), "compressor stop cancelled valid fan");
+        check(!matches(get("ac_off"), fanOnly, fanOnly, 20), "compressor stop mistaken for HVAC off");
+        CarState.Snapshot off = car.apply(property("15400510", "3")).after;
         check(matches(get("ac_off"), off, off, 20), "off state missed");
         check(!matches(get("ac_fan"), second, off, 101), "stale fan after off");
         check(replaces(get("ac_off"), get("ac_fan")), "queued fan survives off");

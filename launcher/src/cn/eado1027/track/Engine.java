@@ -272,14 +272,17 @@ public final class Engine {
 
     private void restoreTemperature() {
         if (!DesktopStartupController.vehicleProfile() || Build.VERSION.SDK_INT < 24
-                || state.climateReading().setPoint != null) return;
+                || (state.climateReading().setPoint != null && state.climateReading().fan != null)) return;
         final int session = generation;
         final long revision = state.temperatureRevision();
+        final long fanRevision = state.fanRevision();
         new Thread(() -> {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
             CarState.SetPointHistory recent = CarLog.recentDriverTemperature();
             synchronized (state) {
-                if (listening && session == generation && state.restoreSetPoint(recent, revision))
+                if (!listening || session != generation) return;
+                state.restoreFan(recent, fanRevision);
+                if (state.restoreSetPoint(recent, revision))
                     Log.i("EadoClimate", "Driver set point restored");
             }
         }, "EADO-set-point").start();
@@ -309,7 +312,8 @@ public final class Engine {
                 if (!active && sensors.avmActive(now)) clearCameraOverlay(currentGeneration);
                 return;
             }
-            if (line.startsWith("I/SystemUI(") && line.contains("mDriverTemp")) {
+            if (line.startsWith("I/SystemUI(") && (line.contains("mDriverTemp")
+                    || line.contains("mHvacWindLevel") || line.contains("ID_HVAC_FAN_SPEED_ACK"))) {
                 if (source.age >= 0 && source.age <= 5000) state.observePanel(line);
                 return;
             }

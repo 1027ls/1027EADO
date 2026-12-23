@@ -92,17 +92,21 @@ public final class CarLog {
                 .format(new Date(System.currentTimeMillis() - CarState.SetPointHistory.WINDOW_MS));
         Process child = null;
         try {
-            // Lowercase -t exits at the end of the buffer. Only read the OEM
-            // HVAC tag, never write a log file or route lines to the live listener.
+            // Lowercase -t exits at the end of the buffer. Only read HVAC fields
+            // from the two OEM tags, without replaying events to the live listener.
             child = new ProcessBuilder("/system/bin/logcat", "-b", "main", "-t", since,
-                    "-v", "brief", "--regex=15600503|358614275|mDriverTemp", "-s",
+                    "-v", "time", "-v", "epoch", "-v", "uid",
+                    "--regex=15600503|358614275|mDriverTemp|mHvacWindLevel|ID_HVAC_FAN_SPEED_ACK", "-s",
                     "AirFlyPopWindow:D", "SystemUI:I")
                     .redirectErrorStream(true).start();
             try (BufferedReader input = new BufferedReader(new InputStreamReader(child.getInputStream()))) {
                 String line;
                 while ((line = input.readLine()) != null) {
-                    if (line.startsWith("D/AirFlyPopWindow(") || line.startsWith("I/SystemUI("))
-                        history.observe(line, android.os.SystemClock.elapsedRealtimeNanos());
+                    RearAssist.Report report = RearAssist.Report.parse(line, System.currentTimeMillis());
+                    if (report.brief.startsWith("D/AirFlyPopWindow(") || report.brief.startsWith("I/SystemUI(")) {
+                        history.observe(report.brief, android.os.SystemClock.elapsedRealtimeNanos());
+                        history.observePanelFan(report.brief, report.age);
+                    }
                 }
             }
             if (child.waitFor() == 0) return history;

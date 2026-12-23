@@ -87,7 +87,11 @@ public final class CarState {
     private Boolean lastAcSwitchEvent;
     private long lastAcOnAt = -1;
     private Integer lastFanEvent;
-    private Boolean acAuto;
+    private Boolean acAuto, compressor;
+    private boolean systemOff;
+    private long fanRevision;
+    private static final Pattern PANEL_FAN = Pattern.compile(
+            "^I/SystemUI[(] *[1-9][0-9]*[)]: +(?:mHvacWindLevel *= *> *|HvacController> +(?:onAirWindLevelChange mHvacWindLevel|hvacEventCallback ID_HVAC_FAN_SPEED_ACK windLevel) *= *)([0-9]{1,2}) *$");
     private String acMode;
     private long updatedAt;
     // Panel redraws are display snapshots, not temperature adjustment events.
@@ -98,14 +102,20 @@ public final class CarState {
     private volatile Climate visibleClimate = Climate.EMPTY;
 
     static final class Climate {
-        static final Climate EMPTY = new Climate(null, null, null, false);
+        static final Climate EMPTY = new Climate(null, null, null, false, null);
+        final Boolean compressor;
+        boolean blowing() {
+            return !automatic && Boolean.TRUE.equals(enabled) && fan != null && fan > 0
+                    && !Boolean.TRUE.equals(compressor);
+        }
         final boolean automatic;
         final Boolean enabled;
         final Float setPoint;
         final Integer fan;
         final String temperatureText, fanText, description;
 
-        private Climate(Boolean enabled, Float setPoint, Integer fan, boolean automatic) {
+        private Climate(Boolean enabled, Float setPoint, Integer fan, boolean automatic, Boolean compressor) {
+            this.compressor = compressor;
             this.automatic = automatic;
             this.enabled = enabled;
             this.setPoint = setPoint;
@@ -113,16 +123,16 @@ public final class CarState {
             temperatureText = setPoint == null ? "--°C" : Snapshot.format(setPoint) + "°C";
             fanText = fan == null ? "--档" : fan + "档";
             description = Boolean.FALSE.equals(enabled) ? "空调关闭"
-                    : (enabled == null ? "空调开关未知" : "空调开启") + "，设定温度"
+                    : (enabled == null ? "空调开关未知" : blowing() ? "送风" : "空调开启") + "，设定温度"
                     + (setPoint == null ? "未知" : temperatureText) + "，风量" + (fan == null ? "未知" : fanText);
         }
 
         Climate with(Boolean on, Float degrees, Integer level) {
             if (same(enabled, on) && same(setPoint, degrees) && same(fan, level)) return this;
-            return new Climate(on, degrees, level, automatic);
+            return new Climate(on, degrees, level, automatic, compressor);
         }
-        Climate withAuto(boolean value) {
-            return automatic == value ? this : new Climate(enabled, setPoint, fan, value);
+        Climate withModes(boolean auto, Boolean ac) {
+            return automatic == auto && same(compressor, ac) ? this : new Climate(enabled, setPoint, fan, auto, ac);
         }
     }
 
@@ -231,6 +241,17 @@ public final class CarState {
 
     synchronized void observePanel(String line) {
         if (power == Power.OFF) return;
+        Matcher wind = PANEL_FAN.matcher(line);
+        if (wind.matches()) {
+            int level = intValue(wind.group(1), -1);
+            boolean acknowledged = line.contains("ID_HVAC_FAN_SPEED_ACK");
+            if (level >= 0 && level <= 12 && (!systemOff || level == 0 || acknowledged)) {
+                // A panel redraw is a silent baseline, not a fan adjustment.
+                applyFan(level);
+                publishClimate();
+            }
+            return;
+        }
         Matcher m = DRIVER_TEMP.matcher(line);
         if (!m.matches()) return;
         Float next = setPoint(floatValue(m.group(1), Float.NaN), true);
@@ -272,12 +293,12 @@ public final class CarState {
         if (powerReport && power == Power.OFF) resetClimate();
         boolean stockGearReport = parseGear(line);
         Climate beforeClimate = climate;
-        boolean acSwitched = parseAc(line, stamp);
+        long storeChange = parseStoreSample(line);
+        boolean acSwitched = parseAc(line, stamp, before.acOn, storeChange);
         boolean hazardReport = parseHazard(line);
         parseLights(line, allowLogHeadlight);
-        long storeChange = parseStoreSample(line);
-        if (climate != beforeClimate || before.acAuto != acAuto) {
-            climate = climate.withAuto(Boolean.TRUE.equals(acAuto));
+        if (climate != beforeClimate || before.acAuto != acAuto || !same(climate.compressor, compressor)) {
+            climate = climate.withModes(Boolean.TRUE.equals(acAuto), compressor);
             publishClimate();
         }
         if (closureEvent != null || !sameSnapshot(before, makeSnapshot())) {
@@ -402,6 +423,15 @@ public final class CarState {
         private Float degrees;
 
         private boolean panel;
+        private Integer fan;
+
+        void observePanelFan(String line, long ageMs) {
+            if (ageMs < 0 || ageMs > 30000) return;
+            Matcher m = PANEL_FAN.matcher(line);
+            if (!m.matches()) return;
+            int value = intValue(m.group(1), -1);
+            fan = value >= 0 && value <= 12 ? value : null;
+        }
 
         void observe(String line, long nowNs) {
             Matcher display = DRIVER_TEMP.matcher(line);
@@ -426,6 +456,16 @@ public final class CarState {
         return valid && v >= 5 && v <= 45 ? Float.valueOf(v) : null;
     }
 
+    synchronized long fanRevision() { return fanRevision; }
+
+    synchronized boolean restoreFan(SetPointHistory history, long revision) {
+        if (power == Power.OFF || systemOff || fanRevision != revision || climate.fan != null
+                || history.fan == null) return false;
+        applyFan(history.fan);
+        publishClimate();
+        return true;
+    }
+
     private long temperatureRevision;
     synchronized long temperatureRevision() { return temperatureRevision; }
 
@@ -441,6 +481,9 @@ public final class CarState {
 
     private void resetClimate() {
         temperatureRevision++;
+        fanRevision++;
+        compressor = null;
+        systemOff = false;
         lastAcSwitchEvent = null;
         lastAcOnAt = -1;
         lastFanEvent = null;
@@ -451,8 +494,8 @@ public final class CarState {
         java.util.Arrays.fill(climateTime, 0L);
     }
 
-    private boolean parseAc(String line, long stamp) {
-        Boolean before = climate.enabled;
+    private boolean parseAc(String line, long stamp, Boolean before, long storeChange) {
+        Boolean wasCompressor = compressor;
         Boolean wasAuto = acAuto;
         boolean edge = false, autoEdge = false;
         if (line.contains("154005") && line.contains("VehPropStore#")) {
@@ -464,7 +507,8 @@ public final class CarState {
                 if (id == HVAC_POWER || (old <= 2 && next <= 2)) {
                     applySwitch(id, next);
                     autoEdge = id == HVAC_AUTO && old == 1 && next == 2;
-                    edge = autoEdge || (old != next && ((id == HVAC_AC && !Boolean.TRUE.equals(acAuto))
+                    edge = autoEdge || (old != next && ((id == HVAC_AC && next == 2
+                            && !Boolean.TRUE.equals(acAuto) && !positiveFan())
                             || (id == HVAC_POWER && next == 3)));
                 }
             }
@@ -494,13 +538,15 @@ public final class CarState {
                     climate = climate.with(climate.enabled, degrees, climate.fan);
                 } else if (id == HVAC_FAN) {
                     Integer level = valid && v >= 0 && v <= 12 && v == Math.round(v) ? Integer.valueOf((int)v) : null;
-                    climate = climate.with(climate.enabled, climate.setPoint, level);
+                    applyFan(level);
                 } else if (id == HVAC_FAN_DIR) {
                     acMode = valid ? fanDirection(Math.round(v)) : null;
                 } else if (valid && (v == 1 || v == 2 || (id == HVAC_POWER && v == 3))) {
                     applySwitch(id, (int)v);
-                } else if (id == HVAC_AC && !Boolean.TRUE.equals(acAuto)) {
-                    climate = climate.with(null, climate.setPoint, climate.fan);
+                } else if (id == HVAC_AC) {
+                    compressor = null;
+                    if (!systemOff && !Boolean.TRUE.equals(acAuto) && !positiveFan())
+                        climate = climate.with(null, climate.setPoint, climate.fan);
                 } else if (id == HVAC_AUTO) {
                     acAuto = null;
                 }
@@ -510,12 +556,16 @@ public final class CarState {
         // The first level is a baseline. A native old/new edge also identifies
         // the first real action when no baseline reached the launcher.
         Boolean after = climate.enabled;
-        boolean autoStarted = Boolean.FALSE.equals(wasAuto) && Boolean.TRUE.equals(acAuto);
+        boolean autoStarted = Boolean.TRUE.equals(acAuto) && (Boolean.FALSE.equals(wasAuto)
+                || (wasAuto == null && Boolean.FALSE.equals(wasCompressor)));
         if (after == null) {
             lastAcSwitchEvent = null;
             return false;
         }
-        if (!edge && !autoStarted && (before == null || before.equals(after))) return false;
+        if (storeChange == -HVAC_FAN) return false;
+        boolean acStarted = Boolean.FALSE.equals(wasCompressor) && Boolean.TRUE.equals(compressor)
+                && !Boolean.TRUE.equals(acAuto) && !positiveFan();
+        if (!edge && !autoStarted && !acStarted && (before == null || before.equals(after))) return false;
         // A deliberate switch from manual to AUTO can leave the unit on.
         // Pair its compressor echo without treating every AUTO level as a tap.
         boolean enteredAuto = autoStarted || (autoEdge && !Boolean.TRUE.equals(wasAuto));
@@ -526,22 +576,55 @@ public final class CarState {
         return true;
     }
 
+    private boolean positiveFan() {
+        return climate.fan != null && climate.fan > 0;
+    }
+
+    private void applyFan(Integer level) {
+        fanRevision++;
+        Boolean on = climate.enabled;
+        if (level != null && level > 0) {
+            systemOff = false;
+            on = true;
+        } else if (!systemOff && !Boolean.TRUE.equals(acAuto) && !Boolean.TRUE.equals(compressor)) {
+            on = level == null ? null : Boolean.FALSE;
+        }
+        if (!same(on, climate.enabled)) lastAcSwitchEvent = null;
+        if (Boolean.FALSE.equals(on)) lastFanEvent = null;
+        climate = climate.with(on, climate.setPoint, level);
+    }
+
     private void applySwitch(long id, int value) {
-        if (id == HVAC_AUTO) {
-            acAuto = value == 2;
-            // Leaving AUTO alone does not mean that the blower has stopped.
-            if (!acAuto) return;
-        } else if (id == HVAC_POWER) {
-            // Only the explicit OFF code is known. Do not infer ON from 1/2.
-            if (value != 3) return;
+        if (id == HVAC_POWER) {
+            // Only 3 is a confirmed system shutdown on this head unit.
+            if (value != 3) {
+                // Release the shutdown latch, but wait for actual blower or AUTO feedback.
+                systemOff = false;
+                return;
+            }
+            fanRevision++;
+            systemOff = true;
+            compressor = null;
             acAuto = false;
-        } else if (Boolean.TRUE.equals(acAuto) && value == 1) {
-            // The compressor can cycle off while automatic heating is active.
+            lastFanEvent = null;
+            climate = climate.with(false, climate.setPoint, null);
             return;
         }
-        boolean on = value == 2;
-        if (!on) lastFanEvent = null;
-        climate = climate.with(on, climate.setPoint, on ? climate.fan : null);
+        if (id == HVAC_AUTO) {
+            acAuto = value == 2;
+            if (!acAuto) return;
+        } else {
+            // A/C is compressor demand. It can be off while the blower runs.
+            compressor = value == 2;
+            if (!compressor) {
+                if (systemOff || Boolean.TRUE.equals(acAuto) || positiveFan()) return;
+                // With no blower sample there is no evidence of a full shutdown.
+                climate = climate.with(climate.fan == null ? null : Boolean.FALSE, climate.setPoint, climate.fan);
+                return;
+            }
+        }
+        systemOff = false;
+        climate = climate.with(true, climate.setPoint, climate.fan);
     }
 
     private long parseStoreSample(String line) {
@@ -556,7 +639,8 @@ public final class CarState {
         if (prop == HVAC_FAN) {
             // Only a change supplies an adjustment. A heartbeat must not announce startup.
             if (area == 15 && value >= 0 && value <= 12 && old >= 0 && old <= 12) {
-                climate = climate.with(climate.enabled, climate.setPoint, value);
+                if (systemOff && value == old && value > 0) return 0;
+                applyFan(value);
                 return value == old ? -HVAC_FAN : HVAC_FAN;
             }
             return 0;
