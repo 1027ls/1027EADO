@@ -59,6 +59,8 @@ public final class LauncherActivity extends Activity {
     private AmapHomeWidget amapHomeWidget;
     private AmapFloatingMap floatingMap;
     private boolean floatingMapRequired;
+    private TextView mapAction;
+    private static final int MAP_AUTH = 3104;
     private View floatingMapBounds;
     private FrameLayout contentRoot;
     private AlertDialog sheetOverMap;
@@ -432,6 +434,13 @@ public final class LauncherActivity extends Activity {
             // Leave this card clear until Amap draws its own window at the settled bounds.
             // A full-width widget under it would reveal a differently scaled map on every swipe.
             floatingMapRequired = true;
+            if (R24MapSession.PACKAGE.equals(LauncherPreferences.mapPackage(this))) {
+                mapAction = text("", 16, CYAN);
+                mapAction.setGravity(Gravity.CENTER);
+                mapAction.setPadding(dp(14), dp(14), dp(14), dp(14));
+                mapAction.setVisibility(View.GONE);
+                map.addView(mapAction, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+            }
         } else if (amapOverlay || AmapHomeWidget.usesWidgetMode(this)) {
             addAmapWidget(map);
         } else {
@@ -538,7 +547,7 @@ public final class LauncherActivity extends Activity {
         eventFlash = new CarEventFlashView(this);
         root.addView(eventFlash, new FrameLayout.LayoutParams(-1, -1));
         if (floatingMapRequired) {
-            floatingMap = new AmapFloatingMap(this, floatingMapBounds, this::onNavigationReady);
+            floatingMap = new AmapFloatingMap(this, floatingMapBounds, this::onNavigationReady, this::mapStatus);
             root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> onFloatingMapBoundsChanged());
             if (mapPanel != null) mapPanel.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> onFloatingMapBoundsChanged());
             syncFloatingMapBounds();
@@ -559,15 +568,53 @@ public final class LauncherActivity extends Activity {
         }
     }
 
+    private void mapStatus(String code) {
+        if (mapAction == null) return;
+        if ("visible".equals(code) || "connecting".equals(code)) {
+            mapAction.setVisibility(View.GONE);
+            return;
+        }
+        String label;
+        switch (code) {
+            case "HOST_AUTHORIZATION_REQUIRED":
+            case "UNAUTHORIZED_HOST": label = "允许桌面连接高德"; break;
+            case "PERMISSION_REQUIRED": label = "开启高德悬浮窗权限"; break;
+            case "USER_SETUP_REQUIRED": label = "前往高德开启桌面悬浮"; break;
+            case "MAP_OPEN_REQUIRED": label = "打开高德地图"; break;
+            default: label = "重新连接高德地图";
+        }
+        mapAction.setText(label);
+        mapAction.setVisibility(View.VISIBLE);
+        mapAction.setOnClickListener(v -> {
+            try {
+                switch (code) {
+                    case "HOST_AUTHORIZATION_REQUIRED":
+                    case "UNAUTHORIZED_HOST":
+                        startActivityForResult(new Intent().setClassName(R24MapSession.PACKAGE, R24MapSession.AUTH), MAP_AUTH);
+                        break;
+                    case "PERMISSION_REQUIRED":
+                        startActivityForResult(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:" + R24MapSession.PACKAGE)), MAP_AUTH);
+                        break;
+                    case "USER_SETUP_REQUIRED":
+                    case "MAP_OPEN_REQUIRED": openApp(R24MapSession.PACKAGE); break;
+                    default: floatingMap.retry();
+                }
+            } catch (RuntimeException unavailable) { toast("无法打开高德授权页面"); }
+        });
+    }
+
     private boolean floatingMapEnabled() {
+        if (R24MapSession.PACKAGE.equals(LauncherPreferences.mapPackage(this))) return true;
         // A previously bound widget is retained for fallback, not a choice of renderer.
         // Start on Amap's own panel after upgrade; remember subsequent explicit switches.
         return LauncherPreferences.prefs(this).getBoolean(NATIVE_MAP_PANEL, true);
     }
 
     private boolean supportsMountedAmapOverlay() {
-        return AmapHomeWidget.AMAP_PACKAGE.equals(LauncherPreferences.mapPackage(this))
-                && AmapFloatingMap.isSupported(this);
+        String pkg = LauncherPreferences.mapPackage(this);
+        return R24MapSession.supported(this, pkg)
+                || (AmapHomeWidget.AMAP_PACKAGE.equals(pkg) && AmapFloatingMap.isSupported(this));
     }
 
     private void updateFloatingMap() {
@@ -619,7 +666,7 @@ public final class LauncherActivity extends Activity {
     }
 
     private boolean canKeepFloatingMap() {
-        return resumed && AmapHomeWidget.AMAP_PACKAGE.equals(configuredMap)
+        return resumed && (floatingMap.usesR24() ? R24MapSession.PACKAGE : AmapHomeWidget.AMAP_PACKAGE).equals(configuredMap)
                 && floatingMapEnabled() && !startup.isRunning();
     }
 
@@ -776,7 +823,8 @@ public final class LauncherActivity extends Activity {
                     boolean supportsOverlay = supportsMountedAmapOverlay();
                     boolean useOverlay = supportsOverlay && floatingMapEnabled();
                     boolean useWidget = !useOverlay && (supportsOverlay || AmapHomeWidget.usesWidgetMode(this));
-                    if (useOverlay != (floatingMap != null) || useWidget != (amapHomeWidget != null)) {
+                    if (useOverlay != (floatingMap != null) || useWidget != (amapHomeWidget != null)
+                            || (useOverlay && floatingMap.usesR24() != R24MapSession.PACKAGE.equals(app.packageName))) {
                         if (navigation != null) navigation.release();
                         recreate();
                     }
@@ -947,10 +995,11 @@ public final class LauncherActivity extends Activity {
             case NAVIGATION:
                 addSetting(box, "选择地图 · " + LauncherPreferences.appName(this, configuredMap, "高德地图"), () -> chooseApp(true, false));
                 addSetting(box, "重新打开导航", () -> {
-                    if (floatingMap != null) floatingMap.refresh();
+                    if (floatingMap != null) floatingMap.retry();
                     if (amapHomeWidget != null) amapHomeWidget.refresh();
                     else if (navigation != null) navigation.refresh();
                 });
+                if (floatingMap != null && floatingMap.usesR24()) break;
                 if (supportsMountedAmapOverlay()) {
                     boolean enabled = floatingMapEnabled();
                     addSetting(box, enabled ? "使用青瓷地图 · 高德小组件" : "使用高德原生地图", () -> {
@@ -1162,6 +1211,7 @@ public final class LauncherActivity extends Activity {
     }
     private void applyTheme(boolean value) {
         night = value; updatePalette();
+        if (floatingMap != null) floatingMap.setNight(night);
         getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(BG));
         if (Build.VERSION.SDK_INT >= 21) {
             getWindow().setNavigationBarColor(BG);
@@ -1191,6 +1241,7 @@ public final class LauncherActivity extends Activity {
         main.postDelayed(retryNavigationTheme, 700);
     }
     private void syncNavigationTheme(boolean retry) {
+        if (floatingMap != null && floatingMap.usesR24()) return;
         if (!navigationThemeReady || !configuredMap.startsWith("com.autonavi.")) return;
         if (!retry && lastMapNight != null && lastMapNight == night) return;
         Intent intent = new Intent("AUTONAVI_STANDARD_BROADCAST_RECV").setPackage(configuredMap)
@@ -1253,6 +1304,7 @@ public final class LauncherActivity extends Activity {
     }
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == MAP_AUTH) { deferMapRestore(); return; }
         if (amapHomeWidget != null && amapHomeWidget.onActivityResult(request, result, data)) return;
         if (request == JADE_WALLPAPER) {
             if (result == RESULT_OK && data != null && data.getData() != null && clockPanel != null)

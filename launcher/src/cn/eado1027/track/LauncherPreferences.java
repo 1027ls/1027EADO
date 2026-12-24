@@ -19,7 +19,12 @@ public final class LauncherPreferences {
     public static SharedPreferences prefs(Context c) { return c.getSharedPreferences("desktop-v1", Context.MODE_PRIVATE); }
     public static String mapPackage(Context c) {
         String saved = prefs(c).getString(MAP, "");
-        if (!saved.isEmpty()) return saved;
+        if (!saved.isEmpty()) {
+            // Keep the owner's choice on disk if the 9.5 package is absent on this profile.
+            if (AmapFloatingMap.PACKAGE.equals(saved) && !launchable(c, saved)
+                    && R24MapSession.supported(c, R24MapSession.PACKAGE)) return R24MapSession.PACKAGE;
+            return saved;
+        }
         for (String p : new String[]{"com.autonavi.amapautolite", "com.autonavi.amapauto", "com.autonavi.minimap"}) {
             if (launchable(c, p)) return p;
         }

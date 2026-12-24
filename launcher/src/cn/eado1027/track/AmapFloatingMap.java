@@ -38,6 +38,13 @@ public final class AmapFloatingMap {
     private final int[] origin = new int[2];
     private final Point screen = new Point();
     private final boolean supported;
+    private final R24MapSession r24;
+    boolean usesR24() { return r24 != null; }
+    void setNight(boolean night) { if (r24 != null) r24.theme(night); }
+    void retry() {
+        close();
+        refresh();
+    }
     private boolean released, wanted, showRequested, retryUsed;
 
     private final Runnable geometry = new Runnable() {
@@ -58,12 +65,14 @@ public final class AmapFloatingMap {
         @Override public void onViewDetachedFromWindow(View v) { close(); }
     };
 
-    public AmapFloatingMap(Context context, View mapContainer, Runnable onShowRequested) {
+    public AmapFloatingMap(Context context, View mapContainer, Runnable onShowRequested, R24MapSession.Status status) {
         if (context == null || mapContainer == null) throw new IllegalArgumentException("context/container");
         this.context = context.getApplicationContext();
         this.container = mapContainer;
         this.onShowRequested = onShowRequested;
-        this.supported = isSupported(context);
+        r24 = R24MapSession.supported(context, LauncherPreferences.mapPackage(context))
+                ? new R24MapSession(context, onShowRequested, status) : null;
+        this.supported = r24 != null || isSupported(context);
         mapContainer.addOnLayoutChangeListener(layoutListener);
         mapContainer.addOnAttachStateChangeListener(attachListener);
         Log.i(TAG, "protocol supported=" + supported);
@@ -145,6 +154,12 @@ public final class AmapFloatingMap {
 
     private void sendCurrentBounds() {
         if (!currentBounds(visible) || (showRequested && lastSent.equals(visible))) return;
+        if (r24 != null) {
+            lastSent.set(visible);
+            showRequested = true;
+            r24.show(visible);
+            return;
+        }
         boolean mounting = !showRequested;
         if (!send(SHOW, visible)) return;
         lastSent.set(visible);
@@ -174,7 +189,8 @@ public final class AmapFloatingMap {
         main.removeCallbacks(geometry);
         main.removeCallbacks(firstRetry);
         if (showRequested) {
-            send(CLOSE, null);
+            if (r24 != null) r24.close();
+            else send(CLOSE, null);
             showRequested = false;
             lastSent.setEmpty();
             Log.i(TAG, "close");
