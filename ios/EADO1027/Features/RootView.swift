@@ -246,6 +246,8 @@ private enum VehicleBackdropChoice: String, CaseIterable, Identifiable {
 }
 
 struct RootView: View {
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var showingMessage = false
     @EnvironmentObject private var session: AppSession
     @Binding var selectedTab: DashboardTab
     @Binding var showingLiveDriving: Bool
@@ -259,7 +261,13 @@ struct RootView: View {
                 LoginView()
             }
         }
-            .alert("提示", isPresented: Binding(get: { session.message != nil }, set: { if !$0 { session.message = nil } })) {
+            // Face ID can temporarily cover the app. Defer only presentation,
+            // never a command, until the alert can be presented.
+            .onChange(of: scenePhase == .active ? session.message : nil, initial: true) { _, text in
+                if text != nil { showingMessage = true }
+                else if session.message == nil { showingMessage = false }
+            }
+            .alert("提示", isPresented: $showingMessage) {
                 Button("好") { session.message = nil }
             } message: { Text(session.message ?? "") }
     }
@@ -2597,14 +2605,10 @@ private struct VehicleStage: View {
             .accessibilityValue(open.joined(separator: "，"))
         }
         .overlay(alignment: .top) {
-            if let notice {
-                VStack(spacing: 2) {
-                    Label("\(notice.command.title) · 已执行", systemImage: notice.command.symbol)
-                    if let warning = notice.refreshWarning { Text(warning).lineLimit(2) }
-                }
-                .font(.caption.weight(.semibold)).padding(8)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-                .allowsHitTesting(false)
+            if let warning = notice?.refreshWarning {
+                Text(warning).font(.caption.weight(.semibold)).lineLimit(2).padding(8)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    .allowsHitTesting(false)
             } else if !top && !open.isEmpty {
                 Label(open.joined(separator: " · ") + " 未关", systemImage: "exclamationmark.circle.fill")
                     .font(.caption2.weight(.medium)).lineLimit(1).minimumScaleFactor(0.65)

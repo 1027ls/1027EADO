@@ -530,6 +530,14 @@ enum VehicleControlOutcome: Equatable {
         }
     }
 
+    func receiptText(for command: VehicleCommand) -> String {
+        switch self {
+        case .completed: return "\(command.title)成功"
+        case .accepted: return "\(command.title)指令已受理，尚未确认执行结果。请核对车况。"
+        default: return "\(command.title)：\(message)"
+        }
+    }
+
     func modelFeedback(for command: VehicleCommand, refreshWarning: String? = nil) -> VehicleModelFeedback? {
         self == .completed ? VehicleModelFeedback(command: command, refreshWarning: refreshWarning) : nil
     }

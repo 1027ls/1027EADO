@@ -26,6 +26,15 @@ enum VehicleStowChecks {
         precondition(!VehicleControlReceipt.tokenRejected(["code": 0, "msg": "token已过期"]))
         precondition(!VehicleControlReceipt.tokenRejected(["code": 2, "msg": "控车码错误"]))
         precondition(!VehicleControlReceipt.tokenRejected(["code": 1, "msg": "车辆离线"]))
+        for command in VehicleCommand.allCases {
+            precondition(VehicleControlOutcome.completed.receiptText(for: command) == command.title + "成功")
+            let unresolved: [VehicleControlOutcome] = [.accepted, .unconfirmed, .awaitingDoorReceipt,
+                                                        .unmatchedDoorReceipt, .unavailableDoorReceipt]
+            for outcome in unresolved {
+                let text = outcome.receiptText(for: command)
+                precondition(text.hasPrefix(command.title) && !text.contains("成功") && outcome.modelFeedback(for: command) == nil)
+            }
+        }
         let expected: [VehicleCommand] = [.closeWindow, .closeSunroof, .lock]
         precondition(VehicleStowSequence.commands == expected)
 

@@ -429,26 +429,23 @@ final class AppSession: ObservableObject {
         defer { busy = false }
         do {
             let result = try await APIClient.shared.execute(command, context: context)
-            var refreshWarning: String?
-            do {
-                try await updateVehicleStatus()
-            } catch is CancellationError {
-            } catch let error as URLError where error.code == .cancelled {
-            } catch {
-                refreshWarning = "车况刷新失败：\(error.localizedDescription)"
+            // Publish the receipt independently of the model, status and location.
+            message = result.receiptText(for: command)
+            let warning = await refreshAfterControl()
+            if loggedIn && controlContext() == context {
+                modelFeedback = result.modelFeedback(for: command, refreshWarning: warning)
             }
-            if let feedback = result.modelFeedback(for: command, refreshWarning: refreshWarning) {
-                // The post-command snapshot can still be stale. Deliver it before the confirmed action.
-                modelFeedback = feedback
-            } else {
-                message = ["\(command.title)：\(result.message)", refreshWarning].compactMap { $0 }.joined(separator: "\n")
-            }
-        } catch let error as APIError where error.isAuthenticationFailure {
-            modelFeedback = nil
-            message = error.localizedDescription
         } catch {
             message = "\(command.title)：\(error.localizedDescription)"
         }
+    }
+
+    private func refreshAfterControl() async -> String? {
+        do { try await updateVehicleStatus() }
+        catch is CancellationError { return nil }
+        catch let error as URLError where error.code == .cancelled { return nil }
+        catch { return "车况刷新失败：\(error.localizedDescription)" }
+        return nil
     }
 
     private func executeAirControl(_ command: VehicleCommand, targetTemperature: Int?,
@@ -470,17 +467,8 @@ final class AppSession: ObservableObject {
                                                                 targetTemperature: targetTemperature,
                                                                 expectedCarID: context.carID,
                                                                 expectedToken: context.token)
-            var refreshWarning: String?
-            do {
-                try await updateVehicleStatus()
-            } catch is CancellationError {
-            } catch let error as URLError where error.code == .cancelled {
-            } catch {
-                refreshWarning = "车况刷新失败：\(error.localizedDescription)"
-            }
-            message = ["\(command.title)：\(result)", refreshWarning].compactMap { $0 }.joined(separator: "\n")
-        } catch let error as APIError where error.isAuthenticationFailure {
-            message = error.localizedDescription
+            message = "\(command.title)：\(result)"
+            _ = await refreshAfterControl()
         } catch {
             message = "\(command.title)：\(error.localizedDescription)"
         }
@@ -604,14 +592,15 @@ final class AppSession: ObservableObject {
         busy = true
         defer { busy = false }
         do {
-            _ = try await APIClient.shared.capturePhoto(context: context)
+            let result = try await APIClient.shared.capturePhoto(context: context)
+            message = result == .completed ? "车外拍照成功" : "车外拍照：\(result.message)"
             try? await Task.sleep(for: .seconds(3))
-            photos = try await APIClient.shared.photos()
-            message = photos.isEmpty ? "拍照指令已执行，但服务器暂未返回照片，请稍后下拉刷新" : "拍照完成，已更新照片"
+            if let updated = try? await APIClient.shared.photos() { photos = updated }
         } catch { message = "车外拍照：\(error.localizedDescription)" }
     }
 
     func logout() {
+        message = nil
         UserDefaults.standard.set(false, forKey: Self.hourlyVehicleWakeEnabledKey)
         loggedIn = false
         renewalRetryAfter.removeAll()

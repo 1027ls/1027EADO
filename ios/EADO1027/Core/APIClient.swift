@@ -255,8 +255,8 @@ actor APIClient {
         }
     }
 
-    func capturePhoto(context: VehicleControlContext) async throws -> String {
-        try await executeRaw(command: "photograph", context: context, mayDispatch: nil).message
+    func capturePhoto(context: VehicleControlContext) async throws -> VehicleControlOutcome {
+        try await executeRaw(command: "photograph", context: context, mayDispatch: nil)
     }
 
     /// Factory air control uses the OpenOAuth path from the Android 1027EADO
@@ -364,7 +364,8 @@ actor APIClient {
                                              encrypted: encrypted, mayDispatch: mayDispatch)
         } catch is CancellationError {
             return .unconfirmed
-        } catch let error as URLError where error.code == .cancelled {
+        } catch is URLError {
+            // A transport failure after dispatch cannot establish the vehicle's state.
             return .unconfirmed
         }
     }
@@ -439,7 +440,7 @@ actor APIClient {
                 throw APIError(message: "车辆确认此前已关闭")
             case .failed:
                 if isStow { stowReceiptLog.notice("\(command, privacy: .public) terminal failure") }
-                throw APIError(message: "车辆未能完成本次指令")
+                throw APIError(message: "执行失败，车辆未能完成本次指令")
             case .pending: pending += 1
             case .incompatible: incompatible += 1
             }
@@ -456,7 +457,7 @@ actor APIClient {
                 switch VehicleControlReceipt.doorHistoryState(rows, taskID: taskID, carID: carId,
                                                               command: command, sentAt: sentAt) {
                 case .completed: return .completed
-                case .failed(let reason): throw APIError(message: reason)
+                case .failed(let reason): throw APIError(message: "执行失败：" + reason)
                 case .pending: return .awaitingDoorReceipt
                 default: break
                 }
