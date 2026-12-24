@@ -496,27 +496,16 @@ enum VehicleCommand: String, CaseIterable, Identifiable {
     }
 }
 
-enum ControlForeground {
-    enum State { case ready, inactive, interrupted }
+// iOS allows a single pending app refresh. Keep credential maintenance
+// independent of vehicle polling and schedule the earlier of the two dates.
+enum LoginMaintenance {
+    static func due(expires: TimeInterval, retryAfter: Date?) -> Date {
+        let renewal = Date(timeIntervalSince1970: expires - 15 * 60)
+        return max(renewal, retryAfter ?? .distantPast)
+    }
 
-    // Face ID may complete before the app becomes active. Never carry a
-    // biometric approval across a trip to the background.
-    @MainActor
-    static func wait(timeout: Duration = .seconds(1.2), state: () -> State) async -> Bool {
-        let deadline = ContinuousClock.now.advanced(by: timeout)
-        while !Task.isCancelled {
-            switch state() {
-            case .ready: return true
-            case .interrupted: return false
-            case .inactive:
-                let remaining = deadline - ContinuousClock.now
-                guard remaining > .zero else { return false }
-                do { try await Task.sleep(for: min(remaining, .milliseconds(40))) }
-                catch { return false }
-                if ContinuousClock.now >= deadline { return false }
-            }
-        }
-        return false
+    static func next(renewal: Date?, vehicle: Date?) -> Date? {
+        [renewal, vehicle].compactMap { $0 }.min()
     }
 }
 

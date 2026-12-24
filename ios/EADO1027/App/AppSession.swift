@@ -36,6 +36,14 @@ final class AppSession: ObservableObject {
     @Published private(set) var modelFeedback: VehicleModelFeedback?
     private var stowWasBackgrounded = false
     private var refreshID: UUID?
+    private enum Credential: CaseIterable {
+        case login, air
+        var refreshKey: String { self == .login ? "refresh" : "openRefresh" }
+        var expiryKey: String { self == .login ? "expiresAt" : "openExpiresAt" }
+    }
+    private var renewalRetryAfter: [Credential: Date] = [:]
+    private var renewalRunning = false
+    private var rejectedSession: UUID?
     private var automaticVehicleStatusTask: Task<Void, Never>?
 
     var hasControlPIN: Bool { !(KeychainStore.get("controlPIN") ?? "").isEmpty }
@@ -121,13 +129,24 @@ final class AppSession: ObservableObject {
         } else if hourlyVehicleWakeContext == nil || hourlyVehicleWakeIsPausedForLowVoltage {
             automaticVehicleStatusTask?.cancel()
         }
-        scheduleHourlyVehicleWakeBackground()
+        scheduleBackgroundRefresh()
     }
 
-    private func scheduleHourlyVehicleWakeBackground(notBefore: Date? = nil) {
+    private func dueDate(for credential: Credential) -> Date? {
+        guard loggedIn, rejectedSession != KeychainStore.sessionID,
+              let refresh = KeychainStore.get(credential.refreshKey), !refresh.isEmpty else { return nil }
+        let expiry = TimeInterval(KeychainStore.get(credential.expiryKey) ?? "") ?? 0
+        return LoginMaintenance.due(expires: expiry.isFinite ? expiry : 0, retryAfter: renewalRetryAfter[credential])
+    }
+
+    private var renewalDue: Date? {
+        Credential.allCases.compactMap { dueDate(for: $0) }.min()
+    }
+
+    private func scheduleBackgroundRefresh(notBefore: Date? = nil) {
         let identifier = Self.hourlyVehicleWakeTaskIdentifier
         let scheduler = BGTaskScheduler.shared
-        guard let due = nextHourlyVehicleWakeDate(),
+        guard let due = LoginMaintenance.next(renewal: renewalDue, vehicle: nextHourlyVehicleWakeDate()),
               UIApplication.shared.backgroundRefreshStatus == .available else {
             scheduler.cancel(taskRequestWithIdentifier: identifier)
             return
@@ -137,11 +156,61 @@ final class AppSession: ObservableObject {
         try? scheduler.submit(request)
     }
 
-    func handleHourlyVehicleWakeBackground() async {
+    // Only the maintenance jobs call this method. Never make a vehicle
+    // command wait for a refresh, or renew as a side effect of a response.
+    private func maintainLoginIfDue() async {
+        guard !Task.isCancelled, !renewalRunning else { return }
+        let owner = KeychainStore.sessionID
+        renewalRunning = true
+        defer { renewalRunning = false }
+        for credential in Credential.allCases {
+            guard owner == KeychainStore.sessionID, !Task.isCancelled else { return }
+            guard let due = dueDate(for: credential), due <= .now else { continue }
+            if vehicleActionInProgress {
+                renewalRetryAfter[credential] = Date().addingTimeInterval(60)
+                continue
+            }
+            do {
+                switch credential {
+                case .login: try await APIClient.shared.renewLoginInBackground(owner: owner)
+                case .air: try await APIClient.shared.renewAirInBackground(owner: owner)
+                }
+                guard owner == KeychainStore.sessionID else { return }
+                let expiry = TimeInterval(KeychainStore.get(credential.expiryKey) ?? "") ?? 0
+                let lifetime = expiry - Date().timeIntervalSince1970
+                renewalRetryAfter[credential] = Date().addingTimeInterval(max(60, lifetime * 0.5))
+            } catch let error as APIError where error.isAuthenticationFailure {
+                rejectedSession = owner
+                return
+            } catch {
+                if owner == KeychainStore.sessionID { renewalRetryAfter[credential] = Date().addingTimeInterval(300) }
+            }
+        }
+    }
+
+    func handleBackgroundRefresh() async {
         guard !Task.isCancelled else { return }
-        // Renew before the request, in case iOS expires this execution.
-        scheduleHourlyVehicleWakeBackground(notBefore: Date().addingTimeInterval(Self.hourlyVehicleWakeInterval))
+        // Leave a fallback request in case iOS ends the background window.
+        scheduleBackgroundRefresh(notBefore: Date().addingTimeInterval(300))
+        defer { scheduleBackgroundRefresh(notBefore: Date().addingTimeInterval(60)) }
+        await maintainLoginIfDue()
         await refreshHourlyVehicleIfDue()
+    }
+
+    // iOS may skip a scheduled wake. Catch up independently when the app
+    // resumes and keep a timer while it stays open, including across Face ID.
+    func runLoginMaintenance() async {
+        while !Task.isCancelled, let due = renewalDue {
+            let delay = max(0, due.timeIntervalSinceNow)
+            do { try await Task.sleep(for: .seconds(min(delay, 300))) } catch { return }
+            guard !Task.isCancelled else { return }
+            if renewalRunning {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                continue
+            }
+            await maintainLoginIfDue()
+            scheduleBackgroundRefresh()
+        }
     }
 
     func runHourlyVehicleWakeInForeground() async {
@@ -151,7 +220,7 @@ final class AppSession: ObservableObject {
             guard !Task.isCancelled, UIApplication.shared.applicationState == .active else { return }
             await refreshHourlyVehicleIfDue()
             if Task.isCancelled { return }
-            scheduleHourlyVehicleWakeBackground()
+            scheduleBackgroundRefresh()
             // When an unrelated operation is busy and an attempt was skipped,
             // don't spin while waiting for that operation to finish.
             if let next = nextHourlyVehicleWakeDate(), next <= .now {
@@ -301,7 +370,14 @@ final class AppSession: ObservableObject {
         CarStatusSiriCache.clear()
         operationRecords = []
         operationRecordsError = nil
-        do { _ = try await APIClient.shared.login(phone: phone, code: code); loggedIn = true; await refresh(force: true) }
+        do {
+            _ = try await APIClient.shared.login(phone: phone, code: code)
+            renewalRetryAfter.removeAll()
+            rejectedSession = nil
+            loggedIn = true
+            scheduleBackgroundRefresh()
+            await refresh(force: true)
+        }
         catch { message = error.localizedDescription }
     }
 
@@ -342,10 +418,6 @@ final class AppSession: ObservableObject {
         vehicleActionInProgress = true
         defer { vehicleActionInProgress = false }
         guard await authenticate(reason: "验证后执行“\(command.title)”", using: authentication) else { return }
-        guard await Self.waitForControlForeground(context.foregroundID) else {
-            if loggedIn { message = "\(command.title)操作已中断，未发送指令。请保持助手在前台后重试。" }
-            return
-        }
         guard loggedIn, !Task.isCancelled else { return }
         guard controlContext() == context else {
             message = "车辆或登录状态已变化，请重新操作"
@@ -477,7 +549,6 @@ final class AppSession: ObservableObject {
     }
 
     func interruptStowForBackground() {
-        Self.foregroundID = UUID()
         if stowProgress != nil { stowWasBackgrounded = true }
     }
 
@@ -485,23 +556,6 @@ final class AppSession: ObservableObject {
         guard status.reportedOnline != false, let time = status.terminalTime,
               (-5...60).contains(Date().timeIntervalSince(time)) else { return false }
         return status.speed.isFinite && status.speed > 0
-    }
-
-    private static var foregroundID = UUID()
-
-    static func canDispatchVehicleControl(_ id: UUID) -> Bool {
-        id == foregroundID && UIApplication.shared.applicationState == .active
-    }
-
-    private static func waitForControlForeground(_ id: UUID) async -> Bool {
-        await ControlForeground.wait {
-            guard id == foregroundID else { return .interrupted }
-            switch UIApplication.shared.applicationState {
-            case .active: return .ready
-            case .inactive: return .inactive
-            default: return .interrupted
-            }
-        }
     }
 
     private func controlContext(showProblem: Bool = false) -> VehicleControlContext? {
@@ -516,8 +570,7 @@ final class AppSession: ObservableObject {
             return nil
         }
         guard owner == KeychainStore.sessionID else { return nil }
-        return VehicleControlContext(pin: pin, owner: owner, carID: carID, account: KeychainStore.get("phone"),
-                                     foregroundID: Self.foregroundID)
+        return VehicleControlContext(pin: pin, owner: owner, carID: carID, account: KeychainStore.get("phone"))
     }
 
     private func airControlContext(showProblem: Bool = false) -> AirControlContext? {
@@ -560,10 +613,12 @@ final class AppSession: ObservableObject {
 
     func logout() {
         UserDefaults.standard.set(false, forKey: Self.hourlyVehicleWakeEnabledKey)
+        loggedIn = false
+        renewalRetryAfter.removeAll()
+        rejectedSession = nil
         reconcileHourlyVehicleWakeSchedule()
         KeychainStore.deleteAll()
         CarStatusSiriCache.clear()
-        loggedIn = false
         drivingIgnition = nil
         status = VehicleStatus()
         SharedStore.save(status)

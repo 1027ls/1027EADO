@@ -117,37 +117,29 @@ struct CloudAirProtocol {
         return Result(message: message, taskID: taskID, credentials: credentials)
     }
 
+    static func renew(_ credentials: Credentials, session: URLSession) async throws -> Credentials {
+        guard VehicleCloudProfile.current != nil, !clientID.isEmpty, !clientSecret.isEmpty else {
+            throw Failure.message("当前环境未配置空调服务授权")
+        }
+        let json = try await postJSON(url: openBase.appendingPathComponent("/oauth/token"),
+                                       form: [
+                                           ("grant_type", "refresh_token"),
+                                           ("refresh_token", credentials.refreshToken),
+                                           ("client_id", clientID),
+                                           ("client_secret", clientSecret)
+                                       ], userAgent: oauthAgent, session: session)
+        guard let access = string(json["access_token"]), !access.isEmpty else {
+            throw Failure.message("空调授权暂未续期")
+        }
+        let refresh = string(json["refresh_token"]) ?? ""
+        return Credentials(accessToken: access, refreshToken: refresh.isEmpty ? credentials.refreshToken : refresh,
+                           expiresAt: Date().timeIntervalSince1970 + boundedLifetime(json["expires_in"]))
+    }
+
     private static func openToken(_ credentials: inout Credentials, inCallToken: String,
                                   session: URLSession) async throws -> String {
-        let now = Date().timeIntervalSince1970
-        if !credentials.accessToken.isEmpty, now < credentials.expiresAt - 120 {
-            return credentials.accessToken
-        }
-
-        if !credentials.refreshToken.isEmpty {
-            do {
-                let json = try await postJSON(url: openBase.appendingPathComponent("/oauth/token"),
-                                               form: [
-                                                   ("grant_type", "refresh_token"),
-                                                   ("refresh_token", credentials.refreshToken),
-                                                   ("client_id", clientID),
-                                                   ("client_secret", clientSecret)
-                                               ], userAgent: oauthAgent, session: session)
-                if let access = string(json["access_token"]), !access.isEmpty {
-                    let refresh = string(json["refresh_token"]) ?? credentials.refreshToken
-                    let seconds = boundedLifetime(json["expires_in"])
-                    credentials = Credentials(accessToken: access, refreshToken: refresh,
-                                              expiresAt: Date().timeIntervalSince1970 + seconds)
-                    return access
-                }
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                // A stale refresh token falls back to the same QR authorization
-                // sequence as the Android client, before the one control call.
-            }
-        }
-
+        // Only initial authorization runs here. Renewals are scheduled separately.
+        if !credentials.accessToken.isEmpty { return credentials.accessToken }
         let generated = try await postRaw(url: openBase.appendingPathComponent("/oauth/api/qrcode/generate"),
                                            form: qrForm(timestamp: Int64(Date().timeIntervalSince1970)),
                                            userAgent: oauthAgent, session: session)

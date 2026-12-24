@@ -95,14 +95,14 @@ struct EADO1027App: App {
             }
         }
         .backgroundTask(.appRefresh(AppSession.hourlyVehicleWakeTaskIdentifier)) {
-            await refreshVehicleInBackgroundUnlessPreviewing()
+            await refreshInBackgroundUnlessPreviewing()
         }
     }
 
-    private func refreshVehicleInBackgroundUnlessPreviewing() async {
+    private func refreshInBackgroundUnlessPreviewing() async {
         guard !showingStandaloneWidgetPreview, !showingStandaloneInstrumentPreview,
               !showingStandaloneActivityPreview, !showingDisplayModePreview else { return }
-        await session.handleHourlyVehicleWakeBackground()
+        await session.handleBackgroundRefresh()
     }
 
     private var normalContent: some View {
@@ -190,6 +190,10 @@ struct EADO1027App: App {
                 .onChange(of: lowVoltageThreshold) { _, _ in session.reconcileHourlyVehicleWakeSchedule() }
                 .onChange(of: session.hourlyVehicleWakeIsPausedForLowVoltage) { _, _ in
                     session.reconcileHourlyVehicleWakeSchedule()
+                }
+                .task(id: session.loggedIn && scenePhase != .background) {
+                    guard session.loggedIn, scenePhase != .background else { return }
+                    await session.runLoginMaintenance()
                 }
                 .task(id: hourlyVehicleWakeInForeground) {
                     guard hourlyVehicleWakeInForeground else { return }

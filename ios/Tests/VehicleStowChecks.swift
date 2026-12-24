@@ -9,20 +9,16 @@ enum VehicleStowChecks {
 
     @MainActor
     static func main() async {
-        var steps: [ControlForeground.State] = [.inactive, .ready]
-        let resumed = await ControlForeground.wait { steps.removeFirst() }
-        precondition(resumed && steps.isEmpty)
-        steps = [.inactive, .interrupted, .ready]
-        let crossedBackground = await ControlForeground.wait { steps.removeFirst() }
-        precondition(!crossedBackground && steps.count == 1)
-        let timedOut = await ControlForeground.wait(timeout: .milliseconds(2)) { .inactive }
-        precondition(!timedOut)
-        let foregroundTask = Task { @MainActor in
-            await ControlForeground.wait { .inactive }
-        }
-        foregroundTask.cancel()
-        let cancelledReady = await foregroundTask.value
-        precondition(!cancelledReady)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let due = LoginMaintenance.due(expires: now.timeIntervalSince1970 + 7200, retryAfter: nil)
+        precondition(due == now.addingTimeInterval(6300))
+        let retry = now.addingTimeInterval(300)
+        precondition(LoginMaintenance.due(expires: 0, retryAfter: retry) == retry)
+        precondition(LoginMaintenance.next(renewal: due, vehicle: nil) == due)
+        precondition(LoginMaintenance.next(renewal: due, vehicle: now) == now)
+        precondition(LoginMaintenance.next(renewal: now, vehicle: due) == now)
+        precondition(LoginMaintenance.next(renewal: nil, vehicle: due) == due)
+        precondition(LoginMaintenance.next(renewal: nil, vehicle: nil) == nil)
         precondition(VehicleControlReceipt.tokenRejected(["code": "2", "msg": "Token 已过期"]))
         precondition(VehicleControlReceipt.tokenRejected(["code": 401]))
         precondition(VehicleControlReceipt.tokenRejected(["code": 2]))
