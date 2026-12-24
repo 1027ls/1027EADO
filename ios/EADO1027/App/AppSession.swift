@@ -341,8 +341,12 @@ final class AppSession: ObservableObject {
         // Reserve the action across the biometric await, not just during networking.
         vehicleActionInProgress = true
         defer { vehicleActionInProgress = false }
-        guard await authenticate(reason: "验证后执行“\(command.title)”", using: authentication),
-              !Task.isCancelled, loggedIn, UIApplication.shared.applicationState != .background else { return }
+        guard await authenticate(reason: "验证后执行“\(command.title)”", using: authentication) else { return }
+        guard await Self.waitForControlForeground(context.foregroundID) else {
+            if loggedIn { message = "\(command.title)操作已中断，未发送指令。请保持助手在前台后重试。" }
+            return
+        }
+        guard loggedIn, !Task.isCancelled else { return }
         guard controlContext() == context else {
             message = "车辆或登录状态已变化，请重新操作"
             return
@@ -473,6 +477,7 @@ final class AppSession: ObservableObject {
     }
 
     func interruptStowForBackground() {
+        Self.foregroundID = UUID()
         if stowProgress != nil { stowWasBackgrounded = true }
     }
 
@@ -482,7 +487,22 @@ final class AppSession: ObservableObject {
         return status.speed.isFinite && status.speed > 0
     }
 
-    static var canDispatchVehicleControl: Bool { UIApplication.shared.applicationState == .active }
+    private static var foregroundID = UUID()
+
+    static func canDispatchVehicleControl(_ id: UUID) -> Bool {
+        id == foregroundID && UIApplication.shared.applicationState == .active
+    }
+
+    private static func waitForControlForeground(_ id: UUID) async -> Bool {
+        await ControlForeground.wait {
+            guard id == foregroundID else { return .interrupted }
+            switch UIApplication.shared.applicationState {
+            case .active: return .ready
+            case .inactive: return .inactive
+            default: return .interrupted
+            }
+        }
+    }
 
     private func controlContext(showProblem: Bool = false) -> VehicleControlContext? {
         let owner = KeychainStore.sessionID
@@ -496,7 +516,8 @@ final class AppSession: ObservableObject {
             return nil
         }
         guard owner == KeychainStore.sessionID else { return nil }
-        return VehicleControlContext(pin: pin, owner: owner, carID: carID, account: KeychainStore.get("phone"))
+        return VehicleControlContext(pin: pin, owner: owner, carID: carID, account: KeychainStore.get("phone"),
+                                     foregroundID: Self.foregroundID)
     }
 
     private func airControlContext(showProblem: Bool = false) -> AirControlContext? {

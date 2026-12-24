@@ -9,6 +9,20 @@ enum VehicleStowChecks {
 
     @MainActor
     static func main() async {
+        var steps: [ControlForeground.State] = [.inactive, .ready]
+        let resumed = await ControlForeground.wait { steps.removeFirst() }
+        precondition(resumed && steps.isEmpty)
+        steps = [.inactive, .interrupted, .ready]
+        let crossedBackground = await ControlForeground.wait { steps.removeFirst() }
+        precondition(!crossedBackground && steps.count == 1)
+        let timedOut = await ControlForeground.wait(timeout: .milliseconds(2)) { .inactive }
+        precondition(!timedOut)
+        let foregroundTask = Task { @MainActor in
+            await ControlForeground.wait { .inactive }
+        }
+        foregroundTask.cancel()
+        let cancelledReady = await foregroundTask.value
+        precondition(!cancelledReady)
         precondition(VehicleControlReceipt.tokenRejected(["code": "2", "msg": "Token 已过期"]))
         precondition(VehicleControlReceipt.tokenRejected(["code": 401]))
         precondition(VehicleControlReceipt.tokenRejected(["code": 2]))

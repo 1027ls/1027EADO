@@ -496,6 +496,30 @@ enum VehicleCommand: String, CaseIterable, Identifiable {
     }
 }
 
+enum ControlForeground {
+    enum State { case ready, inactive, interrupted }
+
+    // Face ID may complete before the app becomes active. Never carry a
+    // biometric approval across a trip to the background.
+    @MainActor
+    static func wait(timeout: Duration = .seconds(1.2), state: () -> State) async -> Bool {
+        let deadline = ContinuousClock.now.advanced(by: timeout)
+        while !Task.isCancelled {
+            switch state() {
+            case .ready: return true
+            case .interrupted: return false
+            case .inactive:
+                let remaining = deadline - ContinuousClock.now
+                guard remaining > .zero else { return false }
+                do { try await Task.sleep(for: min(remaining, .milliseconds(40))) }
+                catch { return false }
+                if ContinuousClock.now >= deadline { return false }
+            }
+        }
+        return false
+    }
+}
+
 enum VehicleControlOutcome: Equatable {
     case completed
     case alreadyClosed
@@ -510,7 +534,7 @@ enum VehicleControlOutcome: Equatable {
         case .completed: "指令执行成功"
         case .alreadyClosed: "车辆确认此前已关闭"
         case .accepted: "指令已下发，服务端未返回可用的任务编号"
-        case .unconfirmed: "未取得该指令的最终执行回执"
+        case .unconfirmed: "执行结果未确认，请先核对实际车况，避免重复操作"
         case .awaitingDoorReceipt: "指令已受理，尚未收到最终结果。请核实车门状态"
         case .unmatchedDoorReceipt: "未找到与本次门锁指令匹配的回执。请核实车门状态"
         case .unavailableDoorReceipt: "回执查询暂不可用。请核实车门状态"

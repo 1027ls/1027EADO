@@ -32,6 +32,7 @@ struct VehicleControlContext: Equatable, Sendable {
     let owner: UUID
     let carID: String
     let account: String?
+    let foregroundID: UUID
 
     func currentToken() throws -> String {
         try Task.checkCancellation()
@@ -320,7 +321,8 @@ actor APIClient {
 
     // Only the preflight can be restarted. The command and its receipt stay
     // outside the retry boundary, even if the server times out or rejects them.
-    private func prepareControl(_ context: VehicleControlContext) async throws -> (String, String, String) {
+    private func prepareControl(_ command: String, context: VehicleControlContext,
+                                mayDispatch: (@MainActor @Sendable () -> Bool)?) async throws -> (String, String) {
         _ = try context.currentToken()
         try await refreshTokenIfNeeded(owner: context.owner)
         if let raw = KeychainStore.get("expiresAt"), let expiry = TimeInterval(raw),
@@ -331,9 +333,18 @@ actor APIClient {
         for attempt in 0...1 {
             do {
                 let (challenge, key) = try await controlInputs(token: token, carId: context.carID)
+                let payload: [String: Any] = ["pinVerifyCode": challenge, "cmd": command,
+                                              "type": command, "pin": context.pin, "wifiPassword": ""]
+                let encrypted = try encrypt(JSONSerialization.data(withJSONObject: payload), publicKey: key)
+                if let mayDispatch, !(await mayDispatch()) { throw CancellationError() }
+                guard await AppSession.canDispatchVehicleControl(context.foregroundID) else {
+                    throw APIError(message: "助手已离开前台，未发送指令。请返回后重试。")
+                }
                 let current = try context.currentToken()
-                if token == current { return (token, challenge, key) }
-                // A concurrent status read rotated the token while obtaining the challenge.
+                if token == current { return (token, encrypted) }
+                // A status read may rotate credentials even during the foreground check.
+                // Discard the entire preflight. Never retry an actual vehicle command.
+                guard attempt == 0 else { throw APIError(message: "登录凭证已变化，未发送指令，请重试") }
                 token = current
             } catch let error as APIError where error.isAuthenticationFailure || error.httpStatus == 401 {
                 guard attempt == 0 else { break }
@@ -352,15 +363,28 @@ actor APIClient {
             throw APIError(message: "该指令正在执行，请勿重复点击")
         }
         defer { commandsInFlight.remove(command) }
-        let carId = context.carID
-        let (token, challenge, publicKey) = try await prepareControl(context)
-        let payload: [String: Any] = ["pinVerifyCode": challenge, "cmd": command,
-                                      "type": command, "pin": context.pin, "wifiPassword": ""]
-        let encrypted = try encrypt(JSONSerialization.data(withJSONObject: payload), publicKey: publicKey)
-        if let mayDispatch, !(await mayDispatch()) { throw CancellationError() }
-        guard await AppSession.canDispatchVehicleControl, try context.currentToken() == token else {
-            throw CancellationError()
+        let token: String, encrypted: String
+        do {
+            (token, encrypted) = try await prepareControl(command, context: context, mayDispatch: mayDispatch)
+            try Task.checkCancellation()
+        } catch is CancellationError {
+            throw APIError(message: "操作中断或登录状态已变化，未发送指令。请核对当前车辆后重试。")
+        } catch let error as URLError where error.code == .cancelled {
+            throw APIError(message: "发送前网络请求已取消，未发送指令。请检查网络后重试。")
         }
+        do {
+            return try await dispatchControl(command, context: context, token: token,
+                                             encrypted: encrypted, mayDispatch: mayDispatch)
+        } catch is CancellationError {
+            return .unconfirmed
+        } catch let error as URLError where error.code == .cancelled {
+            return .unconfirmed
+        }
+    }
+
+    private func dispatchControl(_ command: String, context: VehicleControlContext, token: String,
+                                 encrypted: String, mayDispatch: (@MainActor @Sendable () -> Bool)?) async throws -> VehicleControlOutcome {
+        let carId = context.carID
         let sentAt = Date()
         let result: [String: Any]
         do {
