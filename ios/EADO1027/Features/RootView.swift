@@ -497,7 +497,15 @@ struct DashboardView: View {
                 vehicleBackdropImage = UIImage(data: data)
             }
         }
-        .overlay { if session.busy { ProgressView().padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16)) } }
+        .overlay {
+            if session.busy {
+                VStack(spacing: 12) {
+                    ProgressView()
+                    if let progress = session.airProgress { Text(progress).font(.subheadline) }
+                }
+                .padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            }
+        }
         .sheet(item: $command) { item in commandSheet(item) }
         .sheet(isPresented: $showsMoreControls, onDismiss: executePendingMoreControl) { moreControlsSheet }
         .sheet(isPresented: $showingVehicleDetails) { vehicleDetailsSheet }

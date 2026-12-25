@@ -26,6 +26,7 @@ final class AppSession: ObservableObject {
     @Published var busy = false
     @Published private(set) var vehicleActionInProgress = false
     @Published private(set) var stowProgress: String?
+    @Published private(set) var airProgress: String?
     @Published var message: String?
     @Published var pendingCommand: VehicleCommand?
     @Published var photos: [RemotePhoto] = []
@@ -493,13 +494,54 @@ final class AppSession: ObservableObject {
         await DiagnosticJournal.$operation.withValue(UUID()) {
             do {
                 DiagnosticJournal.shared.record(.control, command == .openAir ? "开启空调" : "关闭空调", .begin)
+                let owner = KeychainStore.sessionID
+                let sentAt = Date()
                 let result = try await APIClient.shared.executeAir(command == .openAir,
                                                                     targetTemperature: targetTemperature,
                                                                     expectedCarID: context.carID,
                                                                     expectedToken: context.token)
-                DiagnosticJournal.shared.record(.control, "空调指令已受理", .pending)
-                message = "\(command.title)：\(result)"
-                _ = await refreshAfterControl()
+                guard loggedIn, owner == KeychainStore.sessionID, airControlContext() == context else { return }
+                let log = DiagnosticJournal.shared
+                log.record(.control, "空调指令提交成功", .ok)
+                var state = result.execution
+                if state == .waiting {
+                    if let id = result.taskID {
+                        airProgress = "已提交，正在查询空调执行结果"
+                        state = await APIClient.shared.airReceipt(taskID: id, on: command == .openAir,
+                            carID: context.carID, token: context.token, owner: owner, sentAt: sentAt)
+                        airProgress = nil
+                    } else { state = .missingID }
+                }
+                guard loggedIn, owner == KeychainStore.sessionID, airControlContext() == context else { return }
+                let detail: String
+                switch state {
+                case .completed:
+                    log.record(.control, command == .openAir ? "开启空调执行成功" : "关闭空调执行成功", .ok)
+                    detail = "执行成功"
+                case .failed(let reason):
+                    log.record(.control, "空调执行失败", .failed)
+                    detail = reason.map { String(DiagnosticJournal.decodedMessage($0).prefix(160)) } ?? "执行失败"
+                case .timeout:
+                    log.record(.control, "空调执行超时", .timeout)
+                    detail = "车辆执行超时，请核实车况"
+                case .offline:
+                    log.record(.control, "空调执行时车辆离线", .offline)
+                    detail = "车辆离线，未确认执行结果"
+                case .missingID:
+                    log.record(.control, "未返回有效空调任务编号", .pending)
+                    detail = "提交成功，缺少任务编号，无法核对执行结果"
+                case .expired:
+                    log.record(.control, "空调回执查询授权失效", .auth)
+                    detail = "提交成功，查询回执时登录已失效，请查看操作记录"
+                case .unavailable:
+                    log.record(.control, "空调回执查询不可用", .pending)
+                    detail = "提交成功，暂时无法查询回执，请查看操作记录"
+                case .waiting:
+                    log.record(.control, "尚未匹配空调最终回执", .pending)
+                    detail = "提交成功，尚未收到本次执行结果，请查看操作记录"
+                }
+                message = "\(command.title)：\(detail)"
+                if !Task.isCancelled { _ = await refreshAfterControl() }
             } catch {
                 DiagnosticJournal.shared.failure(.control, "空调指令", error)
                 message = "\(command.title)：\(error.localizedDescription)"

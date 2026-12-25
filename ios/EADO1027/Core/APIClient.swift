@@ -254,7 +254,8 @@ actor APIClient {
 
     private func historyRows(carID: String, limit: Int, start: Date, end: Date,
                              page: Int = VehicleOperationHistory.firstPage,
-                             receiptToken: String? = nil) async throws -> [[String: Any]] {
+                             receiptToken: String? = nil, attempt: Int? = nil,
+                             timeout: TimeInterval = 4) async throws -> [[String: Any]] {
         let formatter = VehicleOperationHistory.formatter()
         var query = ["carId": carID, "pageSize": String(limit), "page": String(page),
                      "startTime": formatter.string(from: start), "endTime": formatter.string(from: end),
@@ -263,7 +264,10 @@ actor APIClient {
         if let receiptToken { query["token"] = receiptToken }
         let json = try await request(path: "/appserver/api/car/getControlActionHistory", method: "POST",
                                      query: query, authenticated: receiptToken == nil,
-                                     timeout: receiptToken == nil ? nil : 4)
+                                     timeout: receiptToken == nil ? nil : timeout, receiptAttempt: attempt)
+        if attempt != nil && VehicleControlReceipt.tokenRejected(json) {
+            throw APIError(message: "空调回执查询授权失效", isAuthenticationFailure: true)
+        }
         guard VehicleControlReceipt.requestSucceeded(json),
               let rows = VehicleOperationHistory.rows(json) else {
             throw APIError(message: "操作记录读取失败，请稍后刷新")
@@ -305,7 +309,8 @@ actor APIClient {
     /// no PIN, wind or retry is added to the request. Temperature is optional
     /// and is sent only when opening the air conditioning.
     func executeAir(_ on: Bool, targetTemperature: Int? = nil,
-                    expectedCarID: String, expectedToken: String) async throws -> String {
+                    expectedCarID: String, expectedToken: String) async throws
+        -> (taskID: String?, execution: VehicleControlReceipt.AirResult) {
         let token = try required("token"), carID = try required("carId")
         guard token == expectedToken, carID == expectedCarID else { throw CancellationError() }
         if let targetTemperature {
@@ -321,7 +326,41 @@ actor APIClient {
             throw CancellationError()
         }
         if credentials != result.credentials { try saveAirCredentials(result.credentials) }
-        return result.message
+        return (result.taskID, result.execution)
+    }
+
+    // This path only reads operation history and can never submit a control or renew a session.
+    func airReceipt(taskID: String, on: Bool, carID: String, token: String,
+                    owner: UUID, sentAt: Date) async -> VehicleControlReceipt.AirResult {
+        let deadline = ContinuousClock.now + .seconds(20)
+        var readHistory = false
+        var page = VehicleOperationHistory.firstPage
+        for (index, delay) in [600, 1200, 2200, 3500, 4500, 5000].enumerated() {
+            let remaining = deadline - ContinuousClock.now
+            guard remaining > .milliseconds(delay + 150) else { break }
+            do {
+                try await Task.sleep(for: .milliseconds(delay))
+                guard owner == KeychainStore.sessionID,
+                      await canReadReceipt(carID: carID, token: token, mayContinue: nil) else { return .waiting }
+                let timeLeft = (deadline - ContinuousClock.now).timeInterval
+                guard timeLeft > 0.1 else { break }
+                let rows = try await historyRows(carID: carID, limit: 10, start: sentAt.addingTimeInterval(-300),
+                                                 end: Date().addingTimeInterval(60), page: page, receiptToken: token,
+                                                 attempt: index + 1, timeout: min(4, timeLeft))
+                guard owner == KeychainStore.sessionID,
+                      await canReadReceipt(carID: carID, token: token, mayContinue: nil) else { return .waiting }
+                readHistory = true
+                if rows.isEmpty { page = page == 0 ? 1 : 0 }
+                let state = VehicleControlReceipt.airHistoryResult(rows, taskID: taskID, on: on, carID: carID)
+                if state != .waiting { return state }
+            } catch is CancellationError { return .waiting }
+            catch let error as APIError where error.isAuthenticationFailure { return .expired }
+            catch {
+                if Task.isCancelled { return .waiting }
+                DiagnosticJournal.shared.failure(.control, "空调回执查询", error)
+            }
+        }
+        return readHistory ? .waiting : .unavailable
     }
 
     private func airCredentials() -> CloudAirProtocol.Credentials {

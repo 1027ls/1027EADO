@@ -546,6 +546,60 @@ enum VehicleControlOutcome: Equatable {
 /// A request acknowledgement is not an action receipt. Stow may also advance
 /// after the server explicitly confirms that this close action is redundant.
 enum VehicleControlReceipt {
+    enum AirResult: Equatable {
+        case completed, failed(String?), timeout, offline, waiting, missingID, unavailable, expired
+    }
+
+    // A successful submission only identifies the task. Never match a history row by time alone.
+    static func airTaskID(_ response: [String: Any]) -> String? {
+        guard let id = dispatchedTaskID(response), !["-1", "null", "undefined"].contains(id.lowercased()) else { return nil }
+        return id
+    }
+
+    static func airResult(_ response: [String: Any], on: Bool, carID: String) -> AirResult {
+        guard requestSucceeded(response), !carID.isEmpty else { return .waiting }
+        var results: [AirResult] = []
+        for row in [response, response["data"] as? [String: Any] ?? [:]] {
+            if case .malformed = taskReference(in: row) { return .waiting }
+            for (key, value) in row where key.lowercased() == "carid" {
+                guard identifier(value) == carID else { return .waiting }
+            }
+            for key in ["cmd", "tboxCmd"] where row[key] != nil {
+                guard let command = row[key] as? String,
+                      command.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == (on ? "openair" : "closeair")
+                else { return .waiting }
+            }
+            guard let status = row["handleStatus"] as? String else { continue }
+            let descriptions = ["resultDesc", "handleStatusDesc"].compactMap { row[$0] as? String }
+            switch status.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "completed":
+                let negative = ["失败", "超时", "未成功", "未完成", "离线", "failed", "timeout", "offline"]
+                guard !descriptions.contains(where: { text in negative.contains(where: text.lowercased().contains) })
+                else { return .waiting }
+                results.append(.completed)
+            case "failed", "runfailure": results.append(.failed(descriptions.first { !$0.isEmpty }))
+            case "timeout": results.append(.timeout)
+            case "offline": results.append(.offline)
+            default: return .waiting
+            }
+        }
+        if let nested = response["data"] as? [String: Any],
+           case .identified(let a) = taskReference(in: response),
+           case .identified(let b) = taskReference(in: nested), a != b { return .waiting }
+        guard let first = results.first, results.allSatisfy({ $0 == first }) else { return .waiting }
+        return first
+    }
+
+    static func airHistoryResult(_ rows: [[String: Any]], taskID: String, on: Bool, carID: String) -> AirResult {
+        guard !taskID.isEmpty, taskID != "0", taskID != "-1" else { return .waiting }
+        let matches = rows.filter { row in
+            row.contains { $0.key.lowercased() == "taskid" && identifier($0.value) == taskID }
+        }
+        guard matches.count == 1, let row = matches.first, row["tboxCmd"] != nil || row["cmd"] != nil
+        else { return .waiting }
+        return airResult(["code": 0, "data": row], on: on, carID: carID)
+    }
+
     enum State: Equatable {
         case completed
         case alreadyClosed(String)

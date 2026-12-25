@@ -47,7 +47,7 @@ struct CloudAirProtocol {
     }
 
     struct Result {
-        let message: String
+        let execution: VehicleControlReceipt.AirResult
         let taskID: String?
         let credentials: Credentials
     }
@@ -111,10 +111,9 @@ struct CloudAirProtocol {
                                                userAgent: controlAgent, headers: headers, session: session)
         try requireHTTP(response)
         let json = try object(data, fallback: "空调服务返回格式错误")
-        guard code(json) == 0 else { throw Failure.message("空调指令未被受理") }
-        let taskID = taskID(from: json)
-        let message = "指令已受理，尚未确认车辆执行结果"
-        return Result(message: message, taskID: taskID, credentials: credentials)
+        guard VehicleControlReceipt.requestSucceeded(json) else { throw Failure.message("空调指令未被受理") }
+        return Result(execution: VehicleControlReceipt.airResult(json, on: on, carID: carID),
+                      taskID: VehicleControlReceipt.airTaskID(json), credentials: credentials)
     }
 
     static func renew(_ credentials: Credentials, session: URLSession) async throws -> Credentials {
@@ -251,14 +250,6 @@ struct CloudAirProtocol {
     private static func code(_ json: [String: Any]) -> Int {
         if let value = json["code"] as? NSNumber { return value.intValue }
         return Int((json["code"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") ?? -1
-    }
-
-    private static func taskID(from json: [String: Any]) -> String? {
-        let data = json["data"] as? [String: Any]
-        let raw = data?["taskId"] ?? json["taskId"]
-        let value = string(raw)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !value.isEmpty, value.count <= 256, value != "0", value != "-1" else { return nil }
-        return value
     }
 
     private static func boundedLifetime(_ value: Any?) -> TimeInterval {
