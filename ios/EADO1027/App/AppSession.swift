@@ -195,7 +195,6 @@ final class AppSession: ObservableObject {
     }
 
     func handleBackgroundRefresh() async {
-        DiagnosticJournal.shared.record(.app, "后台刷新调度")
         guard !Task.isCancelled else { return }
         // Leave a fallback request in case iOS ends the background window.
         scheduleBackgroundRefresh(notBefore: Date().addingTimeInterval(300))

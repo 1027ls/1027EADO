@@ -148,7 +148,13 @@ final class DiagnosticJournal: @unchecked Sendable {
                         if let text = entry.response { entry.response = Self.readableResponse(text) }
                         return entry
                     }
-                    continuation.resume(returning: Snapshot(entries: entries,
+                    // Older versions recorded routine lifecycle events. Ignore them only after
+                    // counting decoded records so filtering doesn't signal a damaged journal.
+                    let visible = entries.filter { entry in
+                        !(entry.area == .app && entry.state == .info &&
+                          ["进入前台", "进入后台", "后台刷新调度"].contains(entry.event))
+                    }
+                    continuation.resume(returning: Snapshot(entries: visible,
                         incomplete: self.missedWrites || entries.count != rows.count))
                 } catch { continuation.resume(throwing: error) }
             }
