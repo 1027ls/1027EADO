@@ -27,6 +27,10 @@ final class NavigationAudioDucking {
     private int playbackType;
     private boolean enabled, registeredReceiver, registeredPlayback, cueActive, voiceActive, vehicleVoiceActive;
     private final Runnable endCue = () -> { cueActive = false; updateGain(); };
+    private final Runnable expireVehicle = () -> {
+        Log.w(TAG, "vehicle announcement end missing, releasing gain");
+        setVehicleVoiceActive(false);
+    };
     private final Runnable finishDucking = this::releaseMusicIfQuiet;
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent event) {
@@ -64,7 +68,9 @@ final class NavigationAudioDucking {
             if (registeredReceiver) context.unregisterReceiver(receiver);
             if (registeredPlayback) audio.unregisterAudioPlaybackCallback(playback);
             registeredReceiver = registeredPlayback = cueActive = voiceActive = false;
-            main.removeCallbacksAndMessages(null);
+            main.removeCallbacks(endCue);
+            // An event can still be playing while the map provider changes.
+            main.removeCallbacks(finishDucking);
             updateGain();
             return;
         }
@@ -96,20 +102,25 @@ final class NavigationAudioDucking {
     }
 
     void setVehicleVoiceActive(boolean active) {
-        if (vehicleVoiceActive == active) return;
+        main.removeCallbacks(expireVehicle);
+        if (active) main.postDelayed(expireVehicle, CUE_TIMEOUT_MS);
+        if (!active && !vehicleVoiceActive) return;
         vehicleVoiceActive = active;
+        Log.d(TAG, "vehicle=" + active + " cue=" + cueActive + " playback=" + voiceActive);
         updateGain();
     }
 
     void release() {
         vehicleVoiceActive = false;
         setEnabled(false);
+        main.removeCallbacksAndMessages(null);
         gain.release();
     }
 
     private void updatePlayback(List<AudioPlaybackConfiguration> active) {
         boolean speaking = false;
         if (active != null) for (AudioPlaybackConfiguration player : active) {
+            if (player == null) continue;
             AudioAttributes attributes = player.getAudioAttributes();
             if (attributes != null && attributes.getUsage() == AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE
                     && attributes.getContentType() == AudioAttributes.CONTENT_TYPE_SPEECH) {

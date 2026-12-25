@@ -713,7 +713,10 @@ public final class LauncherActivity extends Activity {
         }
         if (!player.equals(configuredMusic)) { configuredMusic = player; music.setPackage(player); }
         if (navigationAudio != null) {
-            boolean shouldDuck = supportsMountedAmapOverlay() && KuwoPlaybackClient.PACKAGE.equals(configuredMusic);
+            // R24 already requests transient ducking. Applying Kuwo gain on top of it
+            // doubles attenuation and depends on an end callback from another app.
+            boolean shouldDuck = !R24MapSession.PACKAGE.equals(configuredMap)
+                    && supportsMountedAmapOverlay() && KuwoPlaybackClient.PACKAGE.equals(configuredMusic);
             navigationAudio.setEnabled(shouldDuck);
             if (resumed) navigationAudio.setKuwoPlaybackType(music.navigationDuckingContentType());
         }

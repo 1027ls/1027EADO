@@ -23,7 +23,10 @@ public final class KuwoDuckingGain {
     private static final String PACKAGE = "cn.etouch.ecalendar.chancar";
     private static final String DESCRIPTOR = "cn.kuwo.service.remote.AIDLPlayContentInterface";
     private static final float DUCK_RATE = .35f, NORMAL_RATE = 1f;
-    private static final long BIND_TIMEOUT_MS = 4000L, RETRY_MS = 1000L, MAX_DUCK_MS = 90000L;
+    private static final long BIND_TIMEOUT_MS = 4000L, RETRY_MS = 1000L, MAX_DUCK_MS = 12000L;
+    // Only the audio worker touches these flags. A rebind to the same engine
+    // must complete an outstanding restore, including a lost transaction reply.
+    private final boolean[] pendingRestore = new boolean[5];
     private final Context app;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final HandlerThread engine = new HandlerThread("EADO-Kuwo-gain");
@@ -152,7 +155,7 @@ public final class KuwoDuckingGain {
                 throw new IllegalStateException("Unexpected endpoint");
             if (!isCurrent(connection) || !ducked || gainRevision != request) return;
             // Mark before transact: a failed reply does not prove the write was not applied.
-            connection.mayHaveLowered = true;
+            pendingRestore[connection.type] = true;
             rate(binder, connection.type, DUCK_RATE);
             Log.i(TAG, "gain request acknowledged type=" + connection.type + " rate=0.35");
         } catch (Exception unavailable) {
@@ -187,17 +190,29 @@ public final class KuwoDuckingGain {
         })) unbind(connection);
     }
 
-    /** Worker only. Best effort if the remote died; no getter can verify the actual amplitude. */
     private void restore(Connection connection) {
-        if (!connection.mayHaveLowered) return;
+        restore(connection, gainRevision, 0);
+    }
+
+    /** Only retry on the same quiet engine. Never lift a later announcement. */
+    private void restore(final Connection connection, final long request, final int attempt) {
+        if (!pendingRestore[connection.type]) return;
         IBinder binder = connection.binder;
         if (binder == null) return;
         try {
+            if (!binder.isBinderAlive() || !DESCRIPTOR.equals(binder.getInterfaceDescriptor()))
+                throw new IllegalStateException("Unexpected endpoint");
             rate(binder, connection.type, NORMAL_RATE);
-            connection.mayHaveLowered = false;
+            pendingRestore[connection.type] = false;
             Log.i(TAG, "default gain request acknowledged type=" + connection.type + " rate=1.0");
         } catch (Exception unavailable) {
-            Log.w(TAG, "default gain restore unavailable type=" + connection.type);
+            Log.w(TAG, "restore unavailable type=" + connection.type + " attempt=" + (attempt + 1));
+            if (attempt < 3 && isCurrent(connection) && !ducked && request == gainRevision) {
+                work.postDelayed(() -> {
+                    if (isCurrent(connection) && !ducked && request == gainRevision)
+                        restore(connection, request, attempt + 1);
+                }, 200L << attempt);
+            }
         }
     }
 
@@ -229,7 +244,7 @@ public final class KuwoDuckingGain {
         final long owner;
         final ComponentName component;
         volatile IBinder binder;
-        volatile boolean retired, mayHaveLowered;
+        volatile boolean retired;
         boolean bound;
         final Runnable timeout = new Runnable() {
             @Override public void run() { if (current == Connection.this && binder == null)
@@ -243,9 +258,13 @@ public final class KuwoDuckingGain {
         @Override public void onServiceConnected(ComponentName name, final IBinder service) {
             binder = service; main.removeCallbacks(timeout);
             if (!isCurrent(this) || service == null) { failed(this, "late or null connection"); return; }
-            // A confirmed quiet target is kept connected, with no gain write,
-            // so speech need not wait for a process/service bind round trip.
-            queueLower(this);
+            if (ducked) queueLower(this);
+            else {
+                final long request = gainRevision;
+                work.post(() -> {
+                    if (isCurrent(this) && !ducked && request == gainRevision) restore(this);
+                });
+            }
         }
         @Override public void onServiceDisconnected(ComponentName name) { failed(this, "endpoint disconnected"); }
         @Override public void onBindingDied(ComponentName name) { failed(this, "endpoint died"); }
