@@ -387,6 +387,13 @@ actor APIClient {
 
     private func executeRaw(command: String, context: VehicleControlContext,
                             mayDispatch: (@MainActor @Sendable () -> Bool)?) async throws -> VehicleControlOutcome {
+        try await DiagnosticJournal.$operation.withValue(UUID()) {
+            try await loggedControl(command: command, context: context, mayDispatch: mayDispatch)
+        }
+    }
+
+    private func loggedControl(command: String, context: VehicleControlContext,
+                               mayDispatch: (@MainActor @Sendable () -> Bool)?) async throws -> VehicleControlOutcome {
         let log = DiagnosticJournal.shared
         let name = VehicleCommand(rawValue: command)?.journalName ?? "车外拍照"
         log.record(.control, name, .begin)
@@ -491,7 +498,7 @@ actor APIClient {
             do {
                 response = try await request(path: "/api/car/getControlInfo", method: "POST",
                                              form: ["token": token, "carId": carId, "id": taskID, "isNev": "0"],
-                                             authenticated: false, timeout: min(waitTime, 5))
+                                             authenticated: false, timeout: min(waitTime, 5), receiptAttempt: attempts)
             } catch {
                 if Task.isCancelled { return .unconfirmed }
                 unavailable += 1
@@ -558,7 +565,7 @@ actor APIClient {
     private func request(path: String, method: String, query: [String: String] = [:], form: [String: String]? = nil,
                          authenticated: Bool = true, timeout: TimeInterval? = nil,
                          vehicleScope: (vehicleID: String, account: String?)? = nil,
-                         isHourlyStatus: Bool = false) async throws -> [String: Any] {
+                         isHourlyStatus: Bool = false, receiptAttempt: Int? = nil) async throws -> [String: Any] {
         guard let profile = VehicleCloudProfile.current else {
             throw APIError(message: "当前环境未配置车辆云服务授权")
         }
@@ -591,7 +598,9 @@ actor APIClient {
         if isHourlyStatus && !UserDefaults.standard.bool(forKey: AppSession.hourlyVehicleWakeEnabledKey) {
             throw CancellationError()
         }
-        let (data, response) = try await VehicleCloudProfile.data(for: urlRequest, session: session)
+        let (data, response) = try await DiagnosticJournal.shared.exchange(.init(path: path), attempt: receiptAttempt) {
+            try await VehicleCloudProfile.data(for: urlRequest, session: session)
+        }
         if let vehicleScope { try checkVehicleScope(vehicleID: vehicleScope.vehicleID, account: vehicleScope.account) }
         if authenticated { try checkOwner() }
         let status = (response as? HTTPURLResponse)?.statusCode
@@ -631,7 +640,9 @@ actor APIClient {
         refreshRequest.setValue("application/json", forHTTPHeaderField: "Accept")
         refreshRequest.setValue(profile.userAgent, forHTTPHeaderField: "User-Agent")
         refreshRequest.timeoutInterval = 10
-        let (data, response) = try await VehicleCloudProfile.data(for: refreshRequest, session: session)
+        let (data, response) = try await DiagnosticJournal.shared.exchange(.renew) {
+            try await VehicleCloudProfile.data(for: refreshRequest, session: session)
+        }
         try checkSession()
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any]

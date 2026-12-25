@@ -6,7 +6,7 @@ private struct DiagnosticReport: FileDocument, Transferable {
     let bytes: Data
     let filename: String
     init(entries: [DiagnosticJournal.Entry], incomplete: Bool) {
-        bytes = Data(DiagnosticJournal.report(entries, incomplete: incomplete).utf8)
+        bytes = Data([0xEF, 0xBB, 0xBF]) + Data(DiagnosticJournal.report(entries, incomplete: incomplete).utf8)
         let date = Date().ISO8601Format().replacingOccurrences(of: ":", with: "-")
         filename = "1027EADO-\(date).txt"
     }
@@ -62,7 +62,7 @@ struct DiagnosticsView: View {
                     }
                     if let errorMessage { Text(errorMessage).foregroundStyle(.red) }
                 } footer: {
-                    Text("本机最多保留 1,000 条。导出当前类别的时间、操作和结果，按时间顺序排列。请仅分享给可信人员。")
+                    Text("本机最多保留 1,000 条。导出包含引力域返回的筛选字段和车况。相同编号对应同一次控车。请仅分享给可信人员。")
                 }
                 Section("最近记录 · \(rows.count) 条") {
                     if loading { ProgressView() }
@@ -70,7 +70,7 @@ struct DiagnosticsView: View {
                     ForEach(rows.reversed()) { row in
                         VStack(alignment: .leading, spacing: 5) {
                             HStack {
-                                Text(row.detail).font(.subheadline.weight(.medium))
+                                Text(row.title).font(.subheadline.weight(.medium))
                                 Spacer()
                                 Text(row.state.rawValue).font(.caption.bold()).foregroundStyle(color(row.state))
                             }
@@ -79,6 +79,13 @@ struct DiagnosticsView: View {
                                 Text(row.time, format: .dateTime.year().month().day().hour().minute().second())
                                     .monospacedDigit()
                             }.font(.caption).foregroundStyle(.secondary)
+                            if let response = row.response {
+                                Text(verbatim: response)
+                                    .font(.system(.caption, design: .monospaced))
+                                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(10).background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+                            }
                         }.padding(.vertical, 3)
                     }
                 }

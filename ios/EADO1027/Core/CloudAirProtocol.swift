@@ -211,7 +211,9 @@ struct CloudAirProtocol {
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.httpBody = form.map { "\(encode($0.0))=\(encode($0.1))" }.joined(separator: "&").data(using: .utf8)
-        let (data, response) = try await VehicleCloudProfile.data(for: request, session: session)
+        let (data, response) = try await DiagnosticJournal.shared.exchange(.init(path: url.path)) {
+            try await VehicleCloudProfile.data(for: request, session: session)
+        }
         guard let http = response as? HTTPURLResponse else { throw Failure.message("空调服务无效响应") }
         return (data, http)
     }
@@ -226,7 +228,9 @@ struct CloudAirProtocol {
         request.setValue(contentType, forHTTPHeaderField: "Content-Type")
         for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
         request.httpBody = body
-        let (data, response) = try await VehicleCloudProfile.data(for: request, session: session)
+        let (data, response) = try await DiagnosticJournal.shared.exchange(.init(path: url.path)) {
+            try await VehicleCloudProfile.data(for: request, session: session)
+        }
         guard let http = response as? HTTPURLResponse else { throw Failure.message("空调服务无效响应") }
         return (data, http)
     }

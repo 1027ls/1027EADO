@@ -490,18 +490,20 @@ final class AppSession: ObservableObject {
 
         busy = true
         defer { busy = false }
-        do {
-            DiagnosticJournal.shared.record(.control, command == .openAir ? "开启空调" : "关闭空调", .begin)
-            let result = try await APIClient.shared.executeAir(command == .openAir,
-                                                                targetTemperature: targetTemperature,
-                                                                expectedCarID: context.carID,
-                                                                expectedToken: context.token)
-            DiagnosticJournal.shared.record(.control, "空调指令已受理", .pending)
-            message = "\(command.title)：\(result)"
-            _ = await refreshAfterControl()
-        } catch {
-            DiagnosticJournal.shared.failure(.control, "空调指令", error)
-            message = "\(command.title)：\(error.localizedDescription)"
+        await DiagnosticJournal.$operation.withValue(UUID()) {
+            do {
+                DiagnosticJournal.shared.record(.control, command == .openAir ? "开启空调" : "关闭空调", .begin)
+                let result = try await APIClient.shared.executeAir(command == .openAir,
+                                                                    targetTemperature: targetTemperature,
+                                                                    expectedCarID: context.carID,
+                                                                    expectedToken: context.token)
+                DiagnosticJournal.shared.record(.control, "空调指令已受理", .pending)
+                message = "\(command.title)：\(result)"
+                _ = await refreshAfterControl()
+            } catch {
+                DiagnosticJournal.shared.failure(.control, "空调指令", error)
+                message = "\(command.title)：\(error.localizedDescription)"
+            }
         }
     }
 
