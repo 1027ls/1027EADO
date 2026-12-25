@@ -70,9 +70,11 @@ struct DiagnosticsView: View {
                     ForEach(rows.reversed()) { row in
                         VStack(alignment: .leading, spacing: 5) {
                             HStack {
-                                Text(row.title).font(.subheadline.weight(.medium))
+                                Text(verbatim: row.title).font(.subheadline.weight(.medium))
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .textSelection(.enabled)
                                 Spacer()
-                                Text(row.state.rawValue).font(.caption.bold()).foregroundStyle(color(row.state))
+                                Text(row.state.rawValue).font(.caption.bold()).foregroundStyle(color(row.state)).fixedSize()
                             }
                             HStack {
                                 Text(row.area.rawValue)

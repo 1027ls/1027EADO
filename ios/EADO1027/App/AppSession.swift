@@ -512,36 +512,36 @@ final class AppSession: ObservableObject {
                     } else { state = .missingID }
                 }
                 guard loggedIn, owner == KeychainStore.sessionID, airControlContext() == context else { return }
-                let detail: String
+                let opening = command == .openAir
+                let notice: String
                 switch state {
                 case .completed:
-                    log.record(.control, command == .openAir ? "开启空调执行成功" : "关闭空调执行成功", .ok)
-                    detail = "执行成功"
+                    log.record(.control, opening ? "开启空调执行成功" : "关闭空调执行成功", .ok)
+                    notice = "\(command.title)：执行成功"
                 case .failed(let reason):
-                    log.record(.control, "空调执行失败", .failed)
-                    let note = reason.map { DiagnosticJournal.decodedMessage($0).trimmingCharacters(in: .whitespacesAndNewlines) }
-                    detail = note.flatMap { $0.isEmpty ? nil : "执行失败，" + String($0.prefix(160)) } ?? "执行失败"
-                case .timeout:
-                    log.record(.control, "空调执行超时", .timeout)
-                    detail = "车辆执行超时，请核实车况"
-                case .offline:
-                    log.record(.control, "空调执行时车辆离线", .offline)
-                    detail = "车辆离线，未确认执行结果"
+                    notice = log.recordAirFailure(opening: opening, kind: .failed, reason: reason)
+                case .timeout(let reason):
+                    notice = log.recordAirFailure(opening: opening, kind: .timeout, reason: reason)
+                case .offline(let reason):
+                    notice = log.recordAirFailure(opening: opening, kind: .offline, reason: reason)
                 case .missingID:
                     log.record(.control, "空调回执关联信息异常", .pending)
-                    detail = "提交成功，无法唯一关联回执，请查看操作记录"
+                    notice = "\(command.title)：提交成功，无法唯一关联回执，请查看操作记录"
                 case .expired:
                     log.record(.control, "空调回执查询授权失效", .auth)
-                    detail = "提交成功，查询回执时登录已失效，请查看操作记录"
+                    notice = "\(command.title)：提交成功，查询回执时登录已失效，请查看操作记录"
                 case .unavailable:
                     log.record(.control, "空调回执查询不可用", .pending)
-                    detail = "提交成功，暂时无法查询回执，请查看操作记录"
+                    notice = "\(command.title)：提交成功，暂时无法查询回执，请查看操作记录"
                 case .waiting:
                     log.record(.control, "尚未匹配空调最终回执", .pending)
-                    detail = "提交成功，尚未收到本次执行结果，请查看操作记录"
+                    notice = "\(command.title)：提交成功，尚未收到本次执行结果，请查看操作记录"
                 }
-                message = "\(command.title)：\(detail)"
+                message = notice
                 if !Task.isCancelled { _ = await refreshAfterControl() }
+            } catch CloudAirProtocol.Failure.rejected(let reason) {
+                guard loggedIn, airControlContext() == context else { return }
+                message = DiagnosticJournal.shared.recordAirFailure(opening: command == .openAir, kind: .rejected, reason: reason)
             } catch {
                 DiagnosticJournal.shared.failure(.control, "空调指令", error)
                 message = "\(command.title)：\(error.localizedDescription)"

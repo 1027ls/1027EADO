@@ -547,7 +547,24 @@ enum VehicleControlOutcome: Equatable {
 /// after the server explicitly confirms that this close action is redundant.
 enum VehicleControlReceipt {
     enum AirResult: Equatable {
-        case completed, failed(String?), timeout, offline, waiting, missingID, unavailable, expired
+        case completed, failed(String?), timeout(String?), offline(String?), waiting, missingID, unavailable, expired
+    }
+
+    // Only inspect the matched receipt or the direct response, never a neighbouring history row.
+    static func airFailureReason(_ response: [String: Any]) -> String? {
+        let objects = [response["data"] as? [String: Any] ?? [:], response]
+        let generic = ["成功", "操作成功", "执行成功", "指令执行成功", "请求成功", "提交成功", "已受理",
+                       "失败", "操作失败", "执行失败", "指令执行失败", "超时", "离线",
+                       "ok", "success", "completed", "failed", "failure", "runfailure", "timeout", "offline", "null"]
+        for key in ["resultDesc", "handleStatusDesc", "reason", "statusDesc", "error_description",
+                    "handleRemark", "remark", "message", "msg"] {
+            for object in objects {
+                guard let raw = object[key] as? String else { continue }
+                let note = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !note.isEmpty && !generic.contains(note.lowercased()) { return note }
+            }
+        }
+        return nil
     }
 
     // A successful submission only identifies the task. Never match a history row by time alone.
@@ -577,9 +594,9 @@ enum VehicleControlReceipt {
                 guard !descriptions.contains(where: { text in negative.contains(where: text.lowercased().contains) })
                 else { return .waiting }
                 results.append(.completed)
-            case "failed", "runfailure": results.append(.failed(descriptions.first { !$0.isEmpty }))
-            case "timeout": results.append(.timeout)
-            case "offline": results.append(.offline)
+            case "failed", "runfailure": results.append(.failed(airFailureReason(response)))
+            case "timeout": results.append(.timeout(airFailureReason(response)))
+            case "offline": results.append(.offline(airFailureReason(response)))
             default: return .waiting
             }
         }

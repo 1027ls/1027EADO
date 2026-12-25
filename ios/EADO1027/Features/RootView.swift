@@ -269,7 +269,7 @@ struct RootView: View {
             }
             .alert("提示", isPresented: $showingMessage) {
                 Button("好") { session.message = nil }
-            } message: { Text(session.message ?? "") }
+            } message: { Text(verbatim: session.message ?? "") }
     }
 
 }

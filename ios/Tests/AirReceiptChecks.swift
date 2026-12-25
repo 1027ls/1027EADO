@@ -29,8 +29,8 @@ enum AirReceiptChecks {
         precondition(history([with(["cmd":"closeAir"])]) == .waiting)
         precondition(history([with(["resultDesc":"指令执行失败"])]) == .waiting)
         precondition(history([with(["handleStatus":"Running"])]) == .waiting)
-        precondition(history([with(["handleStatus":"Timeout"])]) == .timeout)
-        precondition(history([with(["handleStatus":"Offline"])]) == .offline)
+        precondition(history([with(["handleStatus":"Timeout"])]) == .timeout(nil))
+        precondition(history([with(["handleStatus":"Offline"])]) == .offline(nil))
         precondition(history([with(["handleStatus":"RunFailure","resultDesc":"不满足执行条件"])]) == .failed("不满足执行条件"))
         precondition(history([["handleStatus":"Completed","taskId":"test-job"]]) == .waiting)
         precondition(history([["handleStatus":"Completed","cmd":"openAir"]]) == .waiting)
@@ -71,8 +71,8 @@ enum AirReceiptChecks {
         precondition(scoped([patch(["handleStatus": "Completed", "carId": "other"])]) == .waiting)
         precondition(scoped([patch(["handleStatus": "Completed", "cmd": "closeAir"])]) == .waiting)
         precondition(scoped([patch(["handleStatus": "Completed", "resultDesc": "指令执行失败"])]) == .waiting)
-        precondition(scoped([patch(["handleStatus": "Timeout"])]) == .timeout)
-        precondition(scoped([patch(["handleStatus": "Offline"])]) == .offline)
+        precondition(scoped([patch(["handleStatus": "Timeout"])]) == .timeout(nil))
+        precondition(scoped([patch(["handleStatus": "Offline"])]) == .offline(nil))
         for date in ["2026-01-05 11:59:50", "2026-01-05 12:00:18", "2026-01-05 12:00:01.xyz", ""] {
             let stale = patch(["cmdSendTime": date, "handleStatus": "Completed"])
             precondition(scoped([stale]) == .waiting)
@@ -82,6 +82,15 @@ enum AirReceiptChecks {
         precondition(Receipt.airDispatchWindow(["code": 0, "taskId": "a", "data": ["taskId": "b"]],
                                                sent: sent, received: sent) == nil)
         precondition(Receipt.airDispatchWindow(["code": 2], sent: sent, received: sent) == nil)
+        let reason = "请先关闭车门、引擎盖、后备箱、车锁，使车辆处于可远控状态"
+        precondition(scoped([patch(["handleStatus": "RunFailure", "resultDesc": reason,
+                                    "handleStatusDesc": "失败"])]) == .failed(reason))
+        precondition(scoped([patch(["handleStatus": "Failed", "resultDesc": " ",
+                                    "handleStatusDesc": "执行失败", "reason": reason])]) == .failed(reason))
+        precondition(scoped([patch(["handleStatus": "Timeout", "resultDesc": reason])]) == .timeout(reason))
+        precondition(scoped([patch(["handleStatus": "Offline", "message": reason])]) == .offline(reason))
+        precondition(scoped([patch(["handleStatus": "RunFailure", "msg": "成功"])]) == .failed(nil))
+        precondition(Receipt.airFailureReason(["msg": "操作失败", "data": ["resultDesc": reason]]) == reason)
         print("Air receipt checks passed")
     }
 }

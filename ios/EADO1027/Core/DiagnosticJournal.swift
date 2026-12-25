@@ -43,6 +43,33 @@ final class DiagnosticJournal: @unchecked Sendable {
         enqueue(area, event.description, state, number: number)
     }
 
+    enum AirFailure: String {
+        case rejected = "指令未受理"
+        case failed = "执行失败"
+        case timeout = "执行超时"
+        case offline = "车辆离线，未确认执行结果"
+    }
+
+    /// The alert, final log entry and exported text share one privacy-filtered message.
+    func recordAirFailure(opening: Bool, kind: AirFailure, reason: String?) -> String {
+        let state: State
+        switch kind {
+        case .failed, .rejected: state = .failed
+        case .timeout: state = .timeout
+        case .offline: state = .offline
+        }
+        let prefix = (opening ? "开启空调" : "关闭空调") + "：" + kind.rawValue
+        let detail: String
+        if let text = Self.message(reason) {
+            detail = text == "[已过滤]" ? "返回内容已过滤" : text
+        } else {
+            detail = "引力域未提供具体原因"
+        }
+        let notice = prefix + "，" + detail
+        enqueue(.control, notice, state)
+        return notice
+    }
+
     private func enqueue(_ area: Area, _ event: String, _ state: State, number: Int? = nil, response: String? = nil) {
         let row = Entry(id: UUID(), time: Date(), area: area, state: state, event: event, number: number,
                         response: response, trace: Self.operation.map { String($0.uuidString.prefix(8)) })

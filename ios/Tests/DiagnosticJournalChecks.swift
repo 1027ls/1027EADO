@@ -101,6 +101,21 @@ struct DiagnosticJournalChecks {
         let restored = try await logs.snapshot()
         let repairedText = DiagnosticJournal.report(restored.entries, incomplete: false)
         precondition(repairedText.contains("车辆离线") && !repairedText.contains("杞﹁締绂荤嚎"))
+        try await logs.clear()
+        let failure = "请先关闭车门、引擎盖、后备箱、车锁，使车辆处于可远控状态"
+        let popup = logs.recordAirFailure(opening: true, kind: .failed, reason: failure)
+        precondition(popup == "开启空调：执行失败，" + failure)
+        let result = try await logs.snapshot()
+        precondition(result.entries.count == 1 && result.entries.first?.event == popup && result.entries.first?.state == .failed)
+        precondition(DiagnosticJournal.report(result.entries, incomplete: false).contains(popup))
+        let timeout = logs.recordAirFailure(opening: false, kind: .timeout, reason: "激活车辆失败")
+        precondition(timeout.contains("关闭空调") && timeout.contains("激活车辆失败"))
+        let rejected = logs.recordAirFailure(opening: true, kind: .rejected, reason: "token 已过期")
+        precondition(rejected.contains("token 已过期"))
+        let hidden = logs.recordAirFailure(opening: true, kind: .failed, reason: "手机号13800000000")
+        precondition(!hidden.contains("13800000000"))
+        let emptyReason = logs.recordAirFailure(opening: true, kind: .failed, reason: nil)
+        precondition(emptyReason.contains("未提供具体原因"))
         print("DiagnosticJournal checks passed")
     }
 }

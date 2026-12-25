@@ -55,9 +55,13 @@ struct CloudAirProtocol {
 
     enum Failure: LocalizedError {
         case message(String)
+        case rejected(String?)
 
         var errorDescription: String? {
-            switch self { case .message(let value): return value }
+            switch self {
+            case .message(let value): return value
+            case .rejected(let reason): return reason ?? "空调指令未被受理"
+            }
         }
     }
 
@@ -114,7 +118,9 @@ struct CloudAirProtocol {
         let received = Date()
         try requireHTTP(response)
         let json = try object(data, fallback: "空调服务返回格式错误")
-        guard VehicleControlReceipt.requestSucceeded(json) else { throw Failure.message("空调指令未被受理") }
+        guard VehicleControlReceipt.requestSucceeded(json) else {
+            throw Failure.rejected(VehicleControlReceipt.airFailureReason(json))
+        }
         return Result(execution: VehicleControlReceipt.airResult(json, on: on, carID: carID),
                       taskID: VehicleControlReceipt.airTaskID(json),
                       window: VehicleControlReceipt.airDispatchWindow(json, sent: sent, received: received),
