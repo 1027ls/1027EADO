@@ -10,6 +10,21 @@ struct APIError: LocalizedError {
     var errorDescription: String? { message }
 }
 
+private struct ControlRejection: Error {
+    let kind: DiagnosticJournal.ControlFailure
+    let reason: String?
+
+    init(_ kind: DiagnosticJournal.ControlFailure, _ reason: String?) {
+        self.kind = kind
+        self.reason = reason
+    }
+}
+
+struct ControlNotice: LocalizedError {
+    let text: String
+    var errorDescription: String? { text }
+}
+
 extension DiagnosticJournal {
     func failure(_ area: Area, _ event: StaticString, _ error: Error) {
         if let api = error as? APIError {
@@ -392,7 +407,7 @@ actor APIClient {
 
     private func requireControlAuthorization(_ response: [String: Any]) throws {
         if VehicleControlReceipt.tokenRejected(response) {
-            throw APIError(message: "登录凭证已过期，请重新登录", isAuthenticationFailure: true)
+            throw ControlRejection(.authorization, VehicleControlReceipt.failureReason(response))
         }
     }
 
@@ -400,7 +415,7 @@ actor APIClient {
         let verify = try await request(path: "/app2/api/control/createPinVerifyCode", method: "POST", form: ["token": token], authenticated: false)
         try requireControlAuthorization(verify)
         guard int(verify["code"]) == 0 else {
-            throw APIError(message: "PIN 验证码获取失败")
+            throw ControlRejection(.verification, VehicleControlReceipt.failureReason(verify))
         }
         let challenge = (verify["data"] as? String) ?? (verify["data"] as? NSNumber)?.stringValue
         guard let challenge, !challenge.isEmpty else {
@@ -409,7 +424,10 @@ actor APIClient {
         let key = try await request(path: "/app2/api/v2/security/key", method: "GET",
                                     query: ["carId": carId, "moblie": "", "token": token], authenticated: false)
         try requireControlAuthorization(key)
-        guard int(key["code"]) == 0, let publicKey = key["data"] as? String else { throw APIError(message: "车辆公钥获取失败") }
+        guard int(key["code"]) == 0 else {
+            throw ControlRejection(.preparation, VehicleControlReceipt.failureReason(key))
+        }
+        guard let publicKey = key["data"] as? String else { throw APIError(message: "车辆公钥获取失败") }
         return (challenge, publicKey)
     }
 
@@ -448,6 +466,9 @@ actor APIClient {
             case .unavailableDoorReceipt: log.record(.control, "门锁回执不可用", .pending)
             }
             return outcome
+        } catch let rejection as ControlRejection {
+            let notice = log.recordControlFailure(name, kind: rejection.kind, reason: rejection.reason)
+            throw ControlNotice(text: notice)
         } catch {
             log.failure(.control, name, error)
             throw error
@@ -498,7 +519,7 @@ actor APIClient {
                 return .alreadyClosed
             }
             if isStow { stowReceiptLog.notice("\(command, privacy: .public) dispatch rejected") }
-            throw APIError(message: "指令发送失败")
+            throw ControlRejection(.rejected, VehicleControlReceipt.failureReason(result))
         }
         guard let taskID = VehicleControlReceipt.dispatchedTaskID(result) else {
             if isStow { stowReceiptLog.notice("\(command, privacy: .public) accepted without usable task identifier") }
@@ -551,15 +572,17 @@ actor APIClient {
                     stowReceiptLog.notice("\(command, privacy: .public) success after \(attempts, privacy: .public) checks, \(elapsed, privacy: .public) seconds")
                 }
                 return .completed
-            case .alreadyClosed:
+            case .alreadyClosed(let message):
                 if isStow {
                     stowReceiptLog.notice("\(command, privacy: .public) task confirmed target already closed")
                     return .alreadyClosed
                 }
-                throw APIError(message: "车辆确认此前已关闭")
-            case .failed:
+                throw ControlRejection(.rejected, message)
+            case .failed(let reason):
                 if isStow { stowReceiptLog.notice("\(command, privacy: .public) terminal failure") }
-                throw APIError(message: "执行失败，车辆未能完成本次指令")
+                throw ControlRejection(.failed, reason)
+            case .timeout(let reason): throw ControlRejection(.timeout, reason)
+            case .offline(let reason): throw ControlRejection(.offline, reason)
             case .pending: pending += 1
             case .incompatible: incompatible += 1
             }
@@ -577,7 +600,9 @@ actor APIClient {
                 switch VehicleControlReceipt.doorHistoryState(rows, taskID: taskID, carID: carId,
                                                               command: command, sentAt: sentAt) {
                 case .completed: return .completed
-                case .failed(let reason): throw APIError(message: "执行失败：" + reason)
+                case .failed(let reason): throw ControlRejection(.failed, reason)
+                case .timeout(let reason): throw ControlRejection(.timeout, reason)
+                case .offline(let reason): throw ControlRejection(.offline, reason)
                 case .pending: return .awaitingDoorReceipt
                 default: break
                 }
@@ -645,6 +670,18 @@ actor APIClient {
         let status = (response as? HTTPURLResponse)?.statusCode
         let ok = status.map { (200..<300).contains($0) } ?? false
         let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        // Limit error-body interpretation to the direct control endpoints.
+        // A failed receipt lookup cannot establish that execution failed.
+        if !ok, let json, let reason = VehicleControlReceipt.failureReason(json) {
+            let kind: DiagnosticJournal.ControlFailure?
+            switch DiagnosticJournal.Endpoint(path: path) {
+            case .verification: kind = .verification
+            case .key: kind = .preparation
+            case .dispatch: kind = .rejected
+            default: kind = nil
+            }
+            if let kind { throw ControlRejection(status == 401 ? .authorization : kind, reason) }
+        }
         if status == 401 || (authenticated && ok && int(json?["code"]) == 2) {
             throw APIError(message: "登录凭证已过期，请重新登录", isAuthenticationFailure: true, httpStatus: status)
         }

@@ -464,6 +464,8 @@ final class AppSession: ObservableObject {
             if loggedIn && controlContext() == context {
                 modelFeedback = result.modelFeedback(for: command, refreshWarning: warning)
             }
+        } catch let notice as ControlNotice {
+            message = notice.text
         } catch {
             message = "\(command.title)：\(error.localizedDescription)"
         }
@@ -587,23 +589,28 @@ final class AppSession: ObservableObject {
         let skipped = result.alreadyClosed.map {
             $0 == .closeWindow ? "车窗原本已关闭" : "天窗原本已关闭"
         }
-        DiagnosticJournal.shared.record(.control, "一键收车", result.stoppedAt == nil ? .ok : .stopped)
         if let step = result.stoppedAt, let reason = result.reason {
+            var headline = "收车在「\(stowStepTitle(step))」停止。"
             let detail: String
             switch reason {
-            case .interrupted: detail = "操作已中止，未继续后续步骤。"
+            case .interrupted:
+                DiagnosticJournal.shared.record(.control, "一键收车", .stopped)
+                detail = "操作已中止，未继续后续步骤。"
             case .notConfirmed(let outcome):
+                DiagnosticJournal.shared.record(.control, "一键收车", .stopped)
                 detail = "\(outcome.message)。后续步骤未发送。"
             case .failed(let error):
-                let summary = error.trimmingCharacters(in: .whitespacesAndNewlines)
-                detail = (summary.isEmpty ? "该步骤未完成。" : String(summary.prefix(160))) + "\n后续步骤未发送。"
+                let name: StaticString = step == .closeWindow ? "关车窗" : (step == .closeSunroof ? "关天窗" : "锁车")
+                headline = DiagnosticJournal.shared.recordStowFailure(step: name, reason: error)
+                detail = "后续步骤未发送。"
             }
             let earlier = (result.completed.filter { !result.alreadyClosed.contains($0) }.map(stowStepTitle) + skipped)
                 .joined(separator: "、")
             let confirmed = earlier.isEmpty ? nil : "已确认：\(earlier)"
-            message = ["收车在「\(stowStepTitle(step))」停止。", confirmed, detail]
+            message = [headline, confirmed, detail]
                 .compactMap { $0 }.joined(separator: "\n")
         } else {
+            DiagnosticJournal.shared.record(.control, "一键收车", .ok)
             let closedDetail = skipped.isEmpty ? nil : skipped.joined(separator: "；") + "。"
             message = ["收车完成：车窗、天窗已确认关闭，锁车成功。", closedDetail].compactMap { $0 }.joined(separator: "\n")
             if result.completed.last == .lock {
@@ -673,6 +680,8 @@ final class AppSession: ObservableObject {
             message = result == .completed ? "车外拍照成功" : "车外拍照：\(result.message)"
             try? await Task.sleep(for: .seconds(3))
             if let updated = try? await APIClient.shared.photos() { photos = updated }
+        } catch let notice as ControlNotice {
+            message = notice.text
         } catch { message = "车外拍照：\(error.localizedDescription)" }
     }
 

@@ -116,6 +116,28 @@ struct DiagnosticJournalChecks {
         precondition(!hidden.contains("13800000000"))
         let emptyReason = logs.recordAirFailure(opening: true, kind: .failed, reason: nil)
         precondition(emptyReason.contains("未提供具体原因"))
+        let cases: [(StaticString, DiagnosticJournal.ControlFailure, DiagnosticJournal.State)] = [
+            ("锁车", .failed, .failed), ("解锁", .timeout, .timeout), ("启动", .rejected, .failed),
+            ("熄火", .offline, .offline), ("车外拍照", .failed, .failed), ("开窗", .verification, .failed),
+            ("寻车", .preparation, .failed), ("闪灯", .authorization, .auth)
+        ]
+        for (name, kind, expected) in cases {
+            try await logs.clear()
+            let notice = logs.recordControlFailure(name, kind: kind, reason: failure)
+            let saved = try await logs.snapshot().entries
+            precondition(saved.count == 1 && saved.first?.event == notice && saved.first?.state == expected)
+            precondition(notice.hasSuffix(failure) && notice.hasPrefix(name.description))
+            precondition(DiagnosticJournal.report(saved, incomplete: false).contains(notice))
+        }
+        try await logs.clear()
+        let step = logs.recordControlFailure("关天窗", kind: .failed, reason: "检测到天窗障碍")
+        let stop = logs.recordStowFailure(step: "关天窗", reason: step)
+        let combined = try await logs.snapshot().entries
+        precondition(stop == "一键收车在「关天窗」停止。执行失败，检测到天窗障碍")
+        precondition(combined.contains { $0.event == stop && $0.state == .stopped })
+        let privateNotice = logs.recordControlFailure("锁车", kind: .failed, reason: "手机号13800000000")
+        precondition(!privateNotice.contains("13800000000"))
+        precondition(logs.recordControlFailure("启动", kind: .failed, reason: nil).contains("未提供具体原因"))
         print("DiagnosticJournal checks passed")
     }
 }

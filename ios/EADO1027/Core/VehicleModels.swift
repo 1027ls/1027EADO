@@ -551,17 +551,19 @@ enum VehicleControlReceipt {
     }
 
     // Only inspect the matched receipt or the direct response, never a neighbouring history row.
-    static func airFailureReason(_ response: [String: Any]) -> String? {
+    static func failureReason(_ response: [String: Any]) -> String? {
         let objects = [response["data"] as? [String: Any] ?? [:], response]
         let generic = ["成功", "操作成功", "执行成功", "指令执行成功", "请求成功", "提交成功", "已受理",
-                       "失败", "操作失败", "执行失败", "指令执行失败", "超时", "离线",
+                       "失败", "操作失败", "执行失败", "指令执行失败", "超时", "离线", "请求失败",
+                       "车辆返回执行失败", "指令执行超时", "执行超时", "指令发送失败", "指令未受理",
                        "ok", "success", "completed", "failed", "failure", "runfailure", "timeout", "offline", "null"]
         for key in ["resultDesc", "handleStatusDesc", "reason", "statusDesc", "error_description",
-                    "handleRemark", "remark", "message", "msg"] {
+                    "handleRemark", "remark", "errorMsg", "errorMessage", "message", "msg", "status_msg", "error"] {
             for object in objects {
                 guard let raw = object[key] as? String else { continue }
                 let note = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !note.isEmpty && !generic.contains(note.lowercased()) { return note }
+                let normalized = note.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "。.!！ "))
+                if !normalized.isEmpty && !generic.contains(normalized) { return note }
             }
         }
         return nil
@@ -594,9 +596,9 @@ enum VehicleControlReceipt {
                 guard !descriptions.contains(where: { text in negative.contains(where: text.lowercased().contains) })
                 else { return .waiting }
                 results.append(.completed)
-            case "failed", "runfailure": results.append(.failed(airFailureReason(response)))
-            case "timeout": results.append(.timeout(airFailureReason(response)))
-            case "offline": results.append(.offline(airFailureReason(response)))
+            case "failed", "runfailure": results.append(.failed(failureReason(response)))
+            case "timeout": results.append(.timeout(failureReason(response)))
+            case "offline": results.append(.offline(failureReason(response)))
             default: return .waiting
             }
         }
@@ -666,7 +668,9 @@ enum VehicleControlReceipt {
     enum State: Equatable {
         case completed
         case alreadyClosed(String)
-        case failed(String)
+        case failed(String?)
+        case timeout(String?)
+        case offline(String?)
         case pending
         case incompatible
     }
@@ -746,6 +750,11 @@ enum VehicleControlReceipt {
         case "completed":
             return .completed
         case "failed", "runfailure", "timeout", "offline":
+            for object in [envelope, data] where object["tboxCmd"] != nil {
+                guard let reported = object["tboxCmd"] as? String,
+                      reported.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == command.lowercased()
+                else { return .incompatible }
+            }
             let descriptions = ["handleStatusDesc", "resultDesc"]
                 .compactMap { (data[$0] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
@@ -753,14 +762,10 @@ enum VehicleControlReceipt {
                descriptions.allSatisfy({ matchesAlreadyClosed($0, command: command) }) {
                 return .alreadyClosed(message)
             }
-            if status == "offline" {
-                guard command == VehicleCommand.unlock.rawValue || command == VehicleCommand.lock.rawValue
-                else { return .incompatible }
-                return .failed(descriptions.first ?? "车辆离线，未确认执行结果")
-            }
-            if status == "timeout", let detail = descriptions.last { return .failed(detail) }
-            let fallback = status == "timeout" ? "车辆返回执行超时" : "车辆返回执行失败"
-            return .failed(descriptions.first ?? fallback)
+            let reason = failureReason(envelope)
+            if status == "offline" { return .offline(reason) }
+            if status == "timeout" { return .timeout(reason) }
+            return .failed(reason)
         case "initialized", "runing", "running":
             return .pending
         default:

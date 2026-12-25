@@ -125,7 +125,7 @@ enum VehicleStowChecks {
                 actual.append(command)
                 guard command == .closeSunroof else { return .completed }
                 let state = readReceipt(roofReceipt)
-                if case .failed(let description) = state { throw NSError(domain: description, code: 1) }
+                if case .failed(let description) = state { throw NSError(domain: description ?? "失败", code: 1) }
                 return state == .completed ? .completed : .unconfirmed
             }
             precondition(actual == (shouldLock ? expected : [.closeWindow, .closeSunroof]))
@@ -165,8 +165,11 @@ enum VehicleStowChecks {
         precondition(check([unlock, unlock]) == .incompatible)
         precondition(check([unlock], .lock) == .incompatible)
         precondition(check([change(["tboxCmd": "LockDoor"])], .lock) == .completed)
-        precondition(check([change(["handleStatus": "Timeout", "resultDesc": "激活车辆失败"])]) == .failed("激活车辆失败"))
+        precondition(check([change(["handleStatus": "Timeout", "resultDesc": "激活车辆失败"])]) == .timeout("激活车辆失败"))
         precondition(check([change(["handleStatus": "Running"])]) == .pending)
+        precondition(check([change(["handleStatus": "RunFailure", "resultDesc": "车辆未熄火",
+                                   "handleStatusDesc": "指令执行失败"])]) == .failed("车辆未熄火"))
+        precondition(check([change(["handleStatus": "Offline", "resultDesc": "车辆未唤醒"])]) == .offline("车辆未唤醒"))
         for values: History.Row in [["cmd": "LockDoor"], ["carId": "car-2"], ["carID": "car-2"],
                                     ["resultDesc": "激活车辆失败"], ["taskId": "door-8"],
                                     ["tboxCmd": "QueryCarStatus"], ["cmdSendTime": "2026-11-11 20:49:47.0"],
@@ -206,9 +209,29 @@ enum VehicleStowChecks {
         precondition(readReceipt(["handleStatus": "Initialized"]) == .pending)
         precondition(readReceipt(["handleStatus": "Runing"]) == .pending)
         precondition(readReceipt(["handleStatus": "Timeout", "handleStatusDesc": "控制器响应超时"])
-                     == .failed("控制器响应超时"))
-        precondition(readReceipt(["handleStatus": "RunFailure"]) == .failed("车辆返回执行失败"))
-        precondition(readReceipt(["handleStatus": "Failed", "handleCode": 0]) == .failed("车辆返回执行失败"))
+                     == .timeout("控制器响应超时"))
+        precondition(readReceipt(["handleStatus": "RunFailure"]) == .failed(nil))
+        typealias Receipt = VehicleControlReceipt
+        let commands = VehicleCommand.allCases.filter { $0.requiresControlPIN }.map(\.rawValue) + ["photograph"]
+        for command in commands {
+            func receipt(_ fields: [String: Any]) -> Receipt.State {
+                let data: [String: Any] = ["taskID": "task-3", "carId": "car-1", "tboxCmd": command,
+                                            "handleStatus": "RunFailure", "handleStatusDesc": "指令执行失败"]
+                return Receipt.state(["code": 0, "msg": "成功", "data": data.merging(fields) { _, new in new }],
+                                     taskID: "task-3", carID: "car-1", command: command)
+            }
+            precondition(receipt(["resultDesc": "车门未关闭"]) == .failed("车门未关闭"))
+            precondition(receipt(["resultDesc": "失败。", "reason": "车辆未熄火"]) == .failed("车辆未熄火"))
+            precondition(receipt(["handleStatus": "Offline", "message": "唤醒失败"]) == .offline("唤醒失败"))
+            precondition(receipt(["handleStatus": "Timeout", "resultDesc": "网络信号弱"]) == .timeout("网络信号弱"))
+            precondition(receipt(["handleStatus": "Running", "resultDesc": "车门未关闭"]) == .pending)
+            precondition(receipt(["tboxCmd": "QueryCarStatus", "resultDesc": "唤醒失败"]) == .incompatible)
+            precondition(receipt(["taskID": "other", "resultDesc": "车门未关闭"]) == .incompatible)
+            precondition(receipt(["carId": "car-2", "resultDesc": "车门未关闭"]) == .incompatible)
+            precondition(receipt([:]) == .failed(nil))
+        }
+        precondition(Receipt.failureReason(["msg": "失败", "data": ["errorMsg": "车辆未熄火"]]) == "车辆未熄火")
+        precondition(readReceipt(["handleStatus": "Failed", "handleCode": 0]) == .failed(nil))
     }
 
     static func verifyAlreadyClosedReplies() {
@@ -236,9 +259,9 @@ enum VehicleStowChecks {
                      == .alreadyClosed(roof))
         precondition(readReceipt(["taskId": "roof-8", "handleStatus": "Failed", "handleStatusDesc": roof])
                      == .incompatible)
-        precondition(readReceipt(["handleStatus": "Timeout", "handleStatusDesc": roof]) == .failed(roof))
+        precondition(readReceipt(["handleStatus": "Timeout", "handleStatusDesc": roof]) == .timeout(roof))
         precondition(readReceipt(["handleStatus": "Runing", "handleStatusDesc": roof]) == .pending)
         precondition(readReceipt(["handleStatus": "Failed", "handleStatusDesc": roof, "resultDesc": "控制器响应超时"])
-                     == .failed(roof))
+                     == .failed("控制器响应超时"))
     }
 }

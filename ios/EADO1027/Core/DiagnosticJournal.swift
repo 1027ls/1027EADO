@@ -43,30 +43,49 @@ final class DiagnosticJournal: @unchecked Sendable {
         enqueue(area, event.description, state, number: number)
     }
 
-    enum AirFailure: String {
+    enum ControlFailure: String {
+        case verification = "控车验证失败"
+        case preparation = "控车准备失败"
+        case authorization = "登录凭证已过期，请重新登录"
         case rejected = "指令未受理"
         case failed = "执行失败"
         case timeout = "执行超时"
         case offline = "车辆离线，未确认执行结果"
     }
 
-    /// The alert, final log entry and exported text share one privacy-filtered message.
-    func recordAirFailure(opening: Bool, kind: AirFailure, reason: String?) -> String {
+    func recordAirFailure(opening: Bool, kind: ControlFailure, reason: String?) -> String {
+        recordControlFailure(opening ? "开启空调" : "关闭空调", kind: kind, reason: reason)
+    }
+
+    /// Only the filtered notice leaves the journal for the popup and combined actions.
+    func recordControlFailure(_ action: StaticString, kind: ControlFailure, reason: String?) -> String {
         let state: State
         switch kind {
-        case .failed, .rejected: state = .failed
+        case .failed, .rejected, .verification, .preparation: state = .failed
+        case .authorization: state = .auth
         case .timeout: state = .timeout
         case .offline: state = .offline
         }
-        let prefix = (opening ? "开启空调" : "关闭空调") + "：" + kind.rawValue
+        let prefix = action.description + "：" + kind.rawValue
         let detail: String
         if let text = Self.message(reason) {
             detail = text == "[已过滤]" ? "返回内容已过滤" : text
         } else {
             detail = "引力域未提供具体原因"
         }
-        let notice = prefix + "，" + detail
+        let notice = detail == kind.rawValue || (kind == .authorization && reason == nil)
+            ? prefix : prefix + "，" + detail
         enqueue(.control, notice, state)
+        return notice
+    }
+
+    func recordStowFailure(step: StaticString, reason: String) -> String {
+        // Stow may also stop on a local error. Never log arbitrary error descriptions.
+        let prefix = (step.description == "关车窗" ? "关窗" : step.description) + "："
+        let text = reason.hasPrefix(prefix) ? String(reason.dropFirst(prefix.count)) : reason
+        let detail = Self.message(text) ?? "该步骤未完成"
+        let notice = "一键收车在「" + step.description + "」停止。" + (detail == "[已过滤]" ? "返回内容已过滤" : detail)
+        enqueue(.control, notice, .stopped)
         return notice
     }
 
@@ -235,7 +254,8 @@ extension DiagnosticJournal {
 
     private typealias Object = [String: Any]
     private static let messageKeys = ["msg", "message", "error", "error_description", "status_msg",
-                                      "handleStatusDesc", "resultDesc", "statusDesc", "reason"]
+                                      "handleStatusDesc", "resultDesc", "statusDesc", "reason",
+                                      "handleRemark", "remark", "errorMsg", "errorMessage"]
     private static let codeKeys = ["code", "status_code", "statusCode", "resultCode", "errorCode"]
     private static let knownWords: Set<String> = [
         "invalid_grant", "invalid_request", "invalid_client", "invalid_token", "unauthorized", "forbidden",

@@ -90,7 +90,7 @@ enum AirReceiptChecks {
         precondition(scoped([patch(["handleStatus": "Timeout", "resultDesc": reason])]) == .timeout(reason))
         precondition(scoped([patch(["handleStatus": "Offline", "message": reason])]) == .offline(reason))
         precondition(scoped([patch(["handleStatus": "RunFailure", "msg": "成功"])]) == .failed(nil))
-        precondition(Receipt.airFailureReason(["msg": "操作失败", "data": ["resultDesc": reason]]) == reason)
+        precondition(Receipt.failureReason(["msg": "操作失败", "data": ["resultDesc": reason]]) == reason)
         print("Air receipt checks passed")
     }
 }

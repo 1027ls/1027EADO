@@ -119,7 +119,7 @@ struct CloudAirProtocol {
         try requireHTTP(response)
         let json = try object(data, fallback: "空调服务返回格式错误")
         guard VehicleControlReceipt.requestSucceeded(json) else {
-            throw Failure.rejected(VehicleControlReceipt.airFailureReason(json))
+            throw Failure.rejected(VehicleControlReceipt.failureReason(json))
         }
         return Result(execution: VehicleControlReceipt.airResult(json, on: on, carID: carID),
                       taskID: VehicleControlReceipt.airTaskID(json),
