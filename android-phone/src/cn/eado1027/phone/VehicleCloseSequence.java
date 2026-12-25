@@ -89,6 +89,9 @@ final class VehicleCloseSequence {
                 }
             }
             return snapshot;
+        } catch (Rejected e) {
+            publish(snapshot.completed, snapshot.step, "failed", "", e.getMessage(), listener);
+            return snapshot;
         } catch (IOException failure) {
             String reason = failure.getMessage() == null ? "请求未完成，请核对车辆状态。" : failure.getMessage();
             String state = "sending".equals(snapshot.state) || "waiting".equals(snapshot.state)
@@ -96,6 +99,9 @@ final class VehicleCloseSequence {
             publish(snapshot.completed, snapshot.step, state, snapshot.taskId, reason, listener);
             throw failure;
         }
+    }
+    static final class Rejected extends IOException {
+        Rejected(String notice) { super(notice); }
     }
     static final class AlreadyClosed extends IOException {
         AlreadyClosed(String cmd) { super("CloseWindow".equals(cmd) ? "车窗已关闭" : "天窗已关闭"); }

@@ -64,8 +64,9 @@ final class CloudAirProtocol {
     }
     static final class Result {
         final JSONObject response;
-        final long dispatchedAt;
-        Result(JSONObject response, long dispatchedAt) {
+        final long dispatchedAt, receivedAt;
+        Result(JSONObject response, long dispatchedAt, long receivedAt) {
+            this.receivedAt = receivedAt;
             this.response = response;
             this.dispatchedAt = dispatchedAt;
         }
@@ -134,7 +135,7 @@ final class CloudAirProtocol {
                 "application/json; charset=utf-8", payload.toString(), CloudProfile.AGENT, headers);
         JSONObject result = json(response, "control");
         requireCodeZero(result, "control", "空调指令未被受理");
-        return new Result(result, dispatchedAt);
+        return new Result(result, dispatchedAt, clock.now());
     }
 
     private static String openToken(String inCallToken, Credentials credentials, ScopeGuard guard,
@@ -195,7 +196,15 @@ final class CloudAirProtocol {
                                  String type, String body, String agent, Map<String, String> headers)
             throws IOException {
         guard.check();
-        Response response = transport.post(address, type, body, agent, headers);
+        long start = System.nanoTime();
+        Response response = null;
+        try {
+            response = transport.post(address, type, body, agent, headers);
+        } finally {
+            JSONObject json = null;
+            if (response != null && response.body != null) try { json = new JSONObject(response.body); } catch (JSONException ignored) {}
+            DiagnosticJournal.response(address.split("\\?",2)[0],response == null ? 0 : response.status,start,json);
+        }
         guard.check();
         return response;
     }
@@ -204,6 +213,12 @@ final class CloudAirProtocol {
             throw failure("空调服务请求失败", stage, -1, response == null ? -1 : response.status);
     }
     private static JSONObject json(Response response, String stage) throws IOException {
+        if ("control".equals(stage) && response != null && response.status >= 400 && response.body != null) {
+            try {
+                String detail = DiagnosticJournal.reason(new JSONObject(response.body));
+                if (!detail.isEmpty()) throw failure("指令未受理，" + detail,stage,-1,response.status);
+            } catch (JSONException ignored) {}
+        }
         requireHttp(response, stage);
         try { return new JSONObject(response.body); }
         catch (JSONException invalid) { throw failure("空调服务返回格式错误", stage, -1, response.status); }
@@ -211,7 +226,10 @@ final class CloudAirProtocol {
     private static void requireCodeZero(JSONObject result, String stage, String fallback)
             throws ProtocolException {
         int code = result.optInt("code", -1);
-        if (code != 0) throw failure(fallback, stage, code, 200);
+        if (code != 0) {
+            String detail = "control".equals(stage) ? DiagnosticJournal.reason(result) : "";
+            throw failure(detail.isEmpty() ? fallback : "指令未受理，" + detail, stage, code, 200);
+        }
     }
     private static ProtocolException failure(String message, String stage, int code, int status) {
         String suffix = code != -1 ? "（" + code + "）" : status != -1 && (status < 200 || status >= 300)
@@ -266,21 +284,60 @@ final class CloudAirProtocol {
      */
     static JSONObject matchReceipt(JSONArray history, boolean on, String expectedCarId,
                                    String dispatchTaskId, long dispatchedAt, JSONArray baseline) {
-        if (history == null || expectedCarId == null || expectedCarId.isEmpty()) return null;
-        String command = on ? "openAir" : "closeAir";
-        String taskId = safe(dispatchTaskId);
-        if (taskId.isEmpty()) return null;
-        JSONObject match = null;
-        for (int i = 0; i < history.length(); i++) {
-            JSONObject item = history.optJSONObject(i);
-            if (item == null || !command.equalsIgnoreCase(item.optString("tboxCmd", ""))) continue;
-            String recordCar = item.optString("carId", "");
-            if (!recordCar.isEmpty() && !expectedCarId.equals(recordCar)) continue;
-            if (!taskId.equals(item.optString("taskId", ""))) continue;
-            if (match != null) return null;
-            match = item;
+        // Without a measured end time only an explicit task reference is usable.
+        return matchReceipt(history,on,expectedCarId,dispatchTaskId,dispatchedAt,-1L);
+    }
+
+    private static boolean malformed(JSONObject row) {
+        if (row == null) return false;
+        for (String key : new String[]{"taskId","taskID","taskid","task_id"}) {
+            if (row.isNull(key)) continue;
+            String raw = row.optString(key,"").trim();
+            if (raw.matches("(?i)0|-1|null|undefined|")) continue;
+            if (!(row.opt(key) instanceof String || row.opt(key) instanceof Number)
+                    || VehicleOperations.task(row).isEmpty() || !raw.matches("[A-Za-z0-9_.-]{1,256}")) return true;
         }
-        return match;
+        return false;
+    }
+
+    static boolean validWindow(JSONObject response) {
+        if (malformed(response) || malformed(response.optJSONObject("data"))) return false;
+        if (!VehicleOperations.task(response).isEmpty()) return true;
+        JSONObject nested=response.optJSONObject("data");
+        return nested==null || VehicleOperations.task(nested).isEmpty();
+    }
+
+    // Prefer exact IDs. Limit the fallback to the original POST, never to the polling time.
+    static JSONObject matchReceipt(JSONArray rows, boolean on, String car, String task, long sent, long received) {
+        if (rows == null || car == null || car.isEmpty() || task == null) return null;
+        String command = on ? "openAir" : "closeAir";
+        JSONObject exact = null, candidate = null;
+        long first = sent / 1000 * 1000 - 1000, last = Math.min(sent+5000, received+1000);
+        int candidates=0;
+        for (int i=0; i<rows.length(); i++) {
+            JSONObject item=rows.optJSONObject(i);
+            if (item==null) continue;
+            boolean named=false, conflict=false;
+            for (String key:new String[]{"cmd","tboxCmd"}) if (item.has(key)) {
+                if (command.equalsIgnoreCase(VehicleOperations.text(item,key))) named=true;
+                else conflict=true;
+            }
+            for (java.util.Iterator<String> it=item.keys();it.hasNext();) {
+                String k=it.next();
+                if (k.equalsIgnoreCase("carId") && !car.equals(VehicleOperations.text(item,k))) conflict=true;
+            }
+            String id=VehicleOperations.task(item);
+            if (!task.isEmpty() && task.equals(id)) {
+                if (exact!=null || !named || conflict || malformed(item)) return null;
+                exact=item;
+            }
+            if (received < sent || !named || conflict) continue;
+            Long time=recordTime(item.optString("cmdSendTime",""));
+            if (time==null || time<first || time>last) continue;
+            candidates++;
+            if (!malformed(item) && (task.isEmpty() || id.isEmpty())) candidate=item;
+        }
+        return exact!=null ? exact : candidates==1 ? candidate : null;
     }
     static Long recordTime(String value) {
         if (value == null || !value.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?"))

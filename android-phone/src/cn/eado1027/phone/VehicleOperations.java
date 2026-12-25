@@ -36,7 +36,8 @@ final class VehicleOperations {
         millis = timestamp(raw);
         time = millis < 0 ? "时间未知" : raw.substring(0,19);
         status = status(text(row,"handleStatus","handleStatusDesc","statusDesc","status","result"));
-        String info = safe(text(row,"resultDesc","message","msg","remark","handleRemark","handleStatusDesc"),160);
+        String info = "Failed".equals(terminal(row)) ? DiagnosticJournal.reason(row)
+                : safe(DiagnosticJournal.repair(text(row,"resultDesc","message","msg","remark","handleRemark","handleStatusDesc")),160);
         detail = info.equals(status) ? "" : info;
     }
 
@@ -152,7 +153,7 @@ final class VehicleOperations {
             if ("carId".equalsIgnoreCase(key) && !car.equals(text(obj,key))) return false;
         }
         for (String key : ACTIONS) {
-            if (!isDoor(cmd) && !key.equals("cmd")) continue;
+            if (!isDoor(cmd) && !key.equals("cmd") && !key.equals("tboxCmd")) continue;
             if (obj.has(key) && !cmd.equalsIgnoreCase(text(obj,key))) return false;
         }
         return true;

@@ -166,14 +166,14 @@ public final class CloudVehicleClient {
         final long generation, dispatchedAt;
         final String carId, taskId;
         final boolean on;
-        final JSONArray baseline;
-        AirReceiptContext(Scope scope, boolean on, String taskId, long dispatchedAt, JSONArray baseline) {
+        final long receivedAt;
+        AirReceiptContext(Scope scope, boolean on, String taskId, long dispatchedAt, long receivedAt) {
             generation = scope.generation;
             carId = scope.carId;
             this.on = on;
             this.taskId = taskId;
             this.dispatchedAt = dispatchedAt;
-            this.baseline = baseline;
+            this.receivedAt = receivedAt;
         }
     }
     private static final class CameraMedia {
@@ -189,6 +189,7 @@ public final class CloudVehicleClient {
 
     public CloudVehicleClient(Context context) {
         app = context.getApplicationContext();
+        DiagnosticJournal.init(app.getNoBackupFilesDir());
         sessionFile = new AtomicFile(new File(context.getApplicationContext().getNoBackupFilesDir(), "cloud-session.enc"));
         statusCache = new VehicleStatusCache(context.getApplicationContext().getNoBackupFilesDir());
         if (sessionFile.getBaseFile().exists()) {
@@ -586,12 +587,15 @@ public final class CloudVehicleClient {
             if (row != null) { data = row; state = VehicleOperations.terminal(row); }
         }
         if (data == null) data = new JSONObject();
-        String raw = VehicleOperations.text(data,"handleStatus");
         if ("Failed".equals(state) && VehicleOperations.closedReceipt(data, cmd)) state = "VerifiedClosed";
-        String detail = VehicleOperations.safe(VehicleOperations.text(data,"resultDesc","handleStatusDesc"),160);
-        if ("Timeout".equalsIgnoreCase(raw) || "TimedOut".equalsIgnoreCase(raw)) detail = "执行超时 " + detail;
-        if ("Offline".equalsIgnoreCase(raw)) detail = "车辆离线 " + detail;
-        put(data,"handleStatusDesc",detail.trim());
+        String label = VehicleOperations.label(cmd);
+        if ("Failed".equals(state) && DiagnosticJournal.reason(data).isEmpty()) {
+            String detail=DiagnosticJournal.reason(result);
+            if (!detail.isEmpty()) put(data,"reason",detail);
+        }
+        String notice = "VerifiedClosed".equals(state) ? label+"：已确认关闭" : DiagnosticJournal.outcome(label,data);
+        put(data,"notice",notice);
+        put(data,"handleStatusDesc",DiagnosticJournal.reason(data));
         put(data,"handleStatus",state.isEmpty() ? "Pending" : state);
         put(result,"data",data);
         synchronized (stateLock) {
@@ -691,9 +695,6 @@ public final class CloudVehicleClient {
             }
             scope = authenticatedScope(true);
             final Scope target = scope;
-            // Control does not depend on the availability of history. Only a
-            // task ID returned by this dispatch can later prove its receipt.
-            final JSONArray baseline = null;
             final JSONObject cached;
             synchronized (stateLock) { checkGeneration(target.generation); cached = copy(session); }
             CloudAirProtocol.Credentials credentials = new CloudAirProtocol.Credentials() {
@@ -733,12 +734,29 @@ public final class CloudVehicleClient {
             String handle = UUID.randomUUID().toString();
             synchronized (stateLock) {
                 checkGeneration(target.generation);
-                airReceipts.put(handle, new AirReceiptContext(target, on, taskId, accepted.dispatchedAt, baseline));
+                long received = CloudAirProtocol.validWindow(accepted.response) ? accepted.receivedAt : -1;
+                airReceipts.put(handle, new AirReceiptContext(target, on, taskId, accepted.dispatchedAt, received));
                 while (airReceipts.size() > 8) airReceipts.remove(airReceipts.keySet().iterator().next());
                 pendingAirHandle = handle;
                 pendingControlUntil = System.currentTimeMillis() + 30_000;
             }
-            return airAcceptedResult(temperature, handle);
+            JSONObject answer = airAcceptedResult(temperature, handle);
+            JSONObject direct = accepted.response.optJSONObject("data");
+            String cmd = on ? "openAir" : "closeAir";
+            boolean consistent = direct == null || (airScope(direct,target.carId,cmd)
+                    && (!accepted.response.has("handleStatus") || !direct.has("handleStatus")
+                    || VehicleOperations.text(accepted.response,"handleStatus").equalsIgnoreCase(VehicleOperations.text(direct,"handleStatus"))));
+            if (direct == null || !direct.has("handleStatus")) direct=accepted.response;
+            if (consistent && CloudAirProtocol.validWindow(accepted.response) && !VehicleOperations.terminal(direct).isEmpty()
+                    && airScope(accepted.response,target.carId,cmd)) {
+                if (DiagnosticJournal.reason(direct).isEmpty()) put(direct,"reason",DiagnosticJournal.reason(accepted.response));
+                put(answer,"notice",DiagnosticJournal.outcome(VehicleOperations.label(cmd),direct));
+                put(answer,"state","Completed".equals(VehicleOperations.terminal(direct)) ? "completed" : "failed");
+                synchronized(stateLock) {
+                    if (handle.equals(pendingAirHandle)) { pendingAirHandle=null; pendingControlUntil=0; }
+                }
+            }
+            return answer;
         } catch (IOException error) {
             if (dispatched[0]) synchronized (stateLock) {
                 // A timeout after dispatch must not invite an immediate duplicate command.
@@ -775,18 +793,13 @@ public final class CloudVehicleClient {
         }
         Scope scope = scope(true);
         if (scope.generation != context.generation || !scope.carId.equals(context.carId)) throw new SessionChangedException();
-        if (context.taskId.isEmpty()) {
-            // Time/command similarity cannot uniquely identify our dispatch:
-            // another control endpoint may have sent the same action.
-            checkScope(scope);
-            return airReceiptResult("", null);
-        }
         scope = authenticatedScope(true);
         if (scope.generation != context.generation || !scope.carId.equals(context.carId)) throw new SessionChangedException();
         JSONArray history = readAirHistory(scope);
         JSONObject matching = CloudAirProtocol.matchReceipt(history, context.on, context.carId,
-                context.taskId, context.dispatchedAt, context.baseline);
-        JSONObject result = airReceiptResult(context.taskId, matching);
+                context.taskId, context.dispatchedAt, context.receivedAt);
+        JSONObject result = matchedAirResult(matching);
+        if (matching!=null) put(result,"notice",DiagnosticJournal.outcome(context.on?"开启空调":"关闭空调",matching));
         synchronized (stateLock) {
             checkGeneration(context.generation);
             if (receiptHandle.equals(pendingAirHandle) && !"pending".equals(result.optString("state"))) {
@@ -814,7 +827,7 @@ public final class CloudVehicleClient {
     }
 
     private JSONArray readAirHistory(Scope scope) throws IOException {
-        return airHistoryData(historyPage(scope, 0, 6));
+        return airHistoryData(historyPage(scope, 0, 20));
     }
 
     private JSONObject historyPage(Scope scope, int page, int size) throws IOException {
@@ -831,44 +844,36 @@ public final class CloudVehicleClient {
 
     static JSONArray airHistoryData(JSONObject result) throws IOException {
         requireSuccess(result, false);
-        JSONObject wrapper = result.optJSONObject("data");
-        if (wrapper == null) throw new IOException("车辆服务返回空调回执格式错误");
-        Object records = wrapper.opt("data");
-        if (records == null || records == JSONObject.NULL) return new JSONArray();
-        if (!(records instanceof JSONArray)) throw new IOException("车辆服务返回空调回执列表格式错误");
-        return (JSONArray) records;
+        return VehicleOperations.rows(result);
+    }
+
+    private static boolean airScope(JSONObject object,String car,String cmd) {
+        for (String key:new String[]{"cmd","tboxCmd"})
+            if (object.has(key) && !cmd.equalsIgnoreCase(VehicleOperations.text(object,key))) return false;
+        return (!object.has("carId") || car.equals(VehicleOperations.text(object,"carId")))
+                && (!object.has("carID") || car.equals(VehicleOperations.text(object,"carID")));
     }
 
     static String airDispatchTaskId(JSONObject response) {
-        JSONObject data = response.optJSONObject("data");
-        Object raw = data == null ? response.opt("taskId") : data.opt("taskId");
-        if (!(raw instanceof String || raw instanceof Number)) return "";
-        String value = String.valueOf(raw).trim();
-        return value.isEmpty() || value.length() > 256 || "null".equalsIgnoreCase(value) || "0".equals(value) || "-1".equals(value)
-                ? "" : value;
+        String task = VehicleOperations.task(response);
+        return task.matches("(?i)null|undefined") || !CloudAirProtocol.validWindow(response) ? "" : task;
     }
 
     static JSONObject airReceiptResult(String dispatchTaskId, JSONObject matching) {
         JSONObject result = new JSONObject();
         if (dispatchTaskId == null || dispatchTaskId.isEmpty()) {
-            put(result, "state", "unconfirmed");
-            put(result, "message", "指令已受理，服务端未返回可唯一关联的任务编号，尚未确认执行结果");
+            put(result,"state","unconfirmed");
+            put(result,"message","尚未确认执行结果");
             return result;
         }
-        String state = "pending", message = "尚未取得与本次空调指令对应的最终执行回执";
-        if (matching != null) {
-            String status = matching.optString("handleStatus", "");
-            if ("Completed".equalsIgnoreCase(status)) {
-                state = "completed"; message = "空调指令执行成功";
-            } else if ("RunFailure".equalsIgnoreCase(status) || "Failed".equalsIgnoreCase(status)) {
-                state = "failed";
-                String description = matching.optString("resultDesc", "");
-                message = description.isEmpty() || description.length() > 160 || description.contains("token") || description.contains("http")
-                        ? "空调指令执行失败" : description;
-            }
-        }
-        put(result, "state", state);
-        put(result, "message", message);
+        return matchedAirResult(matching);
+    }
+
+    private static JSONObject matchedAirResult(JSONObject matching) {
+        JSONObject result = new JSONObject();
+        String state=VehicleOperations.terminal(matching);
+        put(result,"state",state.isEmpty()?"pending":state.toLowerCase(Locale.ROOT));
+        put(result,"message",state.isEmpty()?"尚未匹配到本次空调指令的最终回执":DiagnosticJournal.reason(matching));
         return result;
     }
 
@@ -952,6 +957,9 @@ public final class CloudVehicleClient {
                 "loading", "false", "toast", "false", "ErrorAutoProjectile", "false");
     }
     private static JSONObject http(String address, String method, String body) throws IOException {
+        long started=System.nanoTime();
+        int httpStatus=0;
+        JSONObject parsed=null;
         if (Looper.myLooper() == Looper.getMainLooper()) throw new IOException("请在后台读取车辆数据");
         CloudProfile.requireEnabled();
         URL url = new URL(address);
@@ -976,22 +984,33 @@ public final class CloudVehicleClient {
                 connection.setFixedLengthStreamingMode(bytes.length);
                 try (OutputStream out = connection.getOutputStream()) { out.write(bytes); }
             }
-            int status = connection.getResponseCode();
-            if (status == 401) {
+            httpStatus = connection.getResponseCode();
+            InputStream stream = httpStatus >= 400 ? connection.getErrorStream() : connection.getInputStream();
+            if (stream != null) try (InputStream in=stream) {
+                byte[] bytes = readLimited(in,MAX_RESPONSE);
+                try { parsed=new JSONObject(new String(bytes, StandardCharsets.UTF_8)); }
+                catch (JSONException invalid) { /* keep HTTP error handling independent of body */ }
+            }
+            if (httpStatus == 401) {
                 if (address.startsWith(REFRESH + "?")) throw new IOException("续期服务暂不可用，请稍后重试或重新登录");
                 throw new SessionExpiredException();
             }
-            if (status == 403) throw new ApiException("该功能未获授权", 403);
-            if (status < 200 || status >= 300) throw new IOException("车辆服务请求失败（HTTP " + status + "）");
-            byte[] bytes;
-            try (InputStream in = connection.getInputStream()) { bytes = readLimited(in, MAX_RESPONSE); }
-            try { return new JSONObject(new String(bytes, StandardCharsets.UTF_8)); }
-            catch (JSONException invalid) { throw new IOException("车辆服务返回格式错误"); }
+            if (httpStatus < 200 || httpStatus >= 300) {
+                String reason = url.getPath().endsWith("/execute") ? DiagnosticJournal.reason(parsed) : "";
+                if (httpStatus==403) throw new ApiException(reason.isEmpty()?"该功能未获授权":reason,403);
+                if (!reason.isEmpty()) throw new ApiException(reason,httpStatus);
+                throw new IOException("车辆服务请求失败（HTTP " + httpStatus + "）");
+            }
+            if (parsed == null) throw new IOException("车辆服务返回格式错误");
+            return parsed;
         } catch (javax.net.ssl.SSLException error) {
             throw new IOException("车辆服务安全连接失败，请检查手机日期和网络");
         } catch (java.net.SocketTimeoutException error) {
             throw new IOException("车辆服务连接超时，请稍后重试");
-        } finally { connection.disconnect(); }
+        } finally {
+            connection.disconnect();
+            DiagnosticJournal.response(url.getPath(),httpStatus,started,parsed);
+        }
     }
 
     static void requireSuccess(JSONObject json, boolean allow200) throws IOException {
@@ -999,9 +1018,8 @@ public final class CloudVehicleClient {
         if (allow200 && json.optBoolean("success", false)) return;
         if (VehicleOperations.expired(json)) throw new SessionExpiredException();
         if (code == 0 || allow200 && code == 200) return;
-        String message = firstText(json, "msg", "message");
-        if (VehicleOperations.safe(message,160).isEmpty())
-            message = "车辆服务未完成请求";
+        String message = DiagnosticJournal.reason(json);
+        if (message.isEmpty()) message = "引力域未提供具体原因";
         throw new ApiException(message + "（" + code + "）", code);
     }
     static JSONObject objectData(JSONObject json) throws IOException {

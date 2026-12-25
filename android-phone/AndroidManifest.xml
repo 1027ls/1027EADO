@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="cn.eado1027.phone" android:versionCode="22" android:versionName="1.5.13">
+    package="cn.eado1027.phone" android:versionCode="23" android:versionName="1.5.14">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -39,6 +39,7 @@
                 <data android:scheme="eado-track" />
             </intent-filter>
         </activity>
+        <activity android:name=".DiagnosticsActivity" android:exported="false" />
         <activity android:name=".DashcamActivity" android:exported="false" />
         <activity android:name=".DrivingActivity" android:exported="false" />
         <activity android:name=".CarQrScannerActivity" android:exported="false" />

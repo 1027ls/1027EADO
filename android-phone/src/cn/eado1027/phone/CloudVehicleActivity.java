@@ -64,7 +64,58 @@ public final class CloudVehicleActivity extends Activity {
     private EditText phoneInput, codeInput;
     private String phone = "", message = "", statusError = "", locationError = "";
     private String taskId = "", commandMessage = "";
-    private int receiptChecks;
+    private final Poll normal = new Poll(), air = new Poll(), camera = new Poll(), stow = new Poll();
+    private String pendingNotice = "";
+    private final class Poll implements Runnable {
+        String label="", trace="";
+        int attempts;
+        Runnable query;
+        void start(String action, Runnable check) {
+            stop(); label=action; trace=DiagnosticJournal.newTrace(); attempts=0; query=check;
+        }
+        void stop() { main.removeCallbacks(this); query=null; }
+        void next() {
+            if (query==null) return;
+            if (attempts>=6) {
+                finish(this,label+"：已受理，尚未匹配到最终回执，请稍后查询。","待确认");
+                return;
+            }
+            main.removeCallbacks(this);
+            main.postDelayed(this,attempts<2 ? 1500 : 3500);
+        }
+        @Override public void run() {
+            if (query==null || destroyed || !foreground) return;
+            if (busy) { main.postDelayed(this,600); return; }
+            query.run();
+        }
+    }
+
+    private void showResult(String notice) {
+        if (destroyed || isFinishing() || notice.isEmpty()) return;
+        if (!foreground) {pendingNotice=notice; return;}
+        new AlertDialog.Builder(this).setTitle("操作结果").setMessage(notice)
+                .setPositiveButton("好",null).show();
+    }
+
+    private void finish(Poll poll,String notice,String status) {
+        poll.stop();
+        DiagnosticJournal.begin(poll.trace);
+        try { DiagnosticJournal.record(DiagnosticJournal.CONTROL,status,notice); }
+        finally { DiagnosticJournal.end(); }
+        showResult(notice);
+    }
+
+    private void terminal(Poll poll,String notice,boolean ok) {
+        finish(poll,notice,ok?"成功":notice.contains("执行超时")?"超时":notice.contains("车辆离线")?"离线":"失败");
+    }
+
+    private static String refusal(Exception error) {
+        if (error instanceof CloudVehicleClient.SessionExpiredException) return "登录已失效，请重新登录";
+        String value=error.getMessage();
+        String detail = value==null ? "" : DiagnosticJournal.safe(value.replaceFirst("（(?:HTTP )?-?[0-9]+）$",""));
+        if (detail.isEmpty()) return "请求未完成，请通过操作记录核对结果";
+        return detail;
+    }
     private List<VehicleOperations> operations;
     private String operationScope = "";
     private void loadOperations() {
@@ -208,6 +259,8 @@ public final class CloudVehicleActivity extends Activity {
         }
         main.removeCallbacks(countdown);
         main.post(countdown);
+        if (!pendingNotice.isEmpty()) {String notice=pendingNotice; pendingNotice=""; showResult(notice);}
+        if (!busy) for (Poll poll : new Poll[]{normal,air,camera}) poll.next();
     }
 
     @Override protected void onPause() {
@@ -499,6 +552,7 @@ public final class CloudVehicleActivity extends Activity {
     }
 
     private void clearVehicleData() {
+        normal.stop(); air.stop(); stow.stop(); camera.stop(); pendingNotice="";
         vehicleStatus = vehicleLocation = null;
         operations = null; operationScope = "";
         statusError = locationError = taskId = commandMessage = "";
@@ -780,7 +834,8 @@ public final class CloudVehicleActivity extends Activity {
             closeScope = airPreferenceScope(session); closeTaskId = "";
             closeSummary = "准备依次关车窗、关天窗、锁车…";
             final VehicleCloseSequence sequence = new VehicleCloseSequence();
-            run("正在执行一键收车…", () -> {
+            stow.start("一键收车",null);
+            run(stow,false,"正在执行一键收车…", () -> {
                 try {
                     return sequence.run(new VehicleCloseSequence.Port() {
                         @Override public void requireCurrent() throws IOException {
@@ -792,7 +847,11 @@ public final class CloudVehicleActivity extends Activity {
                         }
                         @Override public String send(String command, char[] secret) throws IOException {
                             requireCurrent();
-                            JSONObject accepted = client.executeCommand(command, new String(secret));
+                            DiagnosticJournal.record(DiagnosticJournal.CONTROL,"开始",VehicleOperations.label(command));
+                            JSONObject accepted;
+                            try { accepted = client.executeCommand(command, new String(secret)); }
+                            catch (CloudVehicleClient.SessionExpiredException e) {throw e;}
+                            catch (CloudVehicleClient.ApiException e) {throw new VehicleCloseSequence.Rejected(refusal(e));}
                             return VehicleOperations.task(accepted);
                         }
                         @Override public String receipt(String task) throws IOException {
@@ -803,6 +862,8 @@ public final class CloudVehicleActivity extends Activity {
                             if (!returnedTask.isEmpty() && !task.equals(returnedTask)
                                     || !returnedCar.isEmpty() && !car.equals(returnedCar))
                                 throw new IOException("回执与本次车辆任务不符。");
+                            if ("Failed".equals(first(data,"handleStatus")))
+                                throw new VehicleCloseSequence.Rejected(first(data,"notice"));
                             return first(data, "handleStatus");
                         }
                         @Override public long now() { return android.os.SystemClock.elapsedRealtime(); }
@@ -828,7 +889,14 @@ public final class CloudVehicleActivity extends Activity {
                 if (!snapshotStillCurrent(identity, airPreferenceScope(session))) return;
                 closeSummary = outcome.display(); closeTaskId = outcome.taskId;
                 message = ""; render();
-                if (outcome.complete()) refreshAfterConfirmedControl();
+                if (outcome.complete()) {
+                    finish(stow,"一键收车完成","成功"); refreshAfterConfirmedControl();
+                } else {
+                    String step=outcome.step<0?"准备":VehicleCloseSequence.LABELS[outcome.step];
+                    String why=DiagnosticJournal.safe(outcome.reason);
+                    String info="一键收车在「"+step+"」停止。"+(why.isEmpty()?"结果未确认，请核对车况":why);
+                    finish(stow,info,"failed".equals(outcome.state)?"失败":"中断");
+                }
             });
         }));
         dialog.setOnDismissListener(v -> pin.setText("")); dialog.show();
@@ -838,13 +906,15 @@ public final class CloudVehicleActivity extends Activity {
     private void readCloseReceipt() {
         if (closeTaskId.isEmpty() || !closeScope.equals(airPreferenceScope(client.sessionInfo()))) return;
         final String requestedTask = closeTaskId;
-        run("正在核对收车步骤…", () -> client.controlReceipt(requestedTask), result -> {
+        run(stow,true,"正在核对收车步骤…", () -> client.controlReceipt(requestedTask), result -> {
             JSONObject data = result.optJSONObject("data");
             String state = first(data, "handleStatus");
             if ("Completed".equals(state)) {
                 closeSummary += "\n补查回执：该步已完成，其余步骤未自动继续。"; closeTaskId = "";
+                finish(stow,"一键收车补查 · "+first(data,"notice")+"，其余步骤未自动继续","中断");
             } else if ("Failed".equals(state)) {
-                closeSummary += "\n补查回执：该步执行失败，其余步骤未发送。"; closeTaskId = "";
+                closeSummary += "\n补查回执："+first(data,"notice")+"。其余步骤未发送。"; closeTaskId = "";
+                finish(stow,"一键收车补查 · "+first(data,"notice"),"失败");
             } else closeSummary += "\n补查回执：仍未取得最终结果。";
             message = ""; render();
         });
@@ -962,13 +1032,17 @@ public final class CloudVehicleActivity extends Activity {
             String value = pin.getText().toString().trim();
             if (!value.matches("[0-9]{4,12}")) { pin.setError("请输入车辆控制 PIN"); return; }
             pin.setText(""); dialog.dismiss();
-            run("正在请求车辆拍照…", () -> {
+            camera.start("车外拍照",this::readCameraReceipt);
+            cameraTaskId="";
+            run(camera,false,"正在请求车辆拍照…", () -> {
                 JSONObject current = client.sessionInfo();
                 if (identity != client.sessionGeneration() || !car.equals(first(current, "carId"))
                         || !account.equals(first(current, "phone"))) throw new IOException("账号或车辆已变化，请重新确认拍照。");
                 return client.capture360(value);
             }, result -> {
                 cameraTaskId = VehicleOperations.task(result);
+                if (cameraTaskId.isEmpty()) finish(camera,"车外拍照：已受理，缺少任务编号，请核对照片。","待确认");
+                else camera.next();
                 cameraMessage = cameraTaskId.isEmpty() ? "拍照请求已受理，服务未返回任务编号，请按照片时间手动核对结果。"
                         : "拍照请求已受理，等待车辆回执和照片上传。";
                 message = ""; render();
@@ -981,17 +1055,20 @@ public final class CloudVehicleActivity extends Activity {
     private void readCameraReceipt() {
         if (cameraTaskId.isEmpty()) return;
         final String requestedTask = cameraTaskId;
-        run("正在查询本次拍照进度…", () -> client.controlReceipt(requestedTask), result -> {
+        run(camera,true,"正在查询本次拍照进度…", () -> client.controlReceipt(requestedTask), result -> {
             JSONObject data = result.optJSONObject("data");
             String state = first(data, "handleStatus"), returnedTask = first(data, "taskId", "task_id");
             if (!returnedTask.isEmpty() && !requestedTask.equals(returnedTask)) {
                 cameraMessage = "回执与本次拍照任务不符，请稍后重新查询。"; message = ""; render(); return;
             }
             if ("Completed".equals(state)) {
+                cameraTaskId = "";
+                terminal(camera,first(data,"notice"),true);
                 cameraMessage = "车辆回执：拍照指令已完成，等待本次照片上传。"; message = ""; render(); loadCameraPhotos();
             } else {
-                cameraMessage = "Failed".equals(state) ? "车辆回执：拍照执行失败。" : "拍照仍待确认，可稍后查询进度或刷新照片。";
-                if ("Failed".equals(state)) cameraTaskId = "";
+                cameraMessage = "Failed".equals(state) ? first(data,"notice") : "拍照仍待确认，可稍后查询进度或刷新照片。";
+                if ("Failed".equals(state)) {cameraTaskId = "";terminal(camera,cameraMessage,false);}
+                else camera.next();
                 message = ""; render();
             }
         });
@@ -1275,7 +1352,10 @@ public final class CloudVehicleActivity extends Activity {
                         + "\n操作：" + operation + (temperature == null ? "\n确认后向这辆车发送指令。"
                         : "\n此操作会开启空调，并请求设置目标温度。"))
                 .setNegativeButton("取消", null).setPositiveButton("确认发送", (dialog, which) ->
-                        run("正在提交「" + operation + "」…", () -> {
+                        {
+                        air.start(on?"开启空调":"关闭空调",this::readAirReceipt);
+                        airReceiptHandle="";
+                        run(air,false,"正在提交「" + operation + "」…", () -> {
                             JSONObject current = client.sessionInfo();
                             if (expectedGeneration != client.sessionGeneration()
                                     || !expectedCar.equals(first(current, "carId"))
@@ -1289,13 +1369,18 @@ public final class CloudVehicleActivity extends Activity {
                                 render();
                                 return;
                             }
+                            if (!first(result,"notice").isEmpty()) {
+                                displayAir(result); return;
+                            }
                             airReceiptHandle = first(result, "receiptHandle");
+                            if (airReceiptHandle.isEmpty()) finish(air,operation+"：已受理，暂时无法查询结果","待确认");
+                            else air.next();
                             airCommandMessage = operation + "请求已受理，尚未确认车辆执行完成。";
                             if (temperature != null) airCommandMessage += "\n目标温度是本次请求值，实际设定以车辆新上报为准。";
                             if (airReceiptHandle.isEmpty()) airCommandMessage += "\n暂时无法查询执行结果。";
                             message = "";
                             render();
-                        })).show();
+                        }); }).show();
     }
 
     private void readAirReceipt() {
@@ -1303,24 +1388,27 @@ public final class CloudVehicleActivity extends Activity {
         final String requestedHandle = airReceiptHandle;
         final long identity = client.sessionGeneration();
         final String scope = airPreferenceScope(client.sessionInfo());
-        run("正在查询空调执行回执…", () -> {
+        run(air,true,"正在查询空调执行回执…", () -> {
             requireSnapshotCurrent(identity, scope);
             return client.airControlReceipt(requestedHandle);
         }, result -> {
             if (!snapshotStillCurrent(identity, scope)) return;
-            String state = first(result, "state"), detail = first(result, "message");
-            if ("completed".equals(state)) {
-                airCommandMessage = "空调回执：指令执行完成。车辆设定温度仍以最新上报为准。";
-                airReceiptHandle = "";
-            }
-            else if ("failed".equals(state)) { airCommandMessage = "空调回执：执行失败。"; airReceiptHandle = ""; }
-            else if ("unconfirmed".equals(state)) { airCommandMessage = "空调指令已受理，执行结果未确认。"; airReceiptHandle = ""; }
-            else airCommandMessage = "尚未取得本次空调操作的最终回执，可稍后再次查询。";
-            if (!detail.isEmpty()) airCommandMessage += "\n" + detail;
-            message = "";
-            render();
-            if ("completed".equals(state)) refreshAfterConfirmedControl();
+            displayAir(result);
         });
+    }
+
+    private void displayAir(JSONObject result) {
+        String notice=first(result,"notice");
+        boolean done="completed".equals(first(result,"state"));
+        if (!notice.isEmpty()) {
+            airReceiptHandle=""; airCommandMessage=notice;
+            terminal(air,notice,done);
+        } else {
+            airCommandMessage="空调指令已受理，尚未匹配到最终回执。";
+            air.next();
+        }
+        message=""; render();
+        if (done) refreshAfterConfirmedControl();
     }
 
     private void confirmCommand(int index) {
@@ -1343,7 +1431,9 @@ public final class CloudVehicleActivity extends Activity {
             if (!value.matches("[0-9]{4,12}")) { pin.setError("请输入车辆控制 PIN"); return; }
             pin.setText("");
             dialog.dismiss();
-            run("正在发送「" + COMMAND_NAMES[index] + "」…", () -> {
+            normal.start(COMMAND_NAMES[index],this::readReceipt);
+            taskId="";
+            run(normal,false,"正在发送「" + COMMAND_NAMES[index] + "」…", () -> {
                 JSONObject current = client.sessionInfo();
                 if (expectedIdentity != client.sessionGeneration() || !expectedCar.equals(first(current, "carId"))
                         || !expectedAccount.equals(first(current, "phone"))) throw new IOException("账号或车辆已变化，请重新确认操作。");
@@ -1351,8 +1441,8 @@ public final class CloudVehicleActivity extends Activity {
             }, result -> {
                 taskId = VehicleOperations.task(result);
                 commandMessage = "指令请求已受理，尚未确认车辆执行完成。";
-                receiptChecks = 0;
-                scheduleReceipt();
+                if (taskId.isEmpty()) finish(normal,normal.label+"：已受理，缺少任务编号，请核对车况。","待确认");
+                else normal.next();
                 if (taskId.isEmpty()) commandMessage += "\n服务未返回任务编号，无法查询执行回执。";
                 message = "";
                 render();
@@ -1363,23 +1453,13 @@ public final class CloudVehicleActivity extends Activity {
         if (dialog.getWindow() != null) dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
     }
 
-    private void scheduleReceipt() {
-        if (receiptChecks >= 6 || taskId.isEmpty()) return;
-        String task = taskId;
-        int attempt = ++receiptChecks;
-        main.postDelayed(() -> {
-            if (foreground && !busy && !destroyed && section == 2 && task.equals(taskId) && attempt == receiptChecks)
-                readReceipt();
-        }, attempt < 3 ? 1800 : 3500);
-    }
-
     private void readReceipt() {
         if (taskId.isEmpty()) return;
         final String requestedTask = taskId;
         final long identity = client.sessionGeneration();
         final JSONObject session = client.sessionInfo();
         final String scope = airPreferenceScope(session), car = first(session, "carId");
-        run("正在查询车辆执行回执…", () -> {
+        run(normal,true,"正在查询车辆执行回执…", () -> {
             requireSnapshotCurrent(identity, scope);
             JSONObject response = client.controlReceipt(requestedTask), data = response.optJSONObject("data");
             if (data == null) throw new IOException("服务未返回本次操作的有效回执。");
@@ -1392,15 +1472,14 @@ public final class CloudVehicleActivity extends Activity {
             if (!snapshotStillCurrent(identity, scope)) return;
             JSONObject data = result.optJSONObject("data");
             String status = first(data, "handleStatus");
-            String detail = first(data, "handleStatusDesc");
-            if ("Completed".equals(status)) { commandMessage = "车辆回执：执行完成。"; taskId = ""; }
-            else if ("Failed".equals(status)) { commandMessage = "车辆回执：执行失败。"; taskId = ""; }
-            else if ("VerifiedClosed".equals(status)) { commandMessage = "车辆已确认关闭。"; taskId = ""; }
-            else {
-                commandMessage = receiptChecks < 6 ? "正在等待车辆回执…" : "尚未取得最终执行回执，可稍后再次查询。";
-                scheduleReceipt();
+            String notice=first(data,"notice");
+            if (!notice.isEmpty()) {
+                commandMessage=notice; taskId="";
+                terminal(normal,notice,!"Failed".equals(status));
+            } else {
+                commandMessage=normal.attempts<6?"正在等待车辆回执…":"尚未取得最终执行回执，可稍后再次查询。";
+                normal.next();
             }
-            if (!detail.isEmpty()) commandMessage += "\n" + detail;
             message = "";
             render();
             if ("Completed".equals(status)) refreshAfterConfirmedControl();
@@ -1427,7 +1506,15 @@ public final class CloudVehicleActivity extends Activity {
     private interface Success<T> { void accept(T value); }
 
     private <T> void run(String title, Work<T> work, Success<T> success) {
+        run(null,false,title,work,success);
+    }
+
+    private <T> void run(Poll control,boolean query,String title,Work<T> work,Success<T> success) {
         if (busy || destroyed) return;
+        if (control!=null && query) {
+            main.removeCallbacks(control);
+            control.attempts++;
+        }
         busy = true;
         long generation = ++requestGeneration;
         setMessage(title);
@@ -1436,6 +1523,11 @@ public final class CloudVehicleActivity extends Activity {
         final long startedSessionGeneration = client.sessionGeneration();
         worker.execute(() -> {
             try {
+                if (control!=null) {
+                    DiagnosticJournal.begin(control.trace);
+                    DiagnosticJournal.record(DiagnosticJournal.CONTROL,query?"查询":"开始",
+                        control.label+(query?" · 第 "+control.attempts+" 次回执查询":""));
+                }
                 T value = work.execute();
                 main.post(() -> {
                     if (destroyed || generation != requestGeneration) return;
@@ -1445,6 +1537,7 @@ public final class CloudVehicleActivity extends Activity {
                 });
             } catch (Exception error) {
                 if (error instanceof CloudVehicleClient.SessionExpiredException) {
+                    if (control!=null) DiagnosticJournal.record(DiagnosticJournal.CONTROL,"授权失效",control.label+"：登录已失效，请重新登录");
                     try { client.logoutIfGeneration(startedSessionGeneration); } catch (IOException ignored) {}
                 }
                 main.post(() -> {
@@ -1458,12 +1551,27 @@ public final class CloudVehicleActivity extends Activity {
                         render();
                     } else {
                         if (!loginOnly && !client.isLoggedIn()) { returnToLoginGate(); return; }
-                        setMessage(readable(error));
+                        if (control!=null) {
+                            if (startedSessionGeneration != client.sessionGeneration()) {
+                                clearVehicleData(); render(); updateEnabled(); return;
+                            }
+                            String reason=refusal(error);
+                            if (query) {
+                                setMessage("回执查询未完成，"+reason);
+                                if (control.query!=null) control.next();
+                                else finish(control,control.label+"：回执查询未完成，"+reason,"待确认");
+                            } else {
+                                String notice=control.label+"："+reason;
+                                setMessage(notice);
+                                finish(control,notice,error instanceof CloudVehicleClient.ApiException ||
+                                    error instanceof CloudAirProtocol.ProtocolException ? "失败":"异常");
+                            }
+                        } else setMessage(readable(error));
                         if (startedLoggedIn != client.isLoggedIn()) render();
                         updateEnabled();
                     }
                 });
-            }
+            } finally { if (control!=null) DiagnosticJournal.end(); }
         });
     }
 

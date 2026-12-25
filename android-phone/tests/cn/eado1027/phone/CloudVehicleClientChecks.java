@@ -261,8 +261,8 @@ public final class CloudVehicleClientChecks {
         check(CloudVehicleClient.airHistoryData(wrapped).length() == 1, "air history exact nested data array");
         check(CloudVehicleClient.airHistoryData(new JSONObject().put("code", 0).put("data", new JSONObject().put("data", new JSONArray()))).length() == 0,
                 "empty air history is valid");
-        rejects(() -> CloudVehicleClient.airHistoryData(new JSONObject().put("code", 0).put("data", records)),
-                "wrong air history shape rejected");
+        check(CloudVehicleClient.airHistoryData(new JSONObject().put("code",0).put("data",records)).length()==1,
+                "direct operation history array accepted");
         rejects(() -> CloudVehicleClient.airHistoryData(new JSONObject().put("code", 0).put("data", new JSONObject().put("data", "unexpected"))),
                 "non-array air history rejected");
         check("pending".equals(CloudVehicleClient.airReceiptResult("synthetic-task", null).getString("state")), "missing associated receipt stays pending");

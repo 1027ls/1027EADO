@@ -1914,6 +1914,9 @@ public final class MainActivity extends Activity {
         addDivider(vehicle);
         vehicle.addView(settingRow("操作记录", "最近 20 条", R.drawable.ui_history, () -> openCloudSection(5)));
         addDivider(vehicle);
+        vehicle.addView(settingRow("诊断日志", "查看与导出", R.drawable.ui_history,
+                () -> startActivity(new Intent(this, DiagnosticsActivity.class))));
+        addDivider(vehicle);
         vehicle.addView(settingRow("快捷控制排序", "", R.drawable.ui_flash, this::editShortcuts));
         addDivider(vehicle);
         add(vehicle, settingRow("保养提醒", "", R.drawable.ui_calendar,
@@ -2362,6 +2365,7 @@ public final class MainActivity extends Activity {
                 callback(result -> {
                     syncBusy = false;
                     syncMessage = result.message;
+                    DiagnosticJournal.record(DiagnosticJournal.SYNC,"成功","同步完成，接收 " + result.received + " 趟");
                     if (!automatic) showToast("已接收 " + result.received + " 趟");
                     if (!automatic || result.received > 0) refreshTrips();
                     rerenderSync();
@@ -2382,6 +2386,7 @@ public final class MainActivity extends Activity {
             @Override public void onError(Exception error) {
                 if (closed) return;
                 syncBusy = false;
+                DiagnosticJournal.record(DiagnosticJournal.SYNC,"异常","车机同步未完成");
                 if (silent) {
                     syncMessage = "等待连接车机";
                 } else {
