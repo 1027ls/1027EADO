@@ -495,7 +495,6 @@ final class AppSession: ObservableObject {
             do {
                 DiagnosticJournal.shared.record(.control, command == .openAir ? "开启空调" : "关闭空调", .begin)
                 let owner = KeychainStore.sessionID
-                let sentAt = Date()
                 let result = try await APIClient.shared.executeAir(command == .openAir,
                                                                     targetTemperature: targetTemperature,
                                                                     expectedCarID: context.carID,
@@ -505,10 +504,10 @@ final class AppSession: ObservableObject {
                 log.record(.control, "空调指令提交成功", .ok)
                 var state = result.execution
                 if state == .waiting {
-                    if let id = result.taskID {
+                    if let window = result.window {
                         airProgress = "已提交，正在查询空调执行结果"
-                        state = await APIClient.shared.airReceipt(taskID: id, on: command == .openAir,
-                            carID: context.carID, token: context.token, owner: owner, sentAt: sentAt)
+                        state = await APIClient.shared.airReceipt(taskID: result.taskID, on: command == .openAir,
+                            carID: context.carID, token: context.token, owner: owner, window: window)
                         airProgress = nil
                     } else { state = .missingID }
                 }
@@ -520,7 +519,8 @@ final class AppSession: ObservableObject {
                     detail = "执行成功"
                 case .failed(let reason):
                     log.record(.control, "空调执行失败", .failed)
-                    detail = reason.map { String(DiagnosticJournal.decodedMessage($0).prefix(160)) } ?? "执行失败"
+                    let note = reason.map { DiagnosticJournal.decodedMessage($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+                    detail = note.flatMap { $0.isEmpty ? nil : "执行失败，" + String($0.prefix(160)) } ?? "执行失败"
                 case .timeout:
                     log.record(.control, "空调执行超时", .timeout)
                     detail = "车辆执行超时，请核实车况"
@@ -528,8 +528,8 @@ final class AppSession: ObservableObject {
                     log.record(.control, "空调执行时车辆离线", .offline)
                     detail = "车辆离线，未确认执行结果"
                 case .missingID:
-                    log.record(.control, "未返回有效空调任务编号", .pending)
-                    detail = "提交成功，缺少任务编号，无法核对执行结果"
+                    log.record(.control, "空调回执关联信息异常", .pending)
+                    detail = "提交成功，无法唯一关联回执，请查看操作记录"
                 case .expired:
                     log.record(.control, "空调回执查询授权失效", .auth)
                     detail = "提交成功，查询回执时登录已失效，请查看操作记录"

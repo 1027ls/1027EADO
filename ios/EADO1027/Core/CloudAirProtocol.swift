@@ -49,6 +49,7 @@ struct CloudAirProtocol {
     struct Result {
         let execution: VehicleControlReceipt.AirResult
         let taskID: String?
+        let window: ClosedRange<Date>?
         let credentials: Credentials
     }
 
@@ -106,14 +107,18 @@ struct CloudAirProtocol {
             "x-vcs-user-access-token": access
         ]
         // Deliberately do not put this call in a retry path.
+        let sent = Date()
         let (data, response) = try await post(url: openBase.appendingPathComponent("/openc-apigw/vrtm-agent/api/v2/open/car-control/\(command)"),
                                                body: body, contentType: "application/json; charset=utf-8",
                                                userAgent: controlAgent, headers: headers, session: session)
+        let received = Date()
         try requireHTTP(response)
         let json = try object(data, fallback: "空调服务返回格式错误")
         guard VehicleControlReceipt.requestSucceeded(json) else { throw Failure.message("空调指令未被受理") }
         return Result(execution: VehicleControlReceipt.airResult(json, on: on, carID: carID),
-                      taskID: VehicleControlReceipt.airTaskID(json), credentials: credentials)
+                      taskID: VehicleControlReceipt.airTaskID(json),
+                      window: VehicleControlReceipt.airDispatchWindow(json, sent: sent, received: received),
+                      credentials: credentials)
     }
 
     static func renew(_ credentials: Credentials, session: URLSession) async throws -> Credentials {

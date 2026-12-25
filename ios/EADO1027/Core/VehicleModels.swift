@@ -590,14 +590,60 @@ enum VehicleControlReceipt {
         return first
     }
 
-    static func airHistoryResult(_ rows: [[String: Any]], taskID: String, on: Bool, carID: String) -> AirResult {
-        guard !taskID.isEmpty, taskID != "0", taskID != "-1" else { return .waiting }
-        let matches = rows.filter { row in
-            row.contains { $0.key.lowercased() == "taskid" && identifier($0.value) == taskID }
+    // The operation history is scoped to carID by the request. Some cars omit taskId
+    // on every row. Bound fallback matching to the original POST, not each later poll.
+    static func airDispatchWindow(_ response: [String: Any], sent: Date, received: Date) -> ClosedRange<Date>? {
+        guard received >= sent, requestSucceeded(response) else { return nil }
+        let objects = [response, response["data"] as? [String: Any] ?? [:]]
+        if airTaskID(response) == nil && objects.contains(where: { !missingAirID($0) }) { return nil }
+        // The server truncates timestamps to seconds. Allow one second of clock skew.
+        let first = Date(timeIntervalSince1970: floor(sent.timeIntervalSince1970) - 1)
+        return first...min(received.addingTimeInterval(1), sent.addingTimeInterval(5))
+    }
+
+    private static func missingAirID(_ row: [String: Any]) -> Bool {
+        row.filter { $0.key.lowercased() == "taskid" }.values.allSatisfy { value in
+            if value is NSNull { return true }
+            if let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
+                return number.doubleValue == 0 || number.doubleValue == -1
+            }
+            guard let text = value as? String else { return false }
+            return ["", "null", "undefined", "0", "-1"].contains(text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
         }
-        guard matches.count == 1, let row = matches.first, row["tboxCmd"] != nil || row["cmd"] != nil
-        else { return .waiting }
-        return airResult(["code": 0, "data": row], on: on, carID: carID)
+    }
+
+    static func airHistoryResult(_ rows: [[String: Any]], taskID: String?, on: Bool, carID: String,
+                                 window: ClosedRange<Date>? = nil) -> AirResult {
+        guard !carID.isEmpty else { return .waiting }
+        if let taskID {
+            guard !taskID.isEmpty, taskID != "0", taskID != "-1" else { return .waiting }
+            let exact = rows.filter { row in
+                row.contains { $0.key.lowercased() == "taskid" && identifier($0.value) == taskID }
+            }
+            if !exact.isEmpty {
+                guard exact.count == 1, let row = exact.first, row["tboxCmd"] != nil || row["cmd"] != nil
+                else { return .waiting }
+                return airResult(["code": 0, "data": row], on: on, carID: carID)
+            }
+        }
+        guard let window else { return .waiting }
+        let formatter = VehicleOperationHistory.formatter()
+        let expected = on ? "openair" : "closeair"
+        let candidates = rows.filter { row in
+            guard let time = VehicleOperationHistory.sentTime(row, using: formatter), window.contains(time),
+                  ["cmd", "tboxCmd"].contains(where: {
+                      (row[$0] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == expected
+                  }) else { return false }
+            return row.allSatisfy { $0.key.lowercased() != "carid" || identifier($0.value) == carID }
+        }
+        // Count in-progress and terminal rows together. Never infer a result from a different task.
+        guard candidates.count == 1, var candidate = candidates.first else { return .waiting }
+        if missingAirID(candidate) {
+            candidate = candidate.filter { $0.key.lowercased() != "taskid" }
+        } else {
+            guard taskID == nil, case .identified = taskReference(in: candidate) else { return .waiting }
+        }
+        return airResult(["code": 0, "data": candidate], on: on, carID: carID)
     }
 
     enum State: Equatable {

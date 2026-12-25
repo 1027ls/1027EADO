@@ -36,6 +36,52 @@ enum AirReceiptChecks {
         precondition(history([["handleStatus":"Completed","cmd":"openAir"]]) == .waiting)
         let rows = VehicleOperationHistory.rows(["data": ["data": [row]]])
         precondition(history(rows ?? []) == .completed)
+        // Synthetic history with second-resolution China time, no task ID or per-row car ID.
+        let sent = VehicleOperationHistory.formatter().date(from: "2026-01-05 12:00:00")!.addingTimeInterval(0.922)
+        let window = Receipt.airDispatchWindow(accepted, sent: sent, received: sent.addingTimeInterval(0.28))!
+        let base: [String: Any] = ["cmdSendTime": "2026-01-05 12:00:01.0", "tboxCmd": "openAir"]
+        func patch(_ fields: [String: Any]) -> [String: Any] { base.merging(fields) { _, new in new } }
+        func scoped(_ records: [[String: Any]], task: String? = "test-job", on: Bool = true) -> Receipt.AirResult {
+            Receipt.airHistoryResult(records, taskID: task, on: on, carID: "test-car", window: window)
+        }
+        let initial = patch(["handleStatus": "Initialized"])
+        let running = patch(["handleStatus": "Runing"])
+        let failed = patch(["handleStatus": "RunFailure", "resultDesc": "请先关闭车门"])
+        let success = patch(["handleStatus": "Completed"])
+        var polls = 0
+        for item in [initial, running, failed, failed, failed, failed] {
+            polls += 1
+            let state = scoped([item])
+            if state != .waiting {
+                precondition(state == .failed("请先关闭车门"))
+                break
+            }
+        }
+        precondition(polls == 3)
+        precondition(scoped([success]) == .completed)
+        precondition(scoped([success], task: nil) == .completed)
+        precondition(scoped([success], on: false) == .waiting)
+        precondition(scoped([patch(["handleStatus": "Completed", "tboxCmd": "closeAir"])], on: false) == .completed)
+        precondition(scoped([success, running]) == .waiting)
+        precondition(scoped([failed, success]) == .waiting)
+        precondition(scoped([success, row]) == .completed)
+        precondition(scoped([patch(["handleStatus": "Completed", "taskId": "other"])]) == .waiting)
+        precondition(scoped([patch(["handleStatus": "Completed", "taskId": NSNull()])]) == .completed)
+        precondition(scoped([patch(["handleStatus": "Completed", "taskId": "BAD ID"])]) == .waiting)
+        precondition(scoped([patch(["handleStatus": "Completed", "carId": "other"])]) == .waiting)
+        precondition(scoped([patch(["handleStatus": "Completed", "cmd": "closeAir"])]) == .waiting)
+        precondition(scoped([patch(["handleStatus": "Completed", "resultDesc": "指令执行失败"])]) == .waiting)
+        precondition(scoped([patch(["handleStatus": "Timeout"])]) == .timeout)
+        precondition(scoped([patch(["handleStatus": "Offline"])]) == .offline)
+        for date in ["2026-01-05 11:59:50", "2026-01-05 12:00:18", "2026-01-05 12:00:01.xyz", ""] {
+            let stale = patch(["cmdSendTime": date, "handleStatus": "Completed"])
+            precondition(scoped([stale]) == .waiting)
+            precondition(scoped([stale, failed]) == .failed("请先关闭车门"))
+        }
+        precondition(Receipt.airDispatchWindow(["code": 0], sent: sent, received: sent) != nil)
+        precondition(Receipt.airDispatchWindow(["code": 0, "taskId": "a", "data": ["taskId": "b"]],
+                                               sent: sent, received: sent) == nil)
+        precondition(Receipt.airDispatchWindow(["code": 2], sent: sent, received: sent) == nil)
         print("Air receipt checks passed")
     }
 }

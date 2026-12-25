@@ -310,7 +310,7 @@ actor APIClient {
     /// and is sent only when opening the air conditioning.
     func executeAir(_ on: Bool, targetTemperature: Int? = nil,
                     expectedCarID: String, expectedToken: String) async throws
-        -> (taskID: String?, execution: VehicleControlReceipt.AirResult) {
+        -> (taskID: String?, execution: VehicleControlReceipt.AirResult, window: ClosedRange<Date>?) {
         let token = try required("token"), carID = try required("carId")
         guard token == expectedToken, carID == expectedCarID else { throw CancellationError() }
         if let targetTemperature {
@@ -326,12 +326,12 @@ actor APIClient {
             throw CancellationError()
         }
         if credentials != result.credentials { try saveAirCredentials(result.credentials) }
-        return (result.taskID, result.execution)
+        return (result.taskID, result.execution, result.window)
     }
 
     // This path only reads operation history and can never submit a control or renew a session.
-    func airReceipt(taskID: String, on: Bool, carID: String, token: String,
-                    owner: UUID, sentAt: Date) async -> VehicleControlReceipt.AirResult {
+    func airReceipt(taskID: String?, on: Bool, carID: String, token: String,
+                    owner: UUID, window: ClosedRange<Date>) async -> VehicleControlReceipt.AirResult {
         let deadline = ContinuousClock.now + .seconds(20)
         var readHistory = false
         var page = VehicleOperationHistory.firstPage
@@ -344,14 +344,14 @@ actor APIClient {
                       await canReadReceipt(carID: carID, token: token, mayContinue: nil) else { return .waiting }
                 let timeLeft = (deadline - ContinuousClock.now).timeInterval
                 guard timeLeft > 0.1 else { break }
-                let rows = try await historyRows(carID: carID, limit: 10, start: sentAt.addingTimeInterval(-300),
+                let rows = try await historyRows(carID: carID, limit: 10, start: window.lowerBound.addingTimeInterval(-300),
                                                  end: Date().addingTimeInterval(60), page: page, receiptToken: token,
                                                  attempt: index + 1, timeout: min(4, timeLeft))
                 guard owner == KeychainStore.sessionID,
                       await canReadReceipt(carID: carID, token: token, mayContinue: nil) else { return .waiting }
                 readHistory = true
                 if rows.isEmpty { page = page == 0 ? 1 : 0 }
-                let state = VehicleControlReceipt.airHistoryResult(rows, taskID: taskID, on: on, carID: carID)
+                let state = VehicleControlReceipt.airHistoryResult(rows, taskID: taskID, on: on, carID: carID, window: window)
                 if state != .waiting { return state }
             } catch is CancellationError { return .waiting }
             catch let error as APIError where error.isAuthenticationFailure { return .expired }
