@@ -3,9 +3,10 @@ package cn.eado1027.track;
 public final class WidgetLayoutPolicyTest {
     private static int assertions;
     public static void main(String[] args) {
-        if (WidgetLayoutPolicy.bottomPadding(720,720)!=96
-                || WidgetLayoutPolicy.bottomPadding(720,680)!=56
-                || WidgetLayoutPolicy.bottomPadding(720,624)!=0
+        if (WidgetLayoutPolicy.bottomPadding(720,720)!=120
+                || WidgetLayoutPolicy.bottomPadding(720,680)!=80
+                || WidgetLayoutPolicy.bottomPadding(720,624)!=24
+                || WidgetLayoutPolicy.bottomPadding(720,600)!=0
                 || WidgetLayoutPolicy.bottomPadding(720,560)!=0)
             throw new AssertionError("vehicle bar overlap");
         String[] ids = {WidgetLayoutPolicy.MAP, WidgetLayoutPolicy.MUSIC, WidgetLayoutPolicy.CLOCK};

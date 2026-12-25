@@ -52,7 +52,10 @@ enum PhoneTrackVehicleScope { static var scope: String? = "car-a"; static func c
         return added.count
     }
 }
-enum CarHotspotError: Error { case unavailable, rejected }
+enum CarHotspotError: Error {
+    case unavailable, rejected, timedOut, accessDenied, authentication, invalidRememberedKey
+    case invalidList, invalidFrame, invalidFilename, invalidAddress
+}
 @MainActor final class CarHotspotClient {
     static let bonjourServiceType = "_eado-track._tcp"
     let rememberedKey = Data(repeating: 1, count: 32)

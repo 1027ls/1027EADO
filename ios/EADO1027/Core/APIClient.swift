@@ -10,6 +10,47 @@ struct APIError: LocalizedError {
     var errorDescription: String? { message }
 }
 
+extension DiagnosticJournal {
+    func failure(_ area: Area, _ event: StaticString, _ error: Error) {
+        if let api = error as? APIError {
+            record(area, event, api.isAuthenticationFailure ? .auth : .failed, number: api.httpStatus)
+        } else if let network = error as? URLError {
+            let state: State
+            switch network.code {
+            case .timedOut: state = .timeout
+            case .cancelled: state = .stopped
+            case .notConnectedToInternet, .networkConnectionLost: state = .offline
+            default: state = .failed
+            }
+            record(area, event, state, number: network.errorCode)
+        } else {
+            record(area, event, error is CancellationError ? .stopped : .failed)
+        }
+    }
+}
+
+private extension VehicleCommand {
+    var journalName: StaticString {
+        switch self {
+        case .unlock: "解锁"
+        case .lock: "锁车"
+        case .openWindow: "开窗"
+        case .windowSlit: "车窗留缝"
+        case .closeWindow: "关窗"
+        case .liftSunroof: "天窗翘起"
+        case .openSunroof: "开天窗"
+        case .closeSunroof: "关天窗"
+        case .startEngine: "启动"
+        case .stopEngine: "熄火"
+        case .flash: "闪灯"
+        case .findCar: "寻车"
+        case .openAir: "开启空调"
+        case .closeAir: "关闭空调"
+        }
+    }
+}
+
+
 struct VehicleStatusRead {
     let status: VehicleStatus
     let siriScope: String?
@@ -346,12 +387,36 @@ actor APIClient {
 
     private func executeRaw(command: String, context: VehicleControlContext,
                             mayDispatch: (@MainActor @Sendable () -> Bool)?) async throws -> VehicleControlOutcome {
+        let log = DiagnosticJournal.shared
+        let name = VehicleCommand(rawValue: command)?.journalName ?? "车外拍照"
+        log.record(.control, name, .begin)
+        do {
+            let outcome = try await performControl(command: command, context: context, mayDispatch: mayDispatch)
+            switch outcome {
+            case .completed: log.record(.control, name, .ok)
+            case .alreadyClosed: log.record(.control, "原本已关闭", .ok)
+            case .accepted: log.record(.control, "已受理，缺少任务编号", .pending)
+            case .unconfirmed: log.record(.control, name, .pending)
+            case .awaitingDoorReceipt: log.record(.control, "等待门锁回执", .pending)
+            case .unmatchedDoorReceipt: log.record(.control, "门锁回执未匹配", .pending)
+            case .unavailableDoorReceipt: log.record(.control, "门锁回执不可用", .pending)
+            }
+            return outcome
+        } catch {
+            log.failure(.control, name, error)
+            throw error
+        }
+    }
+
+    private func performControl(command: String, context: VehicleControlContext,
+                                mayDispatch: (@MainActor @Sendable () -> Bool)?) async throws -> VehicleControlOutcome {
         guard commandsInFlight.insert(command).inserted else {
             throw APIError(message: "该指令正在执行，请勿重复点击")
         }
         defer { commandsInFlight.remove(command) }
         let token: String, encrypted: String
         do {
+            DiagnosticJournal.shared.record(.control, "准备指令")
             (token, encrypted) = try await prepareControl(command, context: context, mayDispatch: mayDispatch)
             try Task.checkCancellation()
         } catch is CancellationError {
@@ -360,11 +425,13 @@ actor APIClient {
             throw APIError(message: "发送前网络请求已取消，未发送指令。请检查网络后重试。")
         }
         do {
+            DiagnosticJournal.shared.record(.control, "提交指令", .begin)
             return try await dispatchControl(command, context: context, token: token,
                                              encrypted: encrypted, mayDispatch: mayDispatch)
         } catch is CancellationError {
             return .unconfirmed
-        } catch is URLError {
+        } catch let error as URLError {
+            DiagnosticJournal.shared.failure(.control, "提交请求", error)
             // A transport failure after dispatch cannot establish the vehicle's state.
             return .unconfirmed
         }
@@ -393,12 +460,18 @@ actor APIClient {
         }
         if isStow { stowReceiptLog.notice("\(command, privacy: .public) accepted; polling the same task") }
 
+        DiagnosticJournal.shared.record(.control, "云端受理，等待回执", .pending)
         // Let the slow roof receipt catch up, but make fewer requests than the
         // old half-second loop. This only reads the existing cloud task.
         let isStowRoof = isStow && command == VehicleCommand.closeSunroof.rawValue
         let started = ContinuousClock.now
         let deadline = started + .seconds(isStowRoof ? 30 : 20)
         var attempts = 0, pending = 0, incompatible = 0, unavailable = 0
+        defer {
+            DiagnosticJournal.shared.record(.control, "回执查询次数", number: attempts)
+            if unavailable > 0 { DiagnosticJournal.shared.record(.control, "回执请求异常次数", .failed, number: unavailable) }
+            if incompatible > 0 { DiagnosticJournal.shared.record(.control, "不匹配回执次数", .pending, number: incompatible) }
+        }
         while ContinuousClock.now < deadline {
             let delay = attempts == 0 ? Duration.milliseconds(500) : .milliseconds(isStowRoof ? 3000 : 1000)
             let remaining = deadline - ContinuousClock.now
@@ -450,6 +523,7 @@ actor APIClient {
         }
         if !isStow && [VehicleCommand.unlock.rawValue, VehicleCommand.lock.rawValue].contains(command) {
             guard await canReadReceipt(carID: carId, token: token, mayContinue: nil) else { return .unconfirmed }
+            DiagnosticJournal.shared.record(.control, "核对门锁操作记录")
             let rows = try? await historyRows(carID: carId, limit: 20, start: sentAt.addingTimeInterval(-60),
                                              end: Date(), receiptToken: token)
             guard await canReadReceipt(carID: carId, token: token, mayContinue: nil) else { return .unconfirmed }

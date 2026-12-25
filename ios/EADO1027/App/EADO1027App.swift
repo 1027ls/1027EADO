@@ -116,6 +116,8 @@ struct EADO1027App: App {
                     await DrivingLiveActivityController.shared.cleanupOrphans()
                 }
                 .onChange(of: scenePhase, initial: true) { _, phase in
+                    if phase == .active { DiagnosticJournal.shared.record(.app, "进入前台") }
+                    if phase == .background { DiagnosticJournal.shared.record(.app, "进入后台") }
                     updatePhoneSpeedometer()
                     hotspotSync.update(session: session, recorder: phoneTrackRecorder, foreground: phase == .active)
                     if phase == .background {

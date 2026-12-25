@@ -1911,7 +1911,7 @@ struct DrivingLiveActivityPreviewPage: View {
 
 private struct SettingsPage: View {
     private enum Destination: String, Identifiable {
-        case appearance, battery, maintenance, operationRecords
+        case appearance, battery, maintenance, operationRecords, diagnostics
         var id: String { rawValue }
     }
 
@@ -1983,6 +1983,8 @@ private struct SettingsPage: View {
                     settingsLink("操作记录", symbol: "list.bullet.rectangle",
                                  value: session.operationRecords.isEmpty ? "最近 20 条" : "\(session.operationRecords.count) / 20 条",
                                  destination: .operationRecords)
+                    Divider()
+                    settingsLink("诊断日志", symbol: "doc.text.magnifyingglass", value: "查看与导出", destination: .diagnostics)
                 }
 
                 simulationSettings
@@ -2022,6 +2024,8 @@ private struct SettingsPage: View {
                 )
             case .operationRecords:
                 operationRecordsDetails
+            case .diagnostics:
+                DiagnosticsView()
             }
         }
     }

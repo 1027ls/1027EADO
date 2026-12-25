@@ -303,6 +303,7 @@ enum CarHotspotTransfer {
         progress("正在读取已保存行程…")
         CarHotspotLogging.importFlow.info("import begin")
         let files = try await client.list()
+        DiagnosticJournal.shared.record(.sync, "车机文件数量", number: files.count)
         CarHotspotLogging.importFlow.info("import list count=\(files.count, privacy: .public)")
         try requireSameVehicle()
         var trustNotice = ""
@@ -337,6 +338,7 @@ enum CarHotspotTransfer {
             do { data = try await client.download(filename) }
             catch {
                 try Task.checkCancellation()
+                DiagnosticJournal.shared.record(.sync, "下载中断", .stopped)
                 CarHotspotLogging.importFlow.error("download failed \(String(describing: error), privacy: .public)")
                 if settled == 0 && acknowledged == 0 { throw error }
                 transferError = error.localizedDescription
@@ -371,6 +373,11 @@ enum CarHotspotTransfer {
         try requireSameVehicle()
         let ackLeft = try recorder.pendingOnboardAcknowledgements(for: scope).count
         try queueStore.settled(nil, acknowledgements: ackLeft, peer: peer)
+        DiagnosticJournal.shared.record(.sync, "本轮新增行程", .info, number: added)
+        if invalid > 0 { DiagnosticJournal.shared.record(.sync, "格式异常", .failed, number: invalid) }
+        if acknowledged > 0 { DiagnosticJournal.shared.record(.sync, "确认车机清理", .ok, number: acknowledged) }
+        if !pending.isEmpty { DiagnosticJournal.shared.record(.sync, "待补传", .pending, number: pending.count) }
+        if supportsAcknowledgements && ackLeft > 0 { DiagnosticJournal.shared.record(.sync, "待确认清理", .pending, number: ackLeft) }
         var summary = added == 0 ? "已连上车机，没有新增轨迹。" : "已保存 \(added) 条车机行程。"
         if invalid > 0 { summary += "\(invalid) 条格式异常，已保留在车机。" }
         if acknowledged > 0 { summary += "已确认清理车机副本 \(acknowledged) 条。" }
@@ -423,6 +430,22 @@ struct CarHotspotTransferResult {
     let hasMore: Bool
     let madeProgress: Bool
 }
+
+extension DiagnosticJournal {
+    func hotspotFailure(_ error: Error) {
+        switch error as? CarHotspotError {
+        case .unavailable: record(.sync, "连接车机", .offline)
+        case .timedOut: record(.sync, "车机通信", .timeout)
+        case .accessDenied: record(.sync, "本地网络权限不足", .failed)
+        case .authentication, .invalidRememberedKey: record(.sync, "配对验证", .auth)
+        case .invalidList, .invalidFrame, .invalidFilename: record(.sync, "车机数据格式", .failed)
+        case .invalidAddress: record(.sync, "地址无效", .failed)
+        case .rejected: record(.sync, "车机拒绝请求", .failed)
+        default: record(.sync, "同步异常", .failed)
+        }
+    }
+}
+
 
 private struct CarHotspotSyncSheet: View {
     @Environment(\.dismiss) private var dismiss
@@ -534,6 +557,7 @@ private struct CarHotspotSyncSheet: View {
             do { try await operation() }
             catch is CancellationError { status = "已停止，原有行程未改动。" }
             catch {
+                DiagnosticJournal.shared.hotspotFailure(error)
                 CarHotspotLogging.ui.error("hotspot UI operation failed \(String(describing: error), privacy: .public)")
                 status = error.localizedDescription
             }
@@ -542,6 +566,7 @@ private struct CarHotspotSyncSheet: View {
 
     private func findCar() {
         perform {
+            DiagnosticJournal.shared.record(.sync, "手动查找车机", .begin)
             CarHotspotLogging.ui.info("manual sheet discovery requested")
             found = []
             status = "正在查找车机…"
@@ -598,6 +623,7 @@ private struct CarHotspotSyncSheet: View {
     }
 
     private func showCode(_ client: CarHotspotClient) throws {
+        DiagnosticJournal.shared.record(.sync, "等待配对确认", .pending)
         try Task.checkCancellation()
         pairedClient = client
         found = []

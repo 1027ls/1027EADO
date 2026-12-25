@@ -22,6 +22,7 @@
 		CAEAD070000000000000000C /* VehicleBackdropStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAEAD070000000000000001C /* VehicleBackdropStore.swift */; };
 		CAEAD070000000000000000D /* PhoneTrackDisplayCoordinates.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAEAD070000000000000001D /* PhoneTrackDisplayCoordinates.swift */; };
 		CAEAD070000000000000000E /* CarHotspotClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAEAD070000000000000001E /* CarHotspotClient.swift */; };
+		1027DA20000000000000000E /* DiagnosticJournal.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1027DA10000000000000001E /* DiagnosticJournal.swift */; };
 		CAEAD070000000000000000F /* CarHotspotGPX.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAEAD070000000000000001F /* CarHotspotGPX.swift */; };
 		CAEAD0700000000000000040 /* CarHotspotQRCodeScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAEAD0700000000000000041 /* CarHotspotQRCodeScanner.swift */; };
 		CAEAD0700000000000000050 /* TripIslandAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAEAD0700000000000000054 /* TripIslandAttributes.swift */; };
@@ -33,6 +34,7 @@
 		34A640D4CB6712BF35D41AEE /* VehicleModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 277163B347CC9981B0D60A20 /* VehicleModels.swift */; };
 		3A5DE7BC04EE28D960C2DABF /* 1027EADOWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = CD15EE7E70A2A0564052B81D /* 1027EADOWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		3D18B4BA979644208CDB738E /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E9CBB142E073E53BAD94127 /* RootView.swift */; };
+		1027DA20979644208CDB738E /* DiagnosticsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1027DA102E073E53BAD94127 /* DiagnosticsView.swift */; };
 		46860FD80CB07C7A4FD436A1 /* SharedStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33F21646BADFB8C8DAEA9419 /* SharedStore.swift */; };
 		4DE80650C263327C5B989087 /* AppSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CBBB7CFAF0234228CB621D8 /* AppSession.swift */; };
 		5692186A6A09916F8187DB22 /* EADO1027Widget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AD2AF595A980DD49A0BDD8F /* EADO1027Widget.swift */; };
@@ -88,6 +90,7 @@
 		CAEAD070000000000000001C /* VehicleBackdropStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VehicleBackdropStore.swift; sourceTree = "<group>"; };
 		CAEAD070000000000000001D /* PhoneTrackDisplayCoordinates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneTrackDisplayCoordinates.swift; sourceTree = "<group>"; };
 		CAEAD070000000000000001E /* CarHotspotClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarHotspotClient.swift; sourceTree = "<group>"; };
+		1027DA10000000000000001E /* DiagnosticJournal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticJournal.swift; sourceTree = "<group>"; };
 		CAEAD070000000000000001F /* CarHotspotGPX.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarHotspotGPX.swift; sourceTree = "<group>"; };
 		CAEAD0700000000000000041 /* CarHotspotQRCodeScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarHotspotQRCodeScanner.swift; sourceTree = "<group>"; };
 		CAEAD0700000000000000054 /* TripIslandAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripIslandAttributes.swift; sourceTree = "<group>"; };
@@ -101,6 +104,7 @@
 		5AF73039DCC187BAE449A445 /* APIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIClient.swift; sourceTree = "<group>"; };
 		CAEAD07000000000A1 /* CloudAirProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudAirProtocol.swift; sourceTree = "<group>"; };
 		6E9CBB142E073E53BAD94127 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		1027DA102E073E53BAD94127 /* DiagnosticsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsView.swift; sourceTree = "<group>"; };
 		7AD2AF595A980DD49A0BDD8F /* EADO1027Widget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EADO1027Widget.swift; sourceTree = "<group>"; };
 		AC8342BE11994452998500A2 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		CD15EE7E70A2A0564052B81D /* 1027EADOWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = 1027EADOWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -131,6 +135,7 @@
 				CAEAD07000000000A1 /* CloudAirProtocol.swift */,
 				CAEAD0700000000000000018 /* AutoPhoneTrackPolicy.swift */,
 				CAEAD070000000000000001E /* CarHotspotClient.swift */,
+				1027DA10000000000000001E /* DiagnosticJournal.swift */,
 				CAEAD070000000000000001F /* CarHotspotGPX.swift */,
 				CAEAD0700000000000000013 /* FuelLedger.swift */,
 				F6BF9517162FFA04029642A6 /* KeychainStore.swift */,
@@ -200,6 +205,7 @@
 				CAEAD0700000000000000012 /* ParkingAssistantView.swift */,
 				CAEAD0700000000000000017 /* PhoneTrackViews.swift */,
 				6E9CBB142E073E53BAD94127 /* RootView.swift */,
+				1027DA102E073E53BAD94127 /* DiagnosticsView.swift */,
 			);
 			path = Features;
 			sourceTree = "<group>";
@@ -315,6 +321,7 @@
 				4DE80650C263327C5B989087 /* AppSession.swift in Sources */,
 				CAEAD0700000000000000008 /* AutoPhoneTrackPolicy.swift in Sources */,
 				CAEAD070000000000000000E /* CarHotspotClient.swift in Sources */,
+				1027DA20000000000000000E /* DiagnosticJournal.swift in Sources */,
 				CAEAD070000000000000000F /* CarHotspotGPX.swift in Sources */,
 				CAEAD0700000000000000040 /* CarHotspotQRCodeScanner.swift in Sources */,
 				CAEAD0700000000000000003 /* FuelLedger.swift in Sources */,
@@ -331,6 +338,7 @@
 				CAEAD070000000000000000A /* CarStatusShortcuts.swift in Sources */,
 				CAEAD070000000000000000B /* MaintenanceReminderView.swift in Sources */,
 				3D18B4BA979644208CDB738E /* RootView.swift in Sources */,
+				1027DA20979644208CDB738E /* DiagnosticsView.swift in Sources */,
 				B5A4FA6EB9760881B41175F9 /* SharedStore.swift in Sources */,
 				171D15D922C6C938941910B0 /* EADO1027App.swift in Sources */,
 				CAEAD0700000000000000050 /* TripIslandAttributes.swift in Sources */,
@@ -398,7 +406,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 374;
+				CURRENT_PROJECT_VERSION = 375;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = "";
 				ENABLE_NS_ASSERTIONS = NO;
@@ -413,7 +421,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 7.0.85;
+				MARKETING_VERSION = 7.0.86;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -546,7 +554,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 374;
+				CURRENT_PROJECT_VERSION = 375;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -567,7 +575,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 7.0.85;
+				MARKETING_VERSION = 7.0.86;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

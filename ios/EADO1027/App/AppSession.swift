@@ -170,25 +170,31 @@ final class AppSession: ObservableObject {
                 renewalRetryAfter[credential] = Date().addingTimeInterval(60)
                 continue
             }
+            let event: StaticString = credential == .login ? "登录续期" : "空调授权续期"
+            DiagnosticJournal.shared.record(.account, event, .begin)
             do {
                 switch credential {
                 case .login: try await APIClient.shared.renewLoginInBackground(owner: owner)
                 case .air: try await APIClient.shared.renewAirInBackground(owner: owner)
                 }
                 guard owner == KeychainStore.sessionID else { return }
+                DiagnosticJournal.shared.record(.account, event, .ok)
                 let expiry = TimeInterval(KeychainStore.get(credential.expiryKey) ?? "") ?? 0
                 let lifetime = expiry - Date().timeIntervalSince1970
                 renewalRetryAfter[credential] = Date().addingTimeInterval(max(60, lifetime * 0.5))
             } catch let error as APIError where error.isAuthenticationFailure {
+                DiagnosticJournal.shared.failure(.account, event, error)
                 rejectedSession = owner
                 return
             } catch {
+                DiagnosticJournal.shared.failure(.account, event, error)
                 if owner == KeychainStore.sessionID { renewalRetryAfter[credential] = Date().addingTimeInterval(300) }
             }
         }
     }
 
     func handleBackgroundRefresh() async {
+        DiagnosticJournal.shared.record(.app, "后台刷新调度")
         guard !Task.isCancelled else { return }
         // Leave a fallback request in case iOS ends the background window.
         scheduleBackgroundRefresh(notBefore: Date().addingTimeInterval(300))
@@ -242,9 +248,11 @@ final class AppSession: ObservableObject {
         let task = Task { [weak self] in
             guard let self, !Task.isCancelled, self.hourlyVehicleWakeEnabled else { return }
             do {
+                DiagnosticJournal.shared.record(.status, "定时刷新", .begin)
                 let reading = try await APIClient.shared.hourlyStatus(vehicleID: context.vehicleID, account: context.account)
                 guard !Task.isCancelled, self.hourlyVehicleWakeEnabled, self.refreshID == id,
                       self.hourlyVehicleWakeContext?.scope == context.scope else { return }
+                DiagnosticJournal.shared.record(.status, "定时刷新", .ok)
                 var next = reading.status
                 // Hourly mode never makes a separate location request.
                 if CarStatusSiriCache.hasSnapshot(for: self.status, scope: context.scope) {
@@ -257,6 +265,7 @@ final class AppSession: ObservableObject {
                 WidgetCenter.shared.reloadAllTimelines()
                 self.checkBatteryVoltage(next.voltage, allowPermissionPrompt: false)
             } catch {
+                DiagnosticJournal.shared.failure(.status, "定时刷新", error)
                 // Background network/auth failures don't block or interrupt the UI.
             }
         }
@@ -352,7 +361,15 @@ final class AppSession: ObservableObject {
     private func updateVehicleStatus() async throws {
         recordLiveVehicleStatusAttempt()
         let scope = drivingActivityScope
-        let fetched = try await APIClient.shared.status()
+        DiagnosticJournal.shared.record(.status, "读取车况", .begin)
+        let fetched: VehicleStatus
+        do {
+            fetched = try await APIClient.shared.status()
+            DiagnosticJournal.shared.record(.status, "读取车况", .ok)
+        } catch {
+            DiagnosticJournal.shared.failure(.status, "读取车况", error)
+            throw error
+        }
         status = fetched
         observeIgnition(fetched, scope: scope)
         let location = try? await APIClient.shared.location()
@@ -371,22 +388,33 @@ final class AppSession: ObservableObject {
         operationRecords = []
         operationRecordsError = nil
         do {
+            DiagnosticJournal.shared.record(.account, "登录", .begin)
             _ = try await APIClient.shared.login(phone: phone, code: code)
+            DiagnosticJournal.shared.record(.account, "登录", .ok)
             renewalRetryAfter.removeAll()
             rejectedSession = nil
             loggedIn = true
             scheduleBackgroundRefresh()
             await refresh(force: true)
         }
-        catch { message = error.localizedDescription }
+        catch {
+            DiagnosticJournal.shared.failure(.account, "登录", error)
+            message = error.localizedDescription
+        }
     }
 
     func sendCode(phone: String) async {
         guard !busy else { return }
         busy = true
         defer { busy = false }
-        do { try await APIClient.shared.sendCode(phone: phone); message = "验证码已发送" }
-        catch { message = error.localizedDescription }
+        do {
+            try await APIClient.shared.sendCode(phone: phone)
+            DiagnosticJournal.shared.record(.account, "申请验证码", .ok)
+            message = "验证码已发送"
+        } catch {
+            DiagnosticJournal.shared.failure(.account, "申请验证码", error)
+            message = error.localizedDescription
+        }
     }
 
     /// Only the in-app control tiles use the single-tap biometric path.
@@ -463,13 +491,16 @@ final class AppSession: ObservableObject {
         busy = true
         defer { busy = false }
         do {
+            DiagnosticJournal.shared.record(.control, command == .openAir ? "开启空调" : "关闭空调", .begin)
             let result = try await APIClient.shared.executeAir(command == .openAir,
                                                                 targetTemperature: targetTemperature,
                                                                 expectedCarID: context.carID,
                                                                 expectedToken: context.token)
+            DiagnosticJournal.shared.record(.control, "空调指令已受理", .pending)
             message = "\(command.title)：\(result)"
             _ = await refreshAfterControl()
         } catch {
+            DiagnosticJournal.shared.failure(.control, "空调指令", error)
             message = "\(command.title)：\(error.localizedDescription)"
         }
     }
@@ -492,6 +523,7 @@ final class AppSession: ObservableObject {
         }
         guard await authenticate(reason: "一键收车：依次关车窗、关天窗、锁车", using: .biometricsOnly) else { return }
 
+        DiagnosticJournal.shared.record(.control, "一键收车", .begin)
         let commands = VehicleStowSequence.commands
         let canContinue: @MainActor @Sendable () -> Bool = { [self] in
             !Task.isCancelled && loggedIn && !stowWasBackgrounded && !hasRecentMovingSample
@@ -511,6 +543,7 @@ final class AppSession: ObservableObject {
         let skipped = result.alreadyClosed.map {
             $0 == .closeWindow ? "车窗原本已关闭" : "天窗原本已关闭"
         }
+        DiagnosticJournal.shared.record(.control, "一键收车", result.stoppedAt == nil ? .ok : .stopped)
         if let step = result.stoppedAt, let reason = result.reason {
             let detail: String
             switch reason {
@@ -600,6 +633,7 @@ final class AppSession: ObservableObject {
     }
 
     func logout() {
+        DiagnosticJournal.shared.record(.account, "退出登录")
         message = nil
         UserDefaults.standard.set(false, forKey: Self.hourlyVehicleWakeEnabledKey)
         loggedIn = false
@@ -626,6 +660,7 @@ final class AppSession: ObservableObject {
     }
 
     private func authenticate(reason: String, using authentication: VehicleAuthentication = .deviceOwner) async -> Bool {
+        DiagnosticJournal.shared.record(.control, "本机身份验证", .begin)
         let policy: LAPolicy = authentication == .biometricsOnly ? .deviceOwnerAuthenticationWithBiometrics : .deviceOwnerAuthentication
         let context = LAContext()
         context.localizedFallbackTitle = authentication == .biometricsOnly ? "" : "使用手机密码"
@@ -635,7 +670,11 @@ final class AppSession: ObservableObject {
             authenticationFailure(error, using: authentication)
             return false
         }
-        do { return try await context.evaluatePolicy(policy, localizedReason: reason) }
+        do {
+            let passed = try await context.evaluatePolicy(policy, localizedReason: reason)
+            DiagnosticJournal.shared.record(.control, "本机身份验证", passed ? .ok : .failed)
+            return passed
+        }
         catch {
             authenticationFailure(error, using: authentication)
             return false
@@ -643,6 +682,7 @@ final class AppSession: ObservableObject {
     }
 
     private func authenticationFailure(_ error: Error?, using authentication: VehicleAuthentication) {
+        DiagnosticJournal.shared.record(.control, "本机身份验证", .failed)
         switch (error as? LAError)?.code {
         case .userCancel, .appCancel, .systemCancel: return
         case .biometryLockout where authentication == .biometricsOnly:

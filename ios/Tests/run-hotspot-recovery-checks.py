@@ -39,7 +39,7 @@ coordinator.write_text("import OSLog\n" + (app / "CarHotspotSyncCoordinator.swif
 run(swift + [core / "CarHotspotSyncQueue.swift", tests / "CarHotspotSyncQueueChecks.swift", "-o", evidence / "queue-checks"])
 run([evidence / "queue-checks"])
 models = [core / "VehicleModels.swift", core / "PhoneTripTrack.swift"]
-run(swift + models + [core / "CarHotspotGPX.swift", core / "CarHotspotSyncQueue.swift",
+run(swift + models + [core / "DiagnosticJournal.swift", core / "CarHotspotGPX.swift", core / "CarHotspotSyncQueue.swift",
     coordinator, extracted, tests / "CarHotspotTransferRecoveryChecks.swift",
     "-o", evidence / "transfer-checks"])
 run([evidence / "transfer-checks"])

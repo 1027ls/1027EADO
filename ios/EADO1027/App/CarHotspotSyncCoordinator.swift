@@ -152,6 +152,7 @@ final class CarHotspotSyncCoordinator: ObservableObject {
                     try Task.checkCancellation()
                     self.status = "正在查找已配对车机…"
                     let candidates = self.endpoints
+                    DiagnosticJournal.shared.record(.sync, "自动重连候选数", .begin, number: candidates.count)
                     CarHotspotLogging.resume.debug("automatic resume candidates=\(candidates.count, privacy: .public)")
                     let resumed: CarHotspotClient?
                     if candidates.isEmpty { resumed = try await CarHotspotTransfer.resumeDiscovered(key) }
@@ -171,6 +172,7 @@ final class CarHotspotSyncCoordinator: ObservableObject {
                 } catch is CancellationError { return }
                 catch {
                     guard self.generation == owner, !Task.isCancelled else { return }
+                    DiagnosticJournal.shared.hotspotFailure(error)
                     CarHotspotLogging.coordinator.error("automatic sync failed \(String(describing: error), privacy: .public)")
                     failures += 1
                     guard pass < 3, let delay = CarHotspotSyncRetryPolicy.delay(afterFailures: failures) else {
@@ -191,6 +193,7 @@ final class CarHotspotSyncCoordinator: ObservableObject {
         guard transferTask == nil else { throw CarHotspotError.unavailable }
         let token = UUID()
         transferID = token; isSyncing = true; retryAt = nil
+        DiagnosticJournal.shared.record(.sync, "传输轨迹", .begin)
         CarHotspotLogging.importFlow.info("transfer begin")
         let task = Task { @MainActor in
             defer {

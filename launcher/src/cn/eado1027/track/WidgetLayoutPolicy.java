@@ -3,8 +3,8 @@ package cn.eado1027.track;
 /** Device-independent coordinates for the desktop's 12 by 8 workspace. */
 public final class WidgetLayoutPolicy {
     static int bottomPadding(int screenHeight, int contentBottom) {
-        // 96 physical pixels at 720p when the vendor bar is a separate overlay.
-        int strip = Math.round(screenHeight * (96f / 720f));
+        // 120 physical pixels at 720p when the vendor bar is a separate overlay.
+        int strip = Math.round(screenHeight * (120f / 720f));
         return Math.max(0, strip - Math.max(0, screenHeight - contentBottom));
     }
 
