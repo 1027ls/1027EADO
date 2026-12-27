@@ -68,6 +68,13 @@ enum CarHotspotError: Error {
     var beforeACK: ((String, String) throws -> Void)?
     var afterDownload: (() -> Void)?
     init(_ files: [String: Data], order: [String]? = nil) { self.files = files; self.order = order ?? files.keys.sorted() }
+    var reachableAddress: String?
+    static var directAttempts = 0
+    static func resume(address: String, rememberedKey: Data) async throws -> CarHotspotClient {
+        directAttempts += 1
+        guard address == "172.20.10.2:41827" else { throw CarHotspotError.unavailable }
+        return CarHotspotClient([:])
+    }
     static func discover() async throws -> [NWEndpoint] { [] }
     static func resume(endpoint: NWEndpoint, rememberedKey: Data) async throws -> CarHotspotClient { throw CarHotspotError.unavailable }
     static func contentDigest(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
@@ -101,6 +108,30 @@ enum CarHotspotError: Error {
         let tracks = root.appendingPathComponent("tracks")
         let recorder = try PhoneTrackRecorder(tracks)
         let client = CarHotspotClient([a: data, b: data, c: data])
+        let trusted = CarHotspotTrust(scope: "car-a")!
+        client.reachableAddress = "172.20.10.2:41827"
+        trusted.rememberAddress(client)
+        try trusted.save(client.rememberedKey)
+        let empty = try await trusted.reconnect(client.rememberedKey)
+        check(empty == nil && CarHotspotClient.directAttempts == 0, "no address before trust")
+        trusted.rememberAddress(client)
+        let other = CarHotspotTrust(scope: "car-b")!
+        try other.save(client.rememberedKey)
+        let isolated = try await other.reconnect(client.rememberedKey)
+        check(isolated == nil, "address scoped to vehicle")
+        let resumed = try await trusted.reconnect(client.rememberedKey)
+        check(resumed != nil && CarHotspotClient.directAttempts == 1, "verified address used")
+        client.reachableAddress = "172.20.10.3:41827"
+        trusted.rememberAddress(client)
+        let stale = try await trusted.reconnect(client.rememberedKey)
+        check(stale == nil && trusted.key != nil, "stale address permits rediscovery")
+        try trusted.forget()
+        try other.forget()
+        try trusted.save(client.rememberedKey)
+        let forgotten = try await trusted.reconnect(client.rememberedKey)
+        check(forgotten == nil && CarHotspotClient.directAttempts == 2, "forget removes address")
+        try trusted.forget()
+        client.reachableAddress = nil
         client.failedDownload = b
         client.beforeACK = { name, hash in
             let disk = PhoneTrackStore(directory: tracks)

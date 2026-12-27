@@ -49,6 +49,21 @@ import javax.crypto.spec.SecretKeySpec;
 /** Authenticated access to saved trips; only an explicit durable-save ACK permits deletion. */
 final class TrackHotspotServer implements Closeable {
     static final int PORT = 41827;
+
+    // The car can receive a Wi-Fi callback before DHCP completes. Keep one
+    // bounded retry timer while requested, even if no further callback arrives.
+    static final class Recovery {
+        private long delay = 1000L;
+        long next(boolean needed, boolean ready) {
+            if (!needed || ready) {
+                delay = 1000L;
+                return needed ? 30000L : -1L;
+            }
+            long wait = delay;
+            delay = Math.min(30000L, 2L * delay);
+            return wait;
+        }
+    }
     static final int MAX_GPX_BYTES = 8 * 1024 * 1024 - 28; // Include GCM IV and tag in wire limit.
     private static final int MAX_IDS = 2500;
     private static final int MAX_REQUESTS = 8192;
@@ -125,6 +140,7 @@ final class TrackHotspotServer implements Closeable {
     private static ServerSocket bind(Inet4Address address, int port) throws IOException {
         ServerSocket socket = new ServerSocket();
         try {
+            socket.setReuseAddress(true);
             socket.bind(new InetSocketAddress(address, port), 3);
             socket.setSoTimeout(1000);
             return socket;

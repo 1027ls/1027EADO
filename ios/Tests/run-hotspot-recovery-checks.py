@@ -34,13 +34,11 @@ tests = project / "Tests"
 client_source = (core / "CarHotspotClient.swift").read_text()
 logging = client_source[client_source.index("enum CarHotspotLogging {"):client_source.index("enum CarHotspotError:")]
 extracted.write_text("import CryptoKit\nimport Foundation\nimport Network\nimport OSLog\n" + logging + transfer)
-coordinator = evidence / "ProductionCoordinator.swift"
-coordinator.write_text("import OSLog\n" + (app / "CarHotspotSyncCoordinator.swift").read_text())
 run(swift + [core / "CarHotspotSyncQueue.swift", tests / "CarHotspotSyncQueueChecks.swift", "-o", evidence / "queue-checks"])
 run([evidence / "queue-checks"])
 models = [core / "VehicleModels.swift", core / "PhoneTripTrack.swift"]
 run(swift + models + [core / "DiagnosticJournal.swift", core / "CarHotspotGPX.swift", core / "CarHotspotSyncQueue.swift",
-    coordinator, extracted, tests / "CarHotspotTransferRecoveryChecks.swift",
+    app / "CarHotspotSyncCoordinator.swift", extracted, tests / "CarHotspotTransferRecoveryChecks.swift",
     "-o", evidence / "transfer-checks"])
 run([evidence / "transfer-checks"])
 run(swift + models + [tests / "OnboardAcknowledgementChecks.swift", "-o", evidence / "store-checks"])

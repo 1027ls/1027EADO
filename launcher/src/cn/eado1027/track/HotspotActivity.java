@@ -180,7 +180,8 @@ public final class HotspotActivity extends Activity {
             status.setText("请和 iPhone 核对，只有 6 位数字完全一致才确认。");
             comparison.setText(shown.code);
         } else if (active != null && remembered) {
-            status.setText("已记住 iPhone · 在 iPhone 打开「记录」即可同步");
+            status.setText(hotspot.isAdvertised() ? "已记住 iPhone · 在 iPhone 打开「记录」即可同步"
+                    : "已配对 · 自动发现暂未就绪，可扫描下方二维码连接");
         } else if (active != null) {
             status.setText(hotspot.isAdvertised() ? "已开启 · 等待 iPhone 自动发现" : "已开启 · 自动搜索不到可扫下方二维码");
         } else if (hotspot.isManual() && !hotspot.problem().isEmpty()) {

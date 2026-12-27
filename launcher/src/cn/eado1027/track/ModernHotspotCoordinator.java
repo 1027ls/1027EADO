@@ -42,6 +42,18 @@ final class ModernHotspotCoordinator implements HotspotCoordinator.Backend {
     private final ConnectivityManager connectivity;
     private final NsdManager nsd;
     private final Runnable refresh = this::reconcile;
+    private Publication publication;
+    private boolean advertised;
+    private final TrackHotspotServer.Recovery recovery = new TrackHotspotServer.Recovery();
+    private final Runnable health = this::reconcile;
+    private final Runnable publicationTimeout = () -> {
+        if (publication != null && !advertised) {
+            Publication stale = publication;
+            publication = null;
+            unregister(stale);
+            scheduleCheck();
+        }
+    };
     private final Runnable expire = this::stopManual;
     private final ConnectivityManager.NetworkCallback networks = new ConnectivityManager.NetworkCallback() {
         @Override public void onAvailable(Network network) { networkChanged(); }
@@ -53,8 +65,6 @@ final class ModernHotspotCoordinator implements HotspotCoordinator.Backend {
     private int generation;
     private WifiAddress target;
     private TrackHotspotServer server;
-    private Publication publication;
-    private boolean advertised;
     private String problem = "";
 
     private ModernHotspotCoordinator(Context context) {
@@ -123,21 +133,37 @@ final class ModernHotspotCoordinator implements HotspotCoordinator.Backend {
         main.postDelayed(refresh, 150L);
     }
 
+    private boolean requested() { return manual || (serviceActive && hasRemembered()); }
+
+    private void scheduleCheck() {
+        main.removeCallbacks(health);
+        if (opening || (publication != null && !advertised)) return;
+        long delay = recovery.next(requested(), server != null && (advertised || nsd == null));
+        if (delay >= 0L) main.postDelayed(health, delay);
+    }
+
     private void reconcile() {
-        boolean needed = manual || (serviceActive && hasRemembered());
+        main.removeCallbacks(health);
+        boolean needed = requested();
         reconcileCallbacks(needed);
         if (!needed) {
             stopListener();
+            recovery.next(false, false);
             return;
         }
         WifiAddress wifi = address();
         if (wifi == null) {
             stopListener();
-            problem = "未获取到车机 Wi-Fi 地址，请先连接 iPhone 热点";
+            problem = "等待车机获取 Wi-Fi 地址，将自动重试";
+            scheduleCheck();
             return;
         }
         if (wifi.equals(target) && (server != null || opening)) {
-            if (server != null) server.allowPairing(manual && !hasRemembered());
+            if (server != null) {
+                server.allowPairing(manual && !hasRemembered());
+                if (publication == null) register(server, wifi);
+                scheduleCheck();
+            }
             return;
         }
         stopListener();
@@ -169,17 +195,23 @@ final class ModernHotspotCoordinator implements HotspotCoordinator.Backend {
         }
         opening = false;
         if (ready == null) {
-            problem = "无法开启同步。请重新连接 iPhone 热点后再试。";
+            problem = "同步服务暂未就绪，将自动重试";
+            scheduleCheck();
             return;
         }
         server = ready;
         server.allowPairing(manual && !hasRemembered());
         problem = "";
         register(ready, wifi);
+        scheduleCheck();
         new Thread(() -> {
             ready.serve();
             main.post(() -> {
-                if (server == ready) stopListener();
+                if (server == ready) {
+                    stopListener();
+                    problem = "同步服务已断开，正在重连";
+                    scheduleCheck();
+                }
             });
         }, "track-hotspot-transfer").start();
     }
@@ -199,6 +231,8 @@ final class ModernHotspotCoordinator implements HotspotCoordinator.Backend {
     }
 
     private void stopListener() {
+        main.removeCallbacks(publicationTimeout);
+        main.removeCallbacks(health);
         if (server != null || opening || target != null) ++generation;
         TrackHotspotServer old = server;
         server = null;
@@ -223,6 +257,7 @@ final class ModernHotspotCoordinator implements HotspotCoordinator.Backend {
         publication = registration;
         try {
             nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, registration);
+            main.postDelayed(publicationTimeout, 8000L);
         } catch (RuntimeException ignored) {
             publication = null;
         }
@@ -236,15 +271,23 @@ final class ModernHotspotCoordinator implements HotspotCoordinator.Backend {
     private final class Publication implements NsdManager.RegistrationListener {
         @Override public void onRegistrationFailed(NsdServiceInfo info, int code) {
             main.post(() -> {
-                if (publication == this) { publication = null; advertised = false; }
+                if (publication == this) {
+                    main.removeCallbacks(publicationTimeout);
+                    publication = null;
+                    advertised = false;
+                    scheduleCheck();
+                }
             });
         }
         @Override public void onUnregistrationFailed(NsdServiceInfo info, int code) { }
-        @Override public void onServiceUnregistered(NsdServiceInfo info) { }
+        @Override public void onServiceUnregistered(NsdServiceInfo info) { onRegistrationFailed(info, 0); }
         @Override public void onServiceRegistered(NsdServiceInfo info) {
             main.post(() -> {
-                if (publication == this) advertised = true;
-                else unregister(this);
+                if (publication == this) {
+                    main.removeCallbacks(publicationTimeout);
+                    advertised = true;
+                    scheduleCheck();
+                } else unregister(this);
             });
         }
     }

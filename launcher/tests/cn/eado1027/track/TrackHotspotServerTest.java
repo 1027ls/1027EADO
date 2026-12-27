@@ -29,6 +29,11 @@ import javax.crypto.spec.SecretKeySpec;
 
 final class TrackHotspotServerTest {
     public static void main(String[] args) throws Exception {
+        TrackHotspotServer.Recovery recovery = new TrackHotspotServer.Recovery();
+        for (long expected : new long[]{1000,2000,4000,8000,16000,30000,30000})
+            require(recovery.next(true, false) == expected, "bounded retry");
+        require(recovery.next(true, true) == 30000 && recovery.next(true, false) == 1000, "recovered");
+        require(recovery.next(false, false) == -1 && recovery.next(true, false) == 1000, "disable cancels");
         File dir = Files.createTempDirectory("eado-hotspot-test").toFile();
         Inet4Address loopback = (Inet4Address) InetAddress.getByName("127.0.0.1");
         try (TrackHotspotServer server = new TrackHotspotServer(dir, loopback, 8, 0, 60_000L)) {

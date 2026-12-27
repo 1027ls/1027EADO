@@ -1,6 +1,7 @@
 import CryptoKit
 import MapKit
 import Network
+import OSLog
 import SwiftUI
 
 enum PhoneTrackVehicleScope {
@@ -264,7 +265,36 @@ struct CarHotspotTrust {
     }
 
     func save(_ key: Data) throws { try KeychainStore.set(key.base64EncodedString(), for: name) }
-    func forget() throws { try KeychainStore.remove(name) }
+    private var addressKey: String { name + ".lastAddress" }
+    @MainActor func rememberAddress(_ client: CarHotspotClient) {
+        guard let address = client.reachableAddress, key == client.rememberedKey,
+              KeychainStore.get(addressKey) != address else { return }
+        try? KeychainStore.set(address, for: addressKey)
+    }
+
+    @MainActor func reconnect(_ expected: Data) async throws -> CarHotspotClient? {
+        try Task.checkCancellation()
+        guard key == expected, let address = KeychainStore.get(addressKey) else { return nil }
+        DiagnosticJournal.shared.record(.sync, "尝试上次已验证的车机地址", .begin)
+        do {
+            let client = try await CarHotspotClient.resume(address: address, rememberedKey: expected)
+            try Task.checkCancellation()
+            guard key == expected else { throw CancellationError() }
+            DiagnosticJournal.shared.record(.sync, "已按上次地址重新连接车机")
+            return client
+        } catch is CancellationError { throw CancellationError() }
+        catch CarHotspotError.accessDenied { throw CarHotspotError.accessDenied }
+        catch {
+            try Task.checkCancellation()
+            DiagnosticJournal.shared.record(.sync, "原地址不可用，继续局域网查找")
+            return nil
+        }
+    }
+
+    func forget() throws {
+        try KeychainStore.remove(name)
+        try? KeychainStore.remove(addressKey)
+    }
 }
 
 @MainActor
@@ -311,6 +341,8 @@ enum CarHotspotTransfer {
             do { try trust.save(client.rememberedKey) }
             catch { trustNotice = " 已同步，但未能记住配对，请检查手机权限。" }
         }
+        // Cache only after authenticated LIST and account/vehicle validation.
+        CarHotspotTrust(scope: scope)?.rememberAddress(client)
         let supportsAcknowledgements = try await client.supportsPersistedAcknowledgements()
         CarHotspotLogging.importFlow.debug("import capabilities acknowledgements=\(supportsAcknowledgements, privacy: .public)")
         try requireSameVehicle()
@@ -570,6 +602,10 @@ private struct CarHotspotSyncSheet: View {
             CarHotspotLogging.ui.info("manual sheet discovery requested")
             found = []
             status = "正在查找车机…"
+            if let trust, let key = trust.key, let previous = try await trust.reconnect(key) {
+                try await sync(previous, remember: false)
+                return
+            }
             let endpoints = try await CarHotspotClient.discover()
             if let key = trust?.key, let client = try await CarHotspotTransfer.resume(key, at: endpoints) {
                 try await sync(client, remember: false)

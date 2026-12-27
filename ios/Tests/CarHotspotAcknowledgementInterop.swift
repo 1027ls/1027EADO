@@ -5,6 +5,7 @@ import Foundation
 enum CarHotspotAcknowledgementInterop {
     static func main() async throws {
         let client = try await CarHotspotClient.pair(address: CommandLine.arguments[1])
+        precondition(client.reachableAddress == CommandLine.arguments[1], "remember local peer address")
         output("paired")
         guard readLine() == "approve" else { preconditionFailure("fixture was not approved") }
         let supported = try await client.supportsPersistedAcknowledgements()

@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import OSLog
 @preconcurrency import Network
 
 /// Shared foreground sync owner. It never pairs silently, invokes vehicle APIs, or runs a background timer.
@@ -155,8 +156,16 @@ final class CarHotspotSyncCoordinator: ObservableObject {
                     DiagnosticJournal.shared.record(.sync, "自动重连候选数", .begin, number: candidates.count)
                     CarHotspotLogging.resume.debug("automatic resume candidates=\(candidates.count, privacy: .public)")
                     let resumed: CarHotspotClient?
-                    if candidates.isEmpty { resumed = try await CarHotspotTransfer.resumeDiscovered(key) }
-                    else { resumed = try await CarHotspotTransfer.resume(key, at: candidates) }
+                    guard let trust = CarHotspotTrust(scope: currentScope), trust.name == currentPeer,
+                          trust.key == key, PhoneTrackVehicleScope.current() == currentScope else { return }
+                    if candidates.isEmpty {
+                        if let direct = try await trust.reconnect(key) { resumed = direct }
+                        else { resumed = try await CarHotspotTransfer.resumeDiscovered(key) }
+                    } else if let discovered = try await CarHotspotTransfer.resume(key, at: candidates) {
+                        resumed = discovered
+                    } else {
+                        resumed = try await trust.reconnect(key)
+                    }
                     guard let client = resumed else { throw CarHotspotError.unavailable }
                     guard self.generation == owner else { return }
                     let result = try await self.run(client, scope: currentScope, peer: currentPeer,

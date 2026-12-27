@@ -41,6 +41,7 @@ enum CarHotspotError: LocalizedError, Equatable {
 /// never sent and is not the encryption key; the head unit grants access after user approval.
 struct CarHotspotClient: Sendable {
     private let endpoint: NWEndpoint
+    let reachableAddress: String?
     private let key: SymmetricKey
     let pairingCode: String
     /// A separate high-entropy secret. Only persist this after the car confirms and LIST succeeds.
@@ -103,7 +104,7 @@ struct CarHotspotClient: Sendable {
         let code = String(digits)
         let remembered = HMAC<SHA256>.authenticationCode(for: Data("EADO3 REMEMBER".utf8), using: derivedKey)
         CarHotspotLogging.pairing.info("pair success")
-        return CarHotspotClient(endpoint: endpoint, key: derivedKey,
+        return CarHotspotClient(endpoint: endpoint, reachableAddress: transfer.reachableAddress, key: derivedKey,
                                 pairingCode: String(repeating: "0", count: 6 - code.count) + code,
                                 rememberedKey: Data(remembered))
     }
@@ -135,7 +136,7 @@ struct CarHotspotClient: Sendable {
         }
         let session = HMAC<SHA256>.authenticationCode(for: Data("EADO3 KEY \(transcript)".utf8), using: secret)
         CarHotspotLogging.resume.info("resume success")
-        return CarHotspotClient(endpoint: endpoint, key: SymmetricKey(data: session), pairingCode: "", rememberedKey: rememberedKey)
+        return CarHotspotClient(endpoint: endpoint, reachableAddress: transfer.reachableAddress, key: SymmetricKey(data: session), pairingCode: "", rememberedKey: rememberedKey)
     }
 
     func list() async throws -> [String] {
@@ -316,6 +317,8 @@ struct CarHotspotClient: Sendable {
         private var continuation: CheckedContinuation<Data, Error>?
         private var finished: Result<Data, Error>?
         private var timeout: DispatchWorkItem?
+        // Written once on the serial connection queue before the continuation resumes.
+        private(set) var reachableAddress: String?
         private var sent = false
         private var length: Int?
         private var serverCommitment: String?
@@ -349,6 +352,11 @@ struct CarHotspotClient: Sendable {
             case .ready:
                 guard !sent else { return }
                 sent = true
+                if case .hostPort(host: .ipv4(let ip), port: let port) =
+                    connection.currentPath?.remoteEndpoint ?? connection.endpoint {
+                    let address = ip.rawValue.map { String($0) }.joined(separator: ".")
+                    reachableAddress = try? CarHotspotClient.normalizedAddress("\(address):\(port.rawValue)")
+                }
                 send(line)
             case .waiting(let error):
                 if connectionError(error) == .accessDenied { finish(.failure(CarHotspotError.accessDenied)) }
