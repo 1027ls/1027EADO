@@ -26,6 +26,9 @@ public final class KuwoDuckingGain {
     private static final long BIND_TIMEOUT_MS = 4000L, RETRY_MS = 1000L, MAX_DUCK_MS = 12000L;
     // Only the audio worker touches these flags. A rebind to the same engine
     // must complete an outstanding restore, including a lost transaction reply.
+    // Kuwo accepts a gain synchronously and can apply the same change again
+    // on a handler. Confirm a quiet restore once after that queue settles.
+    private static final long SETTLE_MS = 850L;
     private final boolean[] pendingRestore = new boolean[5];
     private final Context app;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -205,6 +208,20 @@ public final class KuwoDuckingGain {
             rate(binder, connection.type, NORMAL_RATE);
             pendingRestore[connection.type] = false;
             Log.i(TAG, "default gain request acknowledged type=" + connection.type + " rate=1.0");
+            if (isCurrent(connection) && !ducked && request == gainRevision) {
+                work.postDelayed(() -> {
+                    if (!isCurrent(connection) || ducked || request != gainRevision
+                            || connection.binder != binder || pendingRestore[connection.type]) return;
+                    try {
+                        if (binder.isBinderAlive() && DESCRIPTOR.equals(binder.getInterfaceDescriptor())) {
+                            rate(binder, connection.type, NORMAL_RATE);
+                            Log.i(TAG, "settled gain type=" + connection.type + " rate=1.0");
+                        }
+                    } catch (Exception lost) {
+                        Log.w(TAG, "settled gain unavailable type=" + connection.type);
+                    }
+                }, SETTLE_MS);
+            }
         } catch (Exception unavailable) {
             Log.w(TAG, "restore unavailable type=" + connection.type + " attempt=" + (attempt + 1));
             if (attempt < 3 && isCurrent(connection) && !ducked && request == gainRevision) {

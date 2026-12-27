@@ -80,7 +80,14 @@ public final class VehiclePageLauncher {
      */
     private static void ensureMapDefault(Context context) {
         SharedPreferences preferences = prefs(context);
-        if (preferences.getBoolean(MAP_DEFAULT_CHECKED, false) || preferences.contains(MAP + "-component")) return;
+        String previous = preferences.getString(MAP + "-component", "");
+        // Only migrate a disabled R24 shortcut. Keep all other explicit app bindings.
+        boolean replaceR24 = previous.startsWith(R24MapSession.PACKAGE + "/")
+                && !LauncherPreferences.launchable(context, R24MapSession.PACKAGE)
+                && AmapFloatingMap.PACKAGE.equals(LauncherPreferences.mapPackage(context))
+                && LauncherPreferences.launchable(context, AmapFloatingMap.PACKAGE);
+        if (!replaceR24 && (preferences.getBoolean(MAP_DEFAULT_CHECKED, false)
+                || preferences.contains(MAP + "-component"))) return;
         ArrayList<String> packages = new ArrayList<String>();
         try {
             String current = LauncherPreferences.mapPackage(context);

@@ -26,11 +26,21 @@ final class NavigationAudioDucking {
     private final Handler main = new Handler(Looper.getMainLooper());
     private int playbackType;
     private boolean enabled, registeredReceiver, registeredPlayback, cueActive, voiceActive, vehicleVoiceActive;
-    private final Runnable endCue = () -> { cueActive = false; updateGain(); };
+    private final Runnable endCue = () -> { cueActive = false; checkPlaybackEnd(); updateGain(); };
     private final Runnable expireVehicle = () -> {
         Log.w(TAG, "vehicle announcement end missing, releasing gain");
         setVehicleVoiceActive(false);
     };
+    // A short TTS player may leave a stale navigation playback callback. Re-read
+    // the actual active list once after speech ends, then bound a missing stop.
+    private final Runnable reconcilePlayback = this::reconcile;
+    private void reconcile() {
+        if (!enabled || !voiceActive || vehicleVoiceActive || cueActive) return;
+        try {
+            if (audio == null || !hasSpeech(audio.getActivePlaybackConfigurations())) clearPlayback();
+        } catch (RuntimeException ignored) { /* expiry is still armed */ }
+    }
+    private final Runnable expirePlayback = this::clearPlayback;
     private final Runnable finishDucking = this::releaseMusicIfQuiet;
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent event) {
@@ -44,6 +54,7 @@ final class NavigationAudioDucking {
             } else if (state == TTS_FINISHED) {
                 cueActive = false;
                 main.removeCallbacks(endCue);
+                checkPlaybackEnd();
             } else return;
             if (playbackType != 0) Log.d(TAG, "guidance cue=" + cueActive);
             updateGain();
@@ -69,6 +80,8 @@ final class NavigationAudioDucking {
             if (registeredPlayback) audio.unregisterAudioPlaybackCallback(playback);
             registeredReceiver = registeredPlayback = cueActive = voiceActive = false;
             main.removeCallbacks(endCue);
+            main.removeCallbacks(reconcilePlayback);
+            main.removeCallbacks(expirePlayback);
             // An event can still be playing while the map provider changes.
             main.removeCallbacks(finishDucking);
             updateGain();
@@ -106,6 +119,7 @@ final class NavigationAudioDucking {
         if (active) main.postDelayed(expireVehicle, CUE_TIMEOUT_MS);
         if (!active && !vehicleVoiceActive) return;
         vehicleVoiceActive = active;
+        if (!active) checkPlaybackEnd();
         Log.d(TAG, "vehicle=" + active + " cue=" + cueActive + " playback=" + voiceActive);
         updateGain();
     }
@@ -117,23 +131,37 @@ final class NavigationAudioDucking {
         gain.release();
     }
 
-    private void updatePlayback(List<AudioPlaybackConfiguration> active) {
-        boolean speaking = false;
+    private void checkPlaybackEnd() {
+        main.removeCallbacks(reconcilePlayback);
+        if (enabled && voiceActive && !vehicleVoiceActive && !cueActive)
+            main.postDelayed(reconcilePlayback, 140L);
+    }
+    private void clearPlayback() {
+        if (!voiceActive) return;
+        voiceActive = false;
+        main.removeCallbacks(expirePlayback);
+        main.removeCallbacks(reconcilePlayback);
+        updateGain();
+    }
+    private static boolean hasSpeech(List<AudioPlaybackConfiguration> active) {
         if (active != null) for (AudioPlaybackConfiguration player : active) {
             if (player == null) continue;
             AudioAttributes attributes = player.getAudioAttributes();
             if (attributes != null && attributes.getUsage() == AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE
                     && attributes.getContentType() == AudioAttributes.CONTENT_TYPE_SPEECH) {
-                speaking = true;
-                break;
+                return true;
             }
         }
+        return false;
+    }
+    private void updatePlayback(List<AudioPlaybackConfiguration> active) {
+        boolean speaking = hasSpeech(active);
         if (voiceActive == speaking) return;
-        voiceActive = speaking;
-        if (!speaking) {
-            cueActive = false;
-            main.removeCallbacks(endCue);
-        }
+        if (!speaking) { clearPlayback(); return; }
+        // A positive callback alone must not keep renewing a stale player.
+        voiceActive = true;
+        main.removeCallbacks(expirePlayback);
+        main.postDelayed(expirePlayback, CUE_TIMEOUT_MS);
         updateGain();
     }
 

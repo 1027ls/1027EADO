@@ -85,7 +85,7 @@ public final class CarEventVoiceSettingsView extends LinearLayout {
         addView(text(vehicleVoice ? "原车讯飞" : voicePack.label, 16), row(4));
         TextView volumeLabel = section("");
         volume = new SeekBar(activity);
-        volume.setMax(CarEventVoice.MAX_VOICE_VOLUME - 1);
+        volume.setMax((vehicleVoice ? VoiceVolume.MAX : VoiceVolume.NORMAL) - 1);
         volume.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
                 volumeLabel.setText("播报音量 " + (progress + 1) + " 档");
@@ -140,7 +140,8 @@ public final class CarEventVoiceSettingsView extends LinearLayout {
     private void save() {
         SharedPreferences.Editor editor = values.edit();
         editor.putString(CarEventVoicePack.PREFERENCE, voicePack.key);
-        editor.putInt(CarEventVoice.PREF_VOLUME, volume.getProgress() + 1);
+        editor.putInt(vehicleVoice ? CarEventVoice.VEHICLE_VOLUME : CarEventVoice.PREF_VOLUME,
+                volume.getProgress() + 1);
         for (Map.Entry<String, EditText> entry : phrases.entrySet()) {
             editor.putString(CarEventVoice.PREF_PHRASE_PREFIX + entry.getKey(),
                     entry.getValue().getText().toString().trim());
@@ -158,7 +159,7 @@ public final class CarEventVoiceSettingsView extends LinearLayout {
     private void reset() {
         SharedPreferences.Editor editor = values.edit();
         for (String key : phrases.keySet()) editor.remove(CarEventVoice.PREF_PHRASE_PREFIX + key);
-        editor.remove(CarEventVoice.PREF_VOLUME);
+        editor.remove(CarEventVoice.PREF_VOLUME).remove(CarEventVoice.VEHICLE_VOLUME);
         editor.remove(CarEventVoice.PREF_AUDIO_STREAM).remove(CarEventVoice.PREF_FALLBACK_STREAM)
                 .remove(CarEventVoice.PREF_SPEECH_RATE).remove(CarEventVoice.PREF_SPEECH_PITCH).apply();
         CarEventVoice.reload(activity);

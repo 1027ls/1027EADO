@@ -20,6 +20,12 @@ public final class LauncherPreferences {
     public static String mapPackage(Context c) {
         String saved = prefs(c).getString(MAP, "");
         if (!saved.isEmpty()) {
+            // A disabled mobile build cannot satisfy either the home map or startup.
+            if (R24MapSession.PACKAGE.equals(saved) && !launchable(c, saved)
+                    && launchable(c, AmapFloatingMap.PACKAGE)) {
+                prefs(c).edit().putString(MAP, AmapFloatingMap.PACKAGE).apply();
+                return AmapFloatingMap.PACKAGE;
+            }
             // Keep the owner's choice on disk if the 9.5 package is absent on this profile.
             if (AmapFloatingMap.PACKAGE.equals(saved) && !launchable(c, saved)
                     && R24MapSession.supported(c, R24MapSession.PACKAGE)) return R24MapSession.PACKAGE;

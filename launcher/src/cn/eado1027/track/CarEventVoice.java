@@ -60,7 +60,7 @@ public final class CarEventVoice {
     public static final String PREF_SPEECH_RATE = "car-event-speech-rate";
     public static final String PREF_SPEECH_PITCH = "car-event-speech-pitch";
     public static final String PREF_VOLUME = "car-event-volume";
-    static final int MAX_VOICE_VOLUME = 5;
+    static final String VEHICLE_VOLUME = "car-event-vehicle-volume-v2";
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     private static TextToSpeech tts;
@@ -223,8 +223,11 @@ public final class CarEventVoice {
     }
 
     static int configuredVolume(Context context) {
-        return Math.max(1, Math.min(MAX_VOICE_VOLUME,
-                LauncherPreferences.prefs(context).getInt(PREF_VOLUME, MAX_VOICE_VOLUME)));
+        SharedPreferences prefs = LauncherPreferences.prefs(context);
+        int legacy = prefs.getInt(PREF_VOLUME, VoiceVolume.NORMAL);
+        if (!usesVehicleVoice()) return VoiceVolume.phone(legacy);
+        // The new key distinguishes a deliberately selected 5 from the old ceiling.
+        return VoiceVolume.vehicle(prefs.getInt(VEHICLE_VOLUME, VoiceVolume.upgrade(legacy)));
     }
 
     public static void release() {
@@ -446,7 +449,7 @@ public final class CarEventVoice {
         starting = announcement;
         try {
             int result;
-            float gain = announcement.volume / (float) MAX_VOICE_VOLUME;
+            float gain = VoiceVolume.phone(announcement.volume) / (float) VoiceVolume.NORMAL;
             if (Build.VERSION.SDK_INT >= 21) {
                 Bundle params = new Bundle();
                 params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, gain);
@@ -606,7 +609,7 @@ public final class CarEventVoice {
             }
             AudioTrack track = createRecordingTrack(stream, attributes, pcm.length);
             recorded = track;
-            float gain = announcement.volume / (float) MAX_VOICE_VOLUME;
+            float gain = VoiceVolume.recordingGain(pcm, announcement.volume);
             if (Build.VERSION.SDK_INT >= 21) track.setVolume(gain);
             else track.setStereoVolume(gain, gain);
             int written = track.write(pcm, 0, pcm.length);

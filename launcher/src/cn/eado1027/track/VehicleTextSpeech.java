@@ -75,7 +75,7 @@ final class VehicleTextSpeech {
 
         // The factory service applies its default parameters before the phrase.
         // Scope volume to this phrase instead of changing the shared music stream.
-        String tagged = "[v" + Math.max(1, Math.min(5, volume)) + "]" + phrase;
+        String tagged = VoiceVolume.tagged(phrase, volume);
         Request request = new Request(tagged, listener);
         current = request;
         if (!bound) {
