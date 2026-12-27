@@ -1936,6 +1936,7 @@ private struct SettingsPage: View {
     @State private var expandedHelp: String?
     @AppStorage("monitor.lowVoltageEnabled") private var lowVoltageEnabled = true
     @AppStorage("monitor.lowVoltageThreshold") private var lowVoltageThreshold = 12.2
+    @AppStorage(EngineReceiptPolicy.preference) private var extendedEngineScope = ""
     @AppStorage(AppSession.hourlyVehicleWakeEnabledKey) private var hourlyVehicleWakeEnabled = false
     @AppStorage(DrivingLiveActivityController.automaticIgnitionEnabledKey) private var ignitionActivityEnabled = true
     @AppStorage(DrivingSimulationPreference.enabledKey) private var simulationEnabled = false
@@ -1970,6 +1971,13 @@ private struct SettingsPage: View {
                 }
 
                 settingsCard("车辆与安全") {
+                    if let scope = session.drivingActivityScope {
+                        settingsToggle("21 款逸动 PLUS 启动回执兼容", icon: "clock.badge.checkmark",
+                                       isOn: Binding(get: { extendedEngineScope == scope },
+                                                     set: { extendedEngineScope = $0 ? scope : "" }),
+                                       help: "仅对当前账号的这辆车生效。启动任务仍在处理时，最多等 90 秒并核对操作记录。只发一次启动指令。")
+                        Divider()
+                    }
                     settingsToggle("每小时唤醒刷新车况", icon: "clock.arrow.circlepath", isOn: $hourlyVehicleWakeEnabled,
                                    help: hourlyWakeDescription)
                     if hourlyVehicleWakeEnabled && session.hourlyVehicleWakeIsPausedForLowVoltage {

@@ -507,6 +507,12 @@ actor APIClient {
     private func dispatchControl(_ command: String, context: VehicleControlContext, token: String,
                                  encrypted: String, mayDispatch: (@MainActor @Sendable () -> Bool)?) async throws -> VehicleControlOutcome {
         let carId = context.carID
+        let engine = command == VehicleCommand.startEngine.rawValue
+        let extended = engine && EngineReceiptPolicy.enabled(command: command,
+            scope: CarStatusSiriCache.scope(account: context.account, carID: carId),
+            selected: UserDefaults.standard.string(forKey: EngineReceiptPolicy.preference) ?? "")
+        let log = DiagnosticJournal.shared
+        if engine { log.engineRequest(extended: extended) }
         let sentAt = Date()
         let result = try await request(path: "/app2/api/v3/control/execute", method: "POST",
                                        form: ["carId": carId, "token": token, "isNev": "0", "s": encrypted], authenticated: false)
@@ -519,9 +525,19 @@ actor APIClient {
                 return .alreadyClosed
             }
             if isStow { stowReceiptLog.notice("\(command, privacy: .public) dispatch rejected") }
+            if engine {
+                if int(result["code"]) == 999 {
+                    log.record(.control, "启动提交返回 999，未创建新回执查询，未重发", .failed)
+                } else {
+                    log.record(.control, "启动提交未受理，未重发", .failed)
+                }
+            }
             throw ControlRejection(.rejected, VehicleControlReceipt.failureReason(result))
         }
-        guard let taskID = VehicleControlReceipt.dispatchedTaskID(result) else {
+        let task = extended ? VehicleControlReceipt.engineTaskID(result, carID: carId)
+                            : VehicleControlReceipt.dispatchedTaskID(result)
+        guard let taskID = task else {
+            if engine { log.record(.control, "启动任务标识缺失或冲突，停止查询", .pending) }
             if isStow { stowReceiptLog.notice("\(command, privacy: .public) accepted without usable task identifier") }
             return .accepted
         }
@@ -532,15 +548,20 @@ actor APIClient {
         // old half-second loop. This only reads the existing cloud task.
         let isStowRoof = isStow && command == VehicleCommand.closeSunroof.rawValue
         let started = ContinuousClock.now
-        let deadline = started + .seconds(isStowRoof ? 30 : 20)
+        var deadline = started + .seconds(isStowRoof ? 30 : 20)
         var attempts = 0, pending = 0, incompatible = 0, unavailable = 0
         defer {
+            if engine {
+                log.record(.control, "启动回执等待毫秒数", number: Int((ContinuousClock.now - started).timeInterval * 1000))
+                log.record(.control, "启动处理中回执次数", number: pending)
+            }
             DiagnosticJournal.shared.record(.control, "回执查询次数", number: attempts)
             if unavailable > 0 { DiagnosticJournal.shared.record(.control, "回执请求异常次数", .failed, number: unavailable) }
             if incompatible > 0 { DiagnosticJournal.shared.record(.control, "不匹配回执次数", .pending, number: incompatible) }
         }
         while ContinuousClock.now < deadline {
-            let delay = attempts == 0 ? Duration.milliseconds(500) : .milliseconds(isStowRoof ? 3000 : 1000)
+            let slow = extended && pending > 0 && ContinuousClock.now >= started + .seconds(20)
+            let delay = attempts == 0 ? Duration.milliseconds(500) : .milliseconds(slow ? 5000 : (isStowRoof ? 3000 : 1000))
             let remaining = deadline - ContinuousClock.now
             do {
                 try await Task.sleep(for: min(delay, remaining))
@@ -565,8 +586,18 @@ actor APIClient {
                 continue
             }
             guard await canReadReceipt(carID: carId, token: token, mayContinue: mayDispatch) else { return .unconfirmed }
-            switch VehicleControlReceipt.state(response, taskID: taskID, carID: carId, command: command) {
+            if extended && VehicleControlReceipt.tokenRejected(response) {
+                log.record(.control, "启动回执查询授权失效，结果待确认，未重发", .auth)
+                return .unconfirmed
+            }
+            let state = extended ? VehicleControlReceipt.engineState(response, taskID: taskID, carID: carId)
+                : VehicleControlReceipt.state(response, taskID: taskID, carID: carId, command: command)
+            if engine && attempts == 1 {
+                log.record(.control, "首次收到启动回执耗时（毫秒）", number: Int((ContinuousClock.now - started).timeInterval * 1000))
+            }
+            switch state {
             case .completed:
+                if engine { log.record(.control, "启动任务直接回执确认成功", .ok) }
                 if isStow {
                     let elapsed = (ContinuousClock.now - started).timeInterval
                     stowReceiptLog.notice("\(command, privacy: .public) success after \(attempts, privacy: .public) checks, \(elapsed, privacy: .public) seconds")
@@ -580,11 +611,40 @@ actor APIClient {
                 throw ControlRejection(.rejected, message)
             case .failed(let reason):
                 if isStow { stowReceiptLog.notice("\(command, privacy: .public) terminal failure") }
+                if engine {
+                    log.record(.control, "启动任务直接回执确认失败", .failed)
+                }
+                if extended && reason == nil {
+                    // A direct failure is final. History can only supply the missing explanation.
+                    if case .failed(let detail?) = await engineHistory(taskID: taskID, context: context,
+                                                                      token: token, sentAt: sentAt) {
+                        throw ControlRejection(.failed, detail)
+                    }
+                    throw ControlRejection(.failed, VehicleControlReceipt.failureReason(response))
+                }
                 throw ControlRejection(.failed, reason)
             case .timeout(let reason): throw ControlRejection(.timeout, reason)
             case .offline(let reason): throw ControlRejection(.offline, reason)
-            case .pending: pending += 1
-            case .incompatible: incompatible += 1
+            case .pending:
+                pending += 1
+                if extended && pending == 1 {
+                    let seconds = EngineReceiptPolicy.waitSeconds(extended: extended, pending: pending, stowRoof: isStowRoof)
+                    deadline = started + .seconds(seconds)
+                    log.record(.control, "启动任务处理中，仅查询原任务，等待上限秒数", .pending, number: seconds)
+                }
+            case .incompatible:
+                incompatible += 1
+                if engine { log.record(.control, "忽略不匹配或状态未知的启动回执", .pending, number: attempts) }
+            }
+        }
+        if extended {
+            log.record(.control, "启动等待期内未收到最终回执，核对操作记录", .pending)
+            switch await engineHistory(taskID: taskID, context: context, token: token, sentAt: sentAt) {
+            case .completed: return .completed
+            case .failed(let reason): throw ControlRejection(.failed, reason ?? "控制失败")
+            case .timeout(let reason): throw ControlRejection(.timeout, reason)
+            case .offline(let reason): throw ControlRejection(.offline, reason)
+            default: return .unconfirmed
             }
         }
         if isStow {
@@ -612,6 +672,27 @@ actor APIClient {
             return .unavailableDoorReceipt
         }
         return .unconfirmed
+    }
+
+    private func engineHistory(taskID: String, context: VehicleControlContext, token: String,
+                               sentAt: Date) async -> VehicleControlReceipt.State {
+        let log = DiagnosticJournal.shared
+        guard (try? context.currentToken()) == token else { return .incompatible }
+        log.record(.control, "启动回执补查，仅匹配原任务和启动操作")
+        guard let rows = try? await historyRows(carID: context.carID, limit: 20,
+                                                start: sentAt.addingTimeInterval(-60), end: Date(),
+                                                receiptToken: token, timeout: 3),
+              (try? context.currentToken()) == token else {
+            log.record(.control, "启动记录不可用或会话已切换", .pending)
+            return .incompatible
+        }
+        let state = VehicleControlReceipt.engineHistoryState(rows, taskID: taskID, carID: context.carID, sentAt: sentAt)
+        switch state {
+        case .incompatible: log.record(.control, "无唯一匹配的启动记录", .pending)
+        case .pending: log.record(.control, "历史记录显示启动仍在处理", .pending)
+        default: log.record(.control, "匹配到原启动任务的终态记录")
+        }
+        return state
     }
 
     private func canReadReceipt(carID: String, token: String,

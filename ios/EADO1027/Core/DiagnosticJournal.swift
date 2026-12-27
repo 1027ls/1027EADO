@@ -43,6 +43,12 @@ final class DiagnosticJournal: @unchecked Sendable {
         enqueue(area, event.description, state, number: number)
     }
 
+    // Only fixed protocol metadata. No request values, encrypted body or identifiers.
+    func engineRequest(extended: Bool) {
+        enqueue(.control, extended ? "启动 · 21 款回执兼容" : "启动 · 标准回执", .info,
+                response: "v3/control/execute · cmd=OpenEngine · type=OpenEngine · isNev=0 · 单次提交")
+    }
+
     enum ControlFailure: String {
         case verification = "控车验证失败"
         case preparation = "控车准备失败"
@@ -357,7 +363,9 @@ extension DiagnosticJournal {
                     "closeengine", "flashlight", "remotesearchcar", "openair", "closeair", "photograph",
                     "querycarstatus", "getcarstatus"].contains(cmd.lowercased()) { out[key] = cmd }
             }
-            if obj["taskId"] != nil || obj["taskID"] != nil { out["taskId"] = "[已隐藏]" }
+            if obj.keys.contains(where: { ["taskid", "task_id"].contains($0.lowercased()) }) {
+                out["taskId"] = "[已隐藏]"
+            }
         }
         return out
     }
@@ -371,6 +379,12 @@ extension DiagnosticJournal {
             if let value = obj[key], let n = Double(String(describing: value)), (-100...1500).contains(n) {
                 out[key] = n
             }
+        }
+        // Record only reported switch states. Do not infer the cause of a start failure.
+        for key in ["driverDoorStatus", "passengerDoorStatus", "leftRearDoorStatus", "rightRearDoorStatus",
+                    "hoodStatus", "engineHoodStatus", "bonnetStatus", "trunkStatus", "trunkLock", "gearStatus",
+                    "handBrakeStatus", "powerStatus", "ignitionStatus"] {
+            if let value = obj[key], let n = Int(String(describing: value)), (0...20).contains(n) { out[key] = n }
         }
         if let air = obj["air"] as? Object {
             var values: Object = [:]
@@ -405,6 +419,7 @@ extension DiagnosticJournal {
         }
         let receipt = [.dispatch, .receipt, .air, .history].contains(endpoint)
         var result = fields(json, receipt: receipt)
+        if receipt { result.merge(times(json)) { current, _ in current } }
         let object = json["data"] as? Object
         if let rows = json["data"] as? [Any] ?? object?["list"] as? [Any] ??
             object?["records"] as? [Any] ?? object?["data"] as? [Any] {

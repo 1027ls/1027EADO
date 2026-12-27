@@ -161,6 +161,45 @@ enum VehicleStowChecks {
         }
         func change(_ values: History.Row) -> History.Row { unlock.merging(values) { _, new in new } }
         precondition(check(rows) == .completed)
+        let engine = VehicleCommand.startEngine.rawValue
+        precondition(EngineReceiptPolicy.enabled(command: engine, scope: "a", selected: "a"))
+        precondition(!EngineReceiptPolicy.enabled(command: engine, scope: "b", selected: "a"))
+        precondition(!EngineReceiptPolicy.enabled(command: engine, scope: nil, selected: ""))
+        precondition(!EngineReceiptPolicy.enabled(command: engine, scope: "a", selected: ""))
+        precondition(!EngineReceiptPolicy.enabled(command: "CloseEngine", scope: "a", selected: "a"))
+        precondition(EngineReceiptPolicy.waitSeconds(extended: false, pending: 16, stowRoof: false) == 20)
+        precondition(EngineReceiptPolicy.waitSeconds(extended: true, pending: 0, stowRoof: false) == 20)
+        precondition(EngineReceiptPolicy.waitSeconds(extended: true, pending: 16, stowRoof: false) == 90)
+        precondition(EngineReceiptPolicy.waitSeconds(extended: false, pending: 1, stowRoof: true) == 30)
+        let start: History.Row = ["task_id": "start-1", "tboxCmd": engine, "carId": "car-1",
+                                  "cmdSendTime": "2026-12-22 09:11:00.0", "handleStatus": "Initialized"]
+        func engineResult(_ changes: History.Row) -> VehicleControlReceipt.State {
+            VehicleControlReceipt.engineState(["code": 0, "data": start.merging(changes) { _, new in new }],
+                                              taskID: "start-1", carID: "car-1")
+        }
+        let accepted: History.Row = ["code": 0, "data": start]
+        precondition(VehicleControlReceipt.engineTaskID(accepted, carID: "car-1") == "start-1")
+        precondition(VehicleControlReceipt.dispatchedTaskID(accepted) == nil)
+        precondition(VehicleControlReceipt.engineTaskID(["code":999, "data":start], carID: "car-1") == nil)
+        precondition(VehicleControlReceipt.engineTaskID(["code":0, "taskId":"other", "data":start], carID:"car-1") == nil)
+        precondition(engineResult([:]) == .pending)
+        precondition(engineResult(["handleStatus":"RunFailure", "handleStatusDesc":"控制失败"]) == .failed(nil))
+        precondition(engineResult(["handleStatus":"RunFailure", "handleStatusDesc":"控制失败", "reason":"机盖未关"]) == .failed("机盖未关"))
+        precondition(engineResult(["handleStatus":"Completed"]) == .completed)
+        for bad: History.Row in [["taskId":"other"], ["carId":"car-2"], ["car_id":"car-2"], ["cmd":"OpenAir"],
+                                  ["tboxCmd":"LockDoor"], ["resultDesc":"控制失败"], ["task_id":NSNull()]] {
+            precondition(engineResult(bad.merging(["handleStatus":"Completed"]) { _, new in new }) == .incompatible)
+        }
+        func engineHistory(_ items: [History.Row]) -> VehicleControlReceipt.State {
+            VehicleControlReceipt.engineHistoryState(items, taskID: "start-1", carID: "car-1", sentAt: sentAt)
+        }
+        let denied = start.merging(["handleStatus":"RunFailure", "resultDesc":"未锁车"]) { _, new in new }
+        precondition(engineHistory([denied]) == .failed("未锁车"))
+        precondition(engineHistory([denied, denied]) == .incompatible)
+        for key in ["task_id", "cmdSendTime", "tboxCmd"] {
+            precondition(engineHistory([denied.filter { $0.key != key }]) == .incompatible)
+        }
+        precondition(engineHistory([denied.merging(["cmdSendTime":"2026-12-21 09:11:00"]) { _, new in new }]) == .incompatible)
         precondition(check([query, old]) == .incompatible)
         precondition(check([unlock, unlock]) == .incompatible)
         precondition(check([unlock], .lock) == .incompatible)

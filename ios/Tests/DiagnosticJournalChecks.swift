@@ -148,6 +148,16 @@ struct DiagnosticJournalChecks {
         let privateNotice = logs.recordControlFailure("锁车", kind: .failed, reason: "手机号13800000000")
         precondition(!privateNotice.contains("13800000000"))
         precondition(logs.recordControlFailure("启动", kind: .failed, reason: nil).contains("未提供具体原因"))
+        try await logs.clear()
+        logs.engineRequest(extended: true)
+        await feed(.receipt, #"{"code":0,"data":{"task_id":"never-export","pin":"never-export","tboxCmd":"OpenEngine","handleStatus":"RunFailure","handleStatusDesc":"控制失败","carId":"never-export"}}"#)
+        await feed(.status, #"{"code":0,"data":{"hoodStatus":1,"trunkStatus":"never-export","driverDoorStatus":0,"gearStatus":123456}}"#)
+        let engineEntries = try await logs.snapshot().entries
+        let engineExport = DiagnosticJournal.report(engineEntries, incomplete: false)
+        precondition(engineExport.contains("21 款回执兼容") && engineExport.contains("type=OpenEngine"))
+        precondition(engineExport.contains("RunFailure") && engineExport.contains("控制失败"))
+        precondition(engineExport.contains("hoodStatus") && engineExport.contains("driverDoorStatus"))
+        precondition(!engineExport.contains("never-export") && !engineExport.contains("123456"))
         print("DiagnosticJournal checks passed")
     }
 }

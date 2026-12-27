@@ -509,6 +509,21 @@ enum LoginMaintenance {
     }
 }
 
+// Only the receipt reader is different. Never select a command using a display
+// name, a decorative model, or a previous account's choice.
+enum EngineReceiptPolicy {
+    static let preference = "control.extendedEngineReceiptScope"
+
+    static func enabled(command: String, scope: String?, selected: String) -> Bool {
+        command == VehicleCommand.startEngine.rawValue && !selected.isEmpty && scope == selected
+    }
+
+    static func waitSeconds(extended: Bool, pending: Int, stowRoof: Bool) -> Int {
+        if stowRoof { return 30 }
+        return extended && pending > 0 ? 90 : 20
+    }
+}
+
 enum VehicleControlOutcome: Equatable {
     case completed
     case alreadyClosed
@@ -728,6 +743,85 @@ enum VehicleControlReceipt {
             }
         }
         return taskIDs.count == 1 ? taskIDs.first : nil
+    }
+
+    // Some clients use task_id instead of taskId. A generic id can be a
+    // history row ID and is never a substitute. Keep the standard parser intact.
+    private static func engineObject(_ raw: [String: Any], carID: String) -> [String: Any]? {
+        var row = raw
+        for (key, value) in raw {
+            switch key.lowercased() {
+            case "task_id":
+                guard let id = identifier(value) else { return nil }
+                switch taskReference(in: row) {
+                case .missing: row["taskId"] = id
+                case .identified(let existing) where existing == id: break
+                default: return nil
+                }
+            case "car_id", "carid":
+                guard identifier(value) == carID else { return nil }
+            case "cmd", "tboxcmd":
+                guard let text = value as? String,
+                      text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "openengine"
+                else { return nil }
+                row[key] = VehicleCommand.startEngine.rawValue
+            default: break
+            }
+        }
+        if case .malformed = taskReference(in: row) { return nil }
+        return row
+    }
+
+    static func engineTaskID(_ response: [String: Any], carID: String) -> String? {
+        guard var envelope = engineObject(response, carID: carID) else { return nil }
+        if let data = response["data"] as? [String: Any] {
+            guard let row = engineObject(data, carID: carID) else { return nil }
+            envelope["data"] = row
+        }
+        guard let id = dispatchedTaskID(envelope), !["-1", "null", "undefined"].contains(id.lowercased())
+        else { return nil }
+        return id
+    }
+
+    static func engineState(_ response: [String: Any], taskID: String, carID: String) -> State {
+        guard !taskID.isEmpty, !carID.isEmpty,
+              var envelope = engineObject(response, carID: carID),
+              let data = response["data"] as? [String: Any],
+              var row = engineObject(data, carID: carID) else { return .incompatible }
+        // A generic failure label may precede the useful explanation in another field.
+        for key in ["resultDesc", "handleStatusDesc", "reason", "msg", "message"] {
+            if isGenericEngineFailure(row[key] as? String) { row.removeValue(forKey: key) }
+            if isGenericEngineFailure(envelope[key] as? String) { envelope.removeValue(forKey: key) }
+        }
+        envelope["data"] = row
+        let result = state(envelope, taskID: taskID, carID: carID, command: VehicleCommand.startEngine.rawValue)
+        if result == .completed {
+            for object in [response, data] {
+                if let status = object["handleStatus"] as? String,
+                   status.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != "completed" { return .incompatible }
+                for key in ["resultDesc", "handleStatusDesc", "msg", "message", "reason"] {
+                    guard let text = object[key] as? String else { continue }
+                    if ["失败", "超时", "未成功", "未完成", "离线", "failed", "timeout", "offline"]
+                        .contains(where: text.lowercased().contains) { return .incompatible }
+                }
+            }
+        }
+        return result
+    }
+
+    private static func isGenericEngineFailure(_ text: String?) -> Bool {
+        guard let text else { return false }
+        return ["控制失败", "车辆控制失败"].contains(text.trimmingCharacters(in: CharacterSet(charactersIn: " 。.!！")))
+    }
+
+    static func engineHistoryState(_ rows: [[String: Any]], taskID: String, carID: String, sentAt: Date) -> State {
+        let matches = rows.filter { row in
+            row.contains { ["taskid", "task_id"].contains($0.key.lowercased()) && identifier($0.value) == taskID }
+        }
+        guard matches.count == 1, let row = matches.first, row["cmd"] != nil || row["tboxCmd"] != nil,
+              let date = VehicleOperationHistory.sentTime(row, using: VehicleOperationHistory.formatter()),
+              abs(date.timeIntervalSince(sentAt)) <= 60 else { return .incompatible }
+        return engineState(["code": 0, "data": row], taskID: taskID, carID: carID)
     }
 
     static func state(_ envelope: [String: Any], taskID: String, carID: String, command: String) -> State {
