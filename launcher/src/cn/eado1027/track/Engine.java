@@ -27,6 +27,7 @@ public final class Engine {
         void onStatus(String status);
         void onReverseEntered();
         default void onBeltsCleared() { }
+        default void onDoorsCleared() { }
     }
 
     final DriveInstruments instruments = new DriveInstruments(DesktopStartupController.vehicleProfile());
@@ -39,24 +40,54 @@ public final class Engine {
     private static final long AC_SWITCH_SETTLE_MS = 300L;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final CarState state = new CarState();
+    private final Runnable doorTick = this::checkDoors;
+    private String doorKey;
+    private final VehicleClosureState.Reminder doorReminder = new VehicleClosureState.Reminder();
     private final FrontBelts belts = new FrontBelts();
     private final Runnable beltTick = this::checkBelts;
+    private volatile boolean beltsEnabled;
     private volatile long beltSession;
     private volatile long beltPowerCycle;
     private volatile String beltKey;
 
     boolean beltCurrent(String key) {
         synchronized (belts) {
-            return listening && key.equals(belts.current(SystemClock.elapsedRealtime()));
+            return listening && beltsEnabled && key.equals(belts.current(SystemClock.elapsedRealtime()));
         }
+    }
+
+    void doorSettingsChanged() {
+        state.setDoorDetection(preferences.getBoolean(VehicleClosureState.PREF, true));
+        checkDoors();
+    }
+
+    boolean beltDetectionEnabled() { return beltsEnabled; }
+
+    void beltSettingsChanged() {
+        beltsEnabled = preferences.getBoolean(FrontBelts.PREF, true);
+        resetBelts();
+        if (listening && beltsEnabled && log.hasPermission()) restoreInputs(true);
+    }
+
+    void beltSpeed(float kmh, int status, long ns) {
+        if (!beltsEnabled || !listening) return;
+        long session = beltSession;
+        main.post(() -> {
+            if (!listening || !beltsEnabled || session != beltSession) return;
+            synchronized (belts) {
+                if (!belts.speed(kmh, status, ns, SystemClock.elapsedRealtime())) return;
+            }
+            checkBelts();
+        });
     }
 
     // The dashboard's existing vehicle connection supplies an initial sample.
     // A live change that arrived during the read takes precedence.
     void initialBelt(int area, int value, long readAt) {
+        if (!beltsEnabled) return;
         long session = beltSession;
         main.post(() -> {
-            if (!listening || session != beltSession) return;
+            if (!listening || !beltsEnabled || session != beltSession) return;
             synchronized (belts) {
                 if (!belts.accept(area, value, readAt)) return;
             }
@@ -68,7 +99,7 @@ public final class Engine {
         final long session = beltSession;
         final long received = SystemClock.elapsedRealtime();
         main.post(() -> {
-            if (!listening || session != beltSession) return;
+            if (!listening || !beltsEnabled || session != beltSession) return;
             synchronized (belts) {
                 if (!belts.observe(report, received)) return;
                 String power = report.stockPower();
@@ -80,7 +111,7 @@ public final class Engine {
 
     private void checkBelts() {
         main.removeCallbacks(beltTick);
-        if (!listening) return;
+        if (!listening || !beltsEnabled) return;
         long now = SystemClock.elapsedRealtime();
         String current, alert;
         long delay;
@@ -164,6 +195,8 @@ public final class Engine {
         Context application = context.getApplicationContext();
         app = application == null ? context : application;
         preferences = LauncherPreferences.prefs(app);
+        state.setDoorDetection(preferences.getBoolean(VehicleClosureState.PREF, true));
+        beltsEnabled = preferences.getBoolean(FrontBelts.PREF, true);
         radarReader = new RadarPropertyReader(app, this::onRadarSectors, this::recordRadar);
         settings = app.getContentResolver();
         gearLog = CarLog.forGear(app, new CarLog.Listener() {
@@ -211,7 +244,28 @@ public final class Engine {
     public CarState.Snapshot snapshot() { return state.snapshot(); }
 
     CarState.Climate climateReading() { return state.climateReading(); }
-    boolean closureOpen(String key) { return state.closureOpen(key); }
+    boolean closureOpen(String key) {
+        if (VehicleClosureState.doorEvent(key)) return listening && key.equals(state.doorReminder());
+        return state.closureOpen(key);
+    }
+
+    private void checkDoors() {
+        main.removeCallbacks(doorTick);
+        String key = listening ? state.doorReminder() : null;
+        if (doorKey != null && !doorKey.equals(key)) {
+            CarEventVoice.cancelDoors();
+            for (Listener listener : listeners) listener.onDoorsCleared();
+        }
+        doorKey = key;
+        long remaining = doorReminder.delay(key, SystemClock.elapsedRealtime());
+        if (remaining < 0) return;
+        if (remaining == 0) {
+            CarState.Snapshot latest = state.snapshot();
+            emitVehicleUpdate(new CarState.Update(latest, latest, Events.get(key)));
+            remaining = VehicleClosureState.REMINDER_MS;
+        }
+        main.postDelayed(doorTick, remaining);
+    }
     public String status() { return status; }
     public boolean isRunning() { return listening && log.isRunning(); }
 
@@ -261,6 +315,8 @@ public final class Engine {
         resetBelts();
         synchronized (state) {
             state.resetSession();
+            main.removeCallbacks(doorTick);
+            main.post(doorTick);
             rear.reset();
             sensors.reset();
             radar.reset();
@@ -347,22 +403,25 @@ public final class Engine {
         resetRear();
         readerStartedAt = SystemClock.elapsedRealtime();
         log.start();
-        restoreTemperature();
+        restoreInputs(false);
     }
 
-    private void restoreTemperature() {
-        if (!DesktopStartupController.vehicleProfile() || Build.VERSION.SDK_INT < 24
-                || (state.climateReading().setPoint != null && state.climateReading().fan != null)) return;
+    private void restoreInputs(boolean beltsOnly) {
+        if (!DesktopStartupController.vehicleProfile() || Build.VERSION.SDK_INT < 24) return;
+        final boolean readBelts = beltsEnabled;
+        final boolean readClimate = !beltsOnly && (state.climateReading().setPoint == null || state.climateReading().fan == null);
+        if (!readClimate && !readBelts) return;
         final int session = generation;
         final long beltReader = beltSession, cycle = beltPowerCycle;
         final long revision = state.temperatureRevision();
         final long fanRevision = state.fanRevision();
         new Thread(() -> {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
-            FrontBelts front = new FrontBelts();
-            CarState.SetPointHistory recent = CarLog.recentDriverTemperature(front);
-            main.post(() -> {
-                if (!listening || beltReader != beltSession || cycle != beltPowerCycle) return;
+            FrontBelts front = readBelts ? new FrontBelts() : null;
+            CarState.SetPointHistory recent = CarLog.recentDriverTemperature(front,
+                    () -> listening && beltsEnabled && beltReader == beltSession && cycle == beltPowerCycle);
+            if (front != null) main.post(() -> {
+                if (!listening || !beltsEnabled || beltReader != beltSession || cycle != beltPowerCycle) return;
                 synchronized (belts) {
                     if (!belts.seed(front, SystemClock.elapsedRealtime())) return;
                 }
@@ -370,6 +429,7 @@ public final class Engine {
             });
             synchronized (state) {
                 if (!listening || session != generation) return;
+                if (!readClimate) return;
                 state.restoreFan(recent, fanRevision);
                 if (state.restoreSetPoint(recent, revision))
                     Log.i("EadoClimate", "Driver set point restored");
@@ -385,8 +445,8 @@ public final class Engine {
                 || source.brief.contains("Current_PowerStatus")) {
             observeGear(source, currentGeneration, line.startsWith("I/DefHal#"), "main");
         }
-        if (source.brief.contains("29403429") || source.brief.contains("692073513")
-                || source.brief.contains("Current_PowerStatus")) beltInput(source);
+        if (beltsEnabled && (source.brief.contains("29403429") || source.brief.contains("692073513")
+                || source.brief.contains("Current_PowerStatus") || source.brief.contains("0x11600207"))) beltInput(source);
         line = source.brief;
         instruments.log(line,source.age,SystemClock.elapsedRealtime());
         CarState.Update update;
@@ -409,9 +469,12 @@ public final class Engine {
                 if (source.age >= 0 && source.age <= 5000) state.observePanel(line);
                 return;
             }
+            String previousDoor = state.doorReminder();
             update = state.apply(line, !vehicleHeadlightKnown, source.stamp);
+            // A close may produce no CarState.Update. It must still cancel speech.
+            if (!android.text.TextUtils.equals(previousDoor, state.doorReminder())) main.post(doorTick);
             if (update != null && update.powerReport && update.before.power == CarState.Power.OFF
-                    && update.after.power != CarState.Power.OFF) restoreTemperature();
+                    && update.after.power != CarState.Power.OFF) restoreInputs(false);
             if (update != null && (update.stockGearReport || update.hazardReport || update.powerReport)) {
                 boolean reversing = rear.inReverse(now);
                 rear.observe(now, update);
@@ -590,7 +653,8 @@ public final class Engine {
         main.post(() -> {
             if (!listening || generation != currentGeneration) return;
             for (Events.Event event : update.events) {
-                if (event != null && !Events.G_GEAR.equals(event.group)) {
+                if (event != null && !Events.G_GEAR.equals(event.group)
+                        && !VehicleClosureState.doorEvent(event.key)) {
                     dispatchOrCollectUpdate(new CarState.Update(update.before, update.after, event));
                 }
             }

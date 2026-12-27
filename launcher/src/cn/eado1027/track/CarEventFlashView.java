@@ -52,6 +52,10 @@ final class CarEventFlashView extends FrameLayout {
         postDelayed(hide,hold);
     }
 
+    void clearDoorOnly() {
+        if (notice.mark == EventCaption.Mark.DOOR) clear();
+    }
+
     void clearBeltOnly() {
         if (notice.mark == EventCaption.Mark.BELT) clear();
     }

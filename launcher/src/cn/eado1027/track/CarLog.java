@@ -85,7 +85,11 @@ public final class CarLog {
 
     public boolean isRunning() { return reader != null; }
 
-    static CarState.SetPointHistory recentDriverTemperature(FrontBelts front) {
+    interface BeltRead { boolean active(); }
+
+    static CarState.SetPointHistory recentDriverTemperature(FrontBelts front, BeltRead reader) {
+        String filter = "--regex=15600503|358614275|mDriverTemp|mHvacWindLevel|ID_HVAC_FAN_SPEED_ACK";
+        if (front != null && reader.active()) filter += "|29403429|Current_PowerStatus";
         CarState.SetPointHistory history = new CarState.SetPointHistory();
         String since = new SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US)
                 .format(new Date(System.currentTimeMillis() - CarState.SetPointHistory.WINDOW_MS));
@@ -94,7 +98,7 @@ public final class CarLog {
             // Bounded startup read. Recover HVAC and front buckle values without replaying events.
             child = new ProcessBuilder("/system/bin/logcat", "-b", "main", "-t", since,
                     "-v", "time", "-v", "epoch", "-v", "uid",
-                    "--regex=15600503|358614275|mDriverTemp|mHvacWindLevel|ID_HVAC_FAN_SPEED_ACK|29403429|Current_PowerStatus", "-s",
+                    filter, "-s",
                     "AirFlyPopWindow:D", "SystemUI:I", "DefHal#2.4.0801:I", "VehPropStore#2.4.0801:I")
                     .redirectErrorStream(true).start();
             try (BufferedReader input = new BufferedReader(new InputStreamReader(child.getInputStream()))) {
@@ -104,7 +108,7 @@ public final class CarLog {
                     if (report.brief.startsWith("D/AirFlyPopWindow(") || report.brief.startsWith("I/SystemUI(")) {
                         history.observe(report.brief, android.os.SystemClock.elapsedRealtimeNanos());
                         history.observePanelFan(report.brief, report.age);
-                    } else front.history(report, android.os.SystemClock.elapsedRealtime());
+                    } else if (front != null && reader.active()) front.history(report, android.os.SystemClock.elapsedRealtime());
                 }
             }
             if (child.waitFor() == 0) return history;
@@ -115,7 +119,7 @@ public final class CarLog {
         } finally {
             if (child != null) child.destroy();
         }
-        front.clear();
+        if (front != null) front.clear();
         return new CarState.SetPointHistory();
     }
 

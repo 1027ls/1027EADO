@@ -261,7 +261,14 @@ public final class CarState {
         publishClimate();
     }
 
+    synchronized void setDoorDetection(boolean enabled) {
+        closures.setDoorDetection(enabled);
+    }
+
     synchronized boolean closureOpen(String key) { return closures.isOpen(key); }
+    synchronized String doorReminder() {
+        return power == Power.OFF ? null : closures.reminder();
+    }
 
     synchronized void resetSession() {
         closures.reset();
@@ -290,7 +297,10 @@ public final class CarState {
         String previousConfirmedGear = lastConfirmedGear;
         String line = original.replace('：', ':');
         boolean powerReport = parsePower(line);
-        if (powerReport && power == Power.OFF) resetClimate();
+        if (powerReport && power == Power.OFF) {
+            resetClimate();
+            closures.resetDoors();
+        }
         boolean stockGearReport = parseGear(line);
         Climate beforeClimate = climate;
         long storeChange = parseStoreSample(line);

@@ -121,6 +121,9 @@ public final class LauncherActivity extends Activity {
                 }
             }
         }
+        @Override public void onDoorsCleared() {
+            if (eventFlash != null) eventFlash.clearDoorOnly();
+        }
         @Override public void onBeltsCleared() {
             if (eventFlash != null) eventFlash.clearBeltOnly();
         }
@@ -982,6 +985,11 @@ public final class LauncherActivity extends Activity {
                 addSetting(box, "语音提示词", () -> CarEventVoiceSettingsView.show(this));
                 addSettingsSwitch(box, "语音播报与屏幕提示", CarEventVoice.PREF_ENABLED, DesktopFullscreen.hasVehicleBar(),
                         () -> { if (eventFlash != null) eventFlash.clear(); });
+                addSettingsSwitch(box, "车门未关检测", VehicleClosureState.PREF, true, carEngine::doorSettingsChanged);
+                addSettingsSwitch(box, "前排安全带检测", FrontBelts.PREF, true, () -> {
+                    carEngine.beltSettingsChanged();
+                    if (carEngine.beltDetectionEnabled()) clockPanel.refreshBelts();
+                });
                 addSetting(box, "测试语音与屏幕提示", this::requestEventVoicePreview);
                 addSettingsSwitch(box, "车机事件提示音", "car-event-cue-enabled", DesktopFullscreen.hasVehicleBar(), null);
                 break;

@@ -62,6 +62,7 @@ public final class Events {
         add("door_front_right_open", G_CLOSURE, "右前门未关", "右前门未关。", "右前车门还没关好。");
         add("door_rear_left_open", G_CLOSURE, "左后门未关", "左后门未关。", "左后车门还没关好。");
         add("door_rear_right_open", G_CLOSURE, "右后门未关", "右后门未关。", "右后车门还没关好。");
+        add("door_multiple_open", G_CLOSURE, "多扇车门未关", "多扇车门未关。", "");
         add("belt_driver", G_BELT, "主驾安全带未系", "主驾请系好安全带。", "");
         add("belt_passenger", G_BELT, "副驾安全带未系", "副驾请系好安全带。", "");
         add("belt_both", G_BELT, "主副驾安全带未系", "主副驾请系好安全带。", "");

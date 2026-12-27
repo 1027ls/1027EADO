@@ -95,7 +95,7 @@ public final class CarEventVoice {
     private static Properties defaultPhrases;
     private static boolean configLoaded;
     private static Announcement pending;
-    private static Announcement starting;
+    private static Announcement starting, ttsAnnouncement;
     private static String activeUtterance;
     private static long nextUtterance;
     private static int ttsGeneration;
@@ -237,7 +237,7 @@ public final class CarEventVoice {
         }
         if (hasActivePlayback() || !recordingQueue.isEmpty()) Log.i(TAG, "Voice queue cleared reason=release");
         pending = null;
-        starting = null;
+        ttsAnnouncement = starting = null;
         activeUtterance = null;
         if (pendingPlaybackRetry != null) MAIN.removeCallbacks(pendingPlaybackRetry);
         pendingPlaybackRetry = null;
@@ -307,13 +307,18 @@ public final class CarEventVoice {
         playNextRecording();
     }
 
+    private static boolean hasRecording(Announcement a) {
+        String key = a.event.key;
+        return !a.customText && !Events.G_REAR.equals(a.event.group) && !Events.G_BELT.equals(a.event.group)
+                && !"door_multiple_open".equals(key);
+    }
+
     private static void startPlayback(Context context, Announcement announcement) {
         if (usesVehicleVoice()) {
             playVehicleVoice(context, announcement, false);
             return;
         }
-        if (!announcement.customText && !Events.G_REAR.equals(announcement.event.group)
-                && !Events.G_BELT.equals(announcement.event.group)) {
+        if (hasRecording(announcement)) {
             playRecording(context, announcement);
             return;
         }
@@ -447,7 +452,7 @@ public final class CarEventVoice {
         }
         String utterance = "eado-car-event-" + ++nextUtterance;
         activeUtterance = utterance;
-        starting = announcement;
+        ttsAnnouncement = starting = announcement;
         try {
             int result;
             float gain = VoiceVolume.phone(announcement.volume) / (float) VoiceVolume.NORMAL;
@@ -520,7 +525,7 @@ public final class CarEventVoice {
     private static void finishSpeech(String utterance) {
         if (utterance == null || !utterance.equals(activeUtterance)) return;
         activeUtterance = null;
-        starting = null;
+        ttsAnnouncement = starting = null;
         MAIN.removeCallbacks(releaseFocusTask);
         abandonFocus();
     }
@@ -581,9 +586,7 @@ public final class CarEventVoice {
             playNextRecording();
             return;
         }
-        // Custom prompts and rear warnings have no matching recorded clip.
-        if (announcement.customText || Events.G_REAR.equals(announcement.event.group)
-                || Events.G_BELT.equals(announcement.event.group)) {
+        if (!hasRecording(announcement)) {
             captionFallback(context, announcement);
             return;
         }
@@ -768,6 +771,8 @@ public final class CarEventVoice {
 
     private static void showCaption(Announcement announcement, String caption) {
         if (announcement.speechStart == null) return;
+        if (VehicleClosureState.doorEvent(announcement.event.key) && announcement.state != null
+                && (app == null || !Engine.get(app).closureOpen(announcement.event.key))) return;
         if (Events.G_BELT.equals(announcement.event.group) && announcement.state != null
                 && (app == null || !Engine.get(app).beltCurrent(announcement.event.key))) return;
         if (RadarSignals.EVENT.equals(announcement.event.key)) {
@@ -813,15 +818,29 @@ public final class CarEventVoice {
         MAIN.postDelayed(pendingPlaybackRetry, RECORDING_RETRY_DELAY_MS);
     }
 
-    static void cancelBelts() {
+    static void cancelBelts() { cancelReminder(false); }
+    static void cancelDoors() { cancelReminder(true); }
+
+    private static boolean reminder(Announcement a, boolean doors) {
+        return a != null && a.state != null && (doors ? VehicleClosureState.doorEvent(a.event.key)
+                : Events.G_BELT.equals(a.event.group));
+    }
+
+    private static void cancelReminder(boolean doors) {
+        if (reminder(pending, doors)) pending = null;
+        if (reminder(ttsAnnouncement, doors)) {
+            finishSpeech(activeUtterance);
+            if (tts != null) try { tts.stop(); } catch (RuntimeException ignored) { }
+        }
+        if (reminder(recordingAnnouncement, doors)) stopRecording();
         for (int i = recordingQueue.size() - 1; i >= 0; i--)
-            if (Events.G_BELT.equals(recordingQueue.get(i).event.group)) recordingQueue.remove(i);
-        if (retryAnnouncement != null && Events.G_BELT.equals(retryAnnouncement.event.group)) {
+            if (reminder(recordingQueue.get(i), doors)) recordingQueue.remove(i);
+        if (reminder(retryAnnouncement, doors)) {
             MAIN.removeCallbacks(pendingPlaybackRetry);
             pendingPlaybackRetry = null;
             retryAnnouncement = null;
         }
-        if (vehicleAnnouncement != null && Events.G_BELT.equals(vehicleAnnouncement.event.group)) {
+        if (reminder(vehicleAnnouncement, doors)) {
             vehicleAnnouncement = null;
             vehicleSpeech.cancelCurrent();
             stopRecording();

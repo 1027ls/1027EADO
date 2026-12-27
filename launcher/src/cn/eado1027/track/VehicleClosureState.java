@@ -5,10 +5,35 @@ import java.util.regex.Pattern;
 
 /** Tracks verified door and window areas plus the roof's last settled position. */
 final class VehicleClosureState {
+    static final String PREF = "door-open-detection-enabled";
     private static final int DOOR_POS = 0x16400b00;
     private static final int WINDOW_POS = 0x13400bc0;
     private static final int SUNROOF_STATUS = 0x21703451;
     private static final int DOOR_AREAS = 1 | 4 | 16 | 64;
+    static final long REMINDER_MS = 3000L;
+
+    static final class Reminder {
+        private long lastAt = -1L;
+
+        // Changes in the set of open doors must not restart the clock.
+        long delay(String key, long now) {
+            if (key == null) { lastAt = -1L; return -1L; }
+            if (lastAt >= 0 && now < lastAt + REMINDER_MS) return lastAt + REMINDER_MS - now;
+            lastAt = now;
+            return 0L;
+        }
+    }
+
+    static boolean doorEvent(String key) {
+        return key != null && key.startsWith("door_");
+    }
+
+    // One phrase per period even when several doors are open.
+    String reminder() {
+        if (doorsOpen == 0) return null;
+        if (Integer.bitCount(doorsOpen) == 1) return doorKey(doorsOpen);
+        return "door_multiple_open";
+    }
     private static final int WINDOW_AREAS = 16 | 64 | 256 | 1024;
     private static final int UNKNOWN = -1;
 
@@ -28,7 +53,13 @@ final class VehicleClosureState {
             "\\b(?:Value|mValue)\\s*[:=]\\s*\\[\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)\\s*(?:,|\\])",
             Pattern.CASE_INSENSITIVE);
 
+    private boolean doorsEnabled = true;
     private int doorsOpen;
+
+    void setDoorDetection(boolean enabled) {
+        doorsEnabled = enabled;
+        if (!enabled) resetDoors();
+    }
     private int windowsOpen;
     private boolean roofOpen;
 
@@ -39,11 +70,14 @@ final class VehicleClosureState {
             case "door_front_right_open": return (doorsOpen & 4) != 0;
             case "door_rear_left_open": return (doorsOpen & 16) != 0;
             case "door_rear_right_open": return (doorsOpen & 64) != 0;
+            case "door_multiple_open": return key.equals(reminder());
             case "window_open": return windowsOpen != 0;
             case "sunroof_open": return roofOpen;
             default: return false;
         }
     }
+
+    void resetDoors() { doorsOpen = 0; }
 
     void reset() {
         doorsOpen = windowsOpen = 0;
@@ -51,7 +85,7 @@ final class VehicleClosureState {
     }
 
     String apply(String line) {
-        if (line == null) return null;
+        if (line == null || (!doorsEnabled && line.contains("onDoorInfoChange"))) return null;
         Matcher callback = CALLBACK.matcher(line);
         if (callback.find()) {
             boolean door = callback.group(1).equals("Door");
@@ -61,6 +95,7 @@ final class VehicleClosureState {
             return door ? updateDoor(area, value) : updateWindow(area, value);
         }
         int property = findNumber(PROPERTY, line);
+        if (!doorsEnabled && property == DOOR_POS) return null;
         if (property != DOOR_POS && property != WINDOW_POS && property != SUNROOF_STATUS) return null;
         Matcher status = STATUS.matcher(line);
         if (status.find() && number(status.group(1)) != 0
@@ -81,7 +116,10 @@ final class VehicleClosureState {
         boolean open = state == 2;
         boolean changed = open && (doorsOpen & area) == 0;
         doorsOpen = open ? doorsOpen | area : doorsOpen & ~area;
-        if (!changed) return null;
+        return changed ? doorKey(area) : null;
+    }
+
+    private static String doorKey(int area) {
         switch (area) {
             case 1: return "door_front_left_open";
             case 4: return "door_front_right_open";

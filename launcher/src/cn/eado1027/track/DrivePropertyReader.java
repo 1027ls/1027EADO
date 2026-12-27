@@ -82,6 +82,10 @@ final class DrivePropertyReader {
         io=null;
         sink.stop();
     }
+    void refreshBelts() {
+        Session s = active;
+        if (s != null) s.queue.post(() -> s.readBelts(s.backup));
+    }
     private final class Session implements ServiceConnection {
         final Handler queue;
         final Handler main=new Handler(android.os.Looper.getMainLooper());
@@ -147,7 +151,15 @@ final class DrivePropertyReader {
                 if (id==CLUSTER || id==DISPLAY || id==BUS) speed|=ok;
                 if (id==ENGINE || id==RPM) rpm|=ok;
             }
-            if (active==this && property!=null && DesktopStartupController.vehicleProfile()) {
+            readBelts(property);
+            if (active==this) {
+                ready=true;
+                status=(speed?"车速已订阅":"车速未订阅")+" · "+(rpm?"转速已订阅":"转速未订阅");
+            }
+        }
+        private void readBelts(Object property) {
+            if (active==this && property!=null && DesktopStartupController.vehicleProfile()
+                    && Engine.get(app).beltDetectionEnabled()) {
                 for (int seat=0; seat<2 && active==this; seat++) {
                     long at=SystemClock.elapsedRealtime();
                     try {
@@ -162,10 +174,6 @@ final class DrivePropertyReader {
                         if (value instanceof Integer) Engine.get(app).initialBelt(seat,(Integer)value,at);
                     } catch (Exception | LinkageError ignored) { /* OEM logs remain authoritative. */ }
                 }
-            }
-            if (active==this) {
-                ready=true;
-                status=(speed?"车速已订阅":"车速未订阅")+" · "+(rpm?"转速已订阅":"转速未订阅");
             }
         }
         private boolean register(Object manager,boolean cabin,int id) {
@@ -235,7 +243,11 @@ final class DrivePropertyReader {
                 if ((expected==VALID || expected==HAZARD || expected==FYT_BRAKE) && value instanceof Boolean)
                     number=Boolean.TRUE.equals(value) ? 1f : 0f;
                 synchronized (sink) {
-                    if (active==this) sink.accept(expected,number,state,ns,SystemClock.elapsedRealtime(),false);
+                    if (active==this) {
+                        sink.accept(expected,number,state,ns,SystemClock.elapsedRealtime(),false);
+                        if (expected==BUS && DesktopStartupController.vehicleProfile())
+                            Engine.get(app).beltSpeed(number,state,ns);
+                    }
                 }
             } catch (Exception | LinkageError ignored) { }
         }

@@ -5,6 +5,13 @@ import java.util.regex.Pattern;
 
 /** Read-only front buckle warnings on the 2.4.0801 head unit. All times are elapsed ms. */
 final class FrontBelts {
+    static final String PREF = "front-belt-detection-enabled";
+    // A stable speed can be reported only every 5 seconds. Never use GPS or
+    // historical motion to arm a warning on a parked vehicle.
+    private static final long SPEED_TIMEOUT = 6500L;
+    private static final Pattern SPEED = Pattern.compile(
+            "^I/Ps-Ver@230625\\([1-9][0-9]*\\): onPropertyChange: CarValue\\{PropId=0x11600207, "
+            + "AreaId=0x0, Value=(-?[0-9]{1,6}(?:\\.[0-9]{1,9})?), Status=([0-9]), Timestamp=([1-9][0-9]{0,18})\\}$");
     static final int PROPERTY = 0x29403429;
     static final long PERIOD = 3000L;
     private static final long POWER_TIMEOUT = 8500L;
@@ -20,12 +27,16 @@ final class FrontBelts {
     private final long[] changed = {-1, -1};
     private final long[] seen = {-1, -1};
     private int open;
+    private boolean moving;
+    private long speedAt = -1, speedNs = -1;
     private static final String[] KEYS = {null, "belt_driver", "belt_passenger", "belt_both"};
 
     void clear() {
         power = lastAlert = -1;
         seen[0] = seen[1] = changed[0] = changed[1] = -1;
         open = 0;
+        moving = false;
+        speedAt = speedNs = -1;
     }
 
     // Seed only the latest state from a continuous, still powered session.
@@ -47,7 +58,33 @@ final class FrontBelts {
 
     boolean observe(RearAssist.Report report, long now) {
         if (report.age < 0 || report.age > 3000 || now < report.age) return false;
+        if (report.brief.contains("0x11600207")) {
+            if (report.age > 1000 || report.brief.length() > 260) return false;
+            Matcher m = SPEED.matcher(report.brief);
+            if (!m.matches()) return false;
+            try {
+                return speed(Float.parseFloat(m.group(1)), Integer.parseInt(m.group(2)),
+                        Long.parseLong(m.group(3)), now);
+            } catch (NumberFormatException ignored) { return false; }
+        }
         return observeAt(report, now - report.age);
+    }
+
+    private boolean inMotion(long now) {
+        return moving && now >= speedAt && now - speedAt <= SPEED_TIMEOUT;
+    }
+
+    // The property reader and the log may report the same FYT bus sample.
+    // Use the HAL timestamp once, even when the second copy arrives after a stop.
+    boolean speed(float kmh, int status, long ns, long now) {
+        long at = ns / 1000000L;
+        if (ns <= 0 || ns <= speedNs || at > now || now - at > 1600L) return false;
+        boolean wasMoving = inMotion(now);
+        speedNs = ns;
+        speedAt = at;
+        float speed = Math.abs(kmh);
+        moving = status == 0 && speed <= 300f && (speed >= 1.5f || (wasMoving && speed > 0.5f));
+        return moving != wasMoving;
     }
 
     private boolean observeAt(RearAssist.Report report, long at) {
@@ -82,7 +119,7 @@ final class FrontBelts {
     }
 
     String current(long now) {
-        if (power < 0 || now < power || now - power > POWER_TIMEOUT) return null;
+        if (!inMotion(now) || power < 0 || now < power || now - power > POWER_TIMEOUT) return null;
         int mask = 0;
         for (int i = 0; i < 2; i++)
             if ((open & (1 << i)) != 0 && now >= readyAt(i)) mask |= 1 << i;
@@ -90,7 +127,7 @@ final class FrontBelts {
     }
 
     long delay(long now) {
-        if (power < 0 || now < power || now - power > POWER_TIMEOUT || open == 0) return -1;
+        if (!inMotion(now) || power < 0 || now < power || now - power > POWER_TIMEOUT || open == 0) return -1;
         long due = Long.MAX_VALUE;
         for (int i = 0; i < 2; i++)
             if ((open & (1 << i)) != 0) due = Math.min(due, readyAt(i));
@@ -98,6 +135,8 @@ final class FrontBelts {
         if (open == 3 && Math.abs(changed[0] - changed[1]) < 350)
             due = Math.max(readyAt(0), readyAt(1));
         if (lastAlert >= 0) due = Math.max(due, lastAlert + PERIOD);
+        // Cancel queued audio and the banner as soon as either signal expires.
+        due = Math.min(due, Math.min(speedAt + SPEED_TIMEOUT, power + POWER_TIMEOUT) + 1);
         return Math.max(0L, due - now);
     }
 

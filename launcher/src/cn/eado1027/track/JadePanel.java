@@ -375,6 +375,7 @@ final class JadePanel extends FrameLayout {
         return "车速  "+speed+"   "+reading.origin()+"\n转速  "+rpm+"   "+reading.revOrigin()
                 +"\n制动  "+reading.brakeStatus()+"\n"+reader.status();
     }
+    void refreshBelts() { reader.refreshBelts(); }
     void refreshDisplayPreference() {
         showInstruments=LauncherPreferences.prefs(activity).getBoolean(DriveInstruments.SHOW,true);
         invalidate();
