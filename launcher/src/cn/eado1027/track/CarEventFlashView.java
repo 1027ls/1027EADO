@@ -52,6 +52,10 @@ final class CarEventFlashView extends FrameLayout {
         postDelayed(hide,hold);
     }
 
+    void clearBeltOnly() {
+        if (notice.mark == EventCaption.Mark.BELT) clear();
+    }
+
     void clear() {
         removeCallbacks(hide);
         removeCallbacks(fade);
@@ -256,6 +260,16 @@ final class CarEventFlashView extends FrameLayout {
                     path.quadTo(.225f,-.195f,.15f,-.075f); path.close();
                     for(int i=0;i<4;i++) { c.drawPath(path,paint); c.rotate(90); }
                     c.drawCircle(0,0,.113f,paint);
+                    break;
+                case BELT:
+                    paint.setStyle(Paint.Style.FILL);
+                    c.drawCircle(0,-.37f,.155f,paint);
+                    paint.setStyle(Paint.Style.STROKE);
+                    path.moveTo(-.31f,.46f); path.lineTo(-.31f,.09f);
+                    path.cubicTo(-.31f,-.23f,.31f,-.23f,.31f,.09f);
+                    path.lineTo(.31f,.46f); c.drawPath(path,paint);
+                    c.drawLine(.45f,-.27f,-.37f,.31f,paint);
+                    c.drawLine(-.43f,.31f,.43f,.31f,paint);
                     break;
                 case WINDOW: case DOOR:
                     path.moveTo(-.46f,.4f); path.lineTo(-.46f,-.035f); path.lineTo(-.16f,-.4f);

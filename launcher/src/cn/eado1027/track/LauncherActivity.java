@@ -121,6 +121,9 @@ public final class LauncherActivity extends Activity {
                 }
             }
         }
+        @Override public void onBeltsCleared() {
+            if (eventFlash != null) eventFlash.clearBeltOnly();
+        }
         @Override public void onReverseEntered() {
             if (eventFlash != null) eventFlash.clear();
         }

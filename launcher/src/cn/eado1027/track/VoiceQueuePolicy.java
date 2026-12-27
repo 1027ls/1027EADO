@@ -14,6 +14,7 @@ final class VoiceQueuePolicy {
 
     // Replace only obsolete state. A door and a different door remain separate events.
     static boolean replaces(Events.Event next, Events.Event older) {
+        if (Events.G_BELT.equals(next.group)) return Events.G_BELT.equals(older.group);
         if (next.key.equals(older.key)) return true;
         if (Events.G_GEAR.equals(next.group)) return Events.G_GEAR.equals(older.group);
         if (Events.G_ENGINE.equals(next.group)) return Events.G_ENGINE.equals(older.group);
@@ -23,6 +24,7 @@ final class VoiceQueuePolicy {
     }
 
     static boolean interrupt(Events.Event next, Events.Event playing) {
+        if (Events.G_BELT.equals(playing.group) && priority(next) >= 3) return true;
         if (replaces(next, playing)) {
             // Engine already coalesced consecutive slider steps. A later reported
             // value invalidates the old adjustment even if it has begun playing.
@@ -40,6 +42,7 @@ final class VoiceQueuePolicy {
     }
 
     static long lifetimeMs(Events.Event event) {
+        if (Events.G_BELT.equals(event.group)) return 1500L;
         if (adjustment(event.key)) return 1500L;
         if (Events.G_LIGHT.equals(event.group) || Events.G_SPEED.equals(event.group)) return 1800L;
         if (Events.G_GEAR.equals(event.group) || Events.G_AC.equals(event.group)) return 2200L;

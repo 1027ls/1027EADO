@@ -2,7 +2,7 @@ package cn.eado1027.track;
 
 /** Presentation only. Always use the event captured with the speech callback. */
 final class EventCaption {
-    enum Mark { POWER, GEAR, LEFT, RIGHT, LIGHT, HAZARD, FAN, TEMPERATURE, WINDOW, DOOR, SPEED, RADAR, VOICE }
+    enum Mark { POWER, GEAR, LEFT, RIGHT, LIGHT, HAZARD, FAN, TEMPERATURE, WINDOW, DOOR, BELT, SPEED, RADAR, VOICE }
 
     static Mark mark(Events.Event event) {
         if (event == null) return Mark.VOICE;
@@ -19,6 +19,7 @@ final class EventCaption {
             case Events.G_GEAR: return Mark.GEAR;
             case Events.G_LIGHT: return Mark.LIGHT;
             case Events.G_AC: return Mark.FAN;
+            case Events.G_BELT: return Mark.BELT;
             case Events.G_CLOSURE: return Mark.DOOR;
             case Events.G_SPEED: return Mark.SPEED;
             case Events.G_REAR: return Mark.RADAR;
@@ -27,7 +28,7 @@ final class EventCaption {
     }
 
     static boolean caution(Events.Event event) {
-        return event != null && (Events.G_CLOSURE.equals(event.group)
+        return event != null && (Events.G_CLOSURE.equals(event.group) || Events.G_BELT.equals(event.group)
                 || Events.G_SPEED.equals(event.group) || "rear_close".equals(event.key)
                 || "hazard_on".equals(event.key));
     }

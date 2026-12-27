@@ -147,6 +147,22 @@ final class DrivePropertyReader {
                 if (id==CLUSTER || id==DISPLAY || id==BUS) speed|=ok;
                 if (id==ENGINE || id==RPM) rpm|=ok;
             }
+            if (active==this && property!=null && DesktopStartupController.vehicleProfile()) {
+                for (int seat=0; seat<2 && active==this; seat++) {
+                    long at=SystemClock.elapsedRealtime();
+                    try {
+                        Object sample=property.getClass().getMethod("getProperty",Class.class,int.class,int.class)
+                                .invoke(property,Integer.class,FrontBelts.PROPERTY,seat);
+                        if (sample==null || active!=this) continue;
+                        Class<?> type=sample.getClass();
+                        if ((Integer)type.getMethod("getStatus").invoke(sample)!=0
+                                || (Integer)type.getMethod("getPropertyId").invoke(sample)!=FrontBelts.PROPERTY
+                                || (Integer)type.getMethod("getAreaId").invoke(sample)!=seat) continue;
+                        Object value=type.getMethod("getValue").invoke(sample);
+                        if (value instanceof Integer) Engine.get(app).initialBelt(seat,(Integer)value,at);
+                    } catch (Exception | LinkageError ignored) { /* OEM logs remain authoritative. */ }
+                }
+            }
             if (active==this) {
                 ready=true;
                 status=(speed?"车速已订阅":"车速未订阅")+" · "+(rpm?"转速已订阅":"转速未订阅");

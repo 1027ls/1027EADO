@@ -25,7 +25,7 @@ public final class CarLog {
     private static final String VEHICLE_REGEX = "(Power|power|ignition|Gear|gear|HVAC|hvac"
             + "|aircondition|climate|[Tt]emp|[Ff]an|[Ww]ind|空调|挡|大灯"
             + "|headlight|head_light|近光|远光|turn_|hazard|双闪|onDoorInfoChange|onWindowInfoChange|[Pp]rop[Ii]d"
-            + "|mPropertyId|0[xX](15400505|1540050[aA]|15400510|15400514|21400[aA]3[68])|" + CarState.HAZARD_CHANGE_PREFIX + "|" + RearSensors.LOG_REGEX + ")";
+            + "|29403429|mPropertyId|0[xX](15400505|1540050[aA]|15400510|15400514|21400[aA]3[68])|" + CarState.HAZARD_CHANGE_PREFIX + "|" + RearSensors.LOG_REGEX + ")";
     static final String NO_PERMISSION = "车辆日志未授权";
     private static final String REVERSE_REGEX =
             "(Current_Gear|Current_PowerStatus|0x11400400|" + CarState.HAZARD_CHANGE_PREFIX + ")";
@@ -85,18 +85,17 @@ public final class CarLog {
 
     public boolean isRunning() { return reader != null; }
 
-    static CarState.SetPointHistory recentDriverTemperature() {
+    static CarState.SetPointHistory recentDriverTemperature(FrontBelts front) {
         CarState.SetPointHistory history = new CarState.SetPointHistory();
         String since = new SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US)
                 .format(new Date(System.currentTimeMillis() - CarState.SetPointHistory.WINDOW_MS));
         Process child = null;
         try {
-            // Lowercase -t exits at the end of the buffer. Only read HVAC fields
-            // from the two OEM tags, without replaying events to the live listener.
+            // Bounded startup read. Recover HVAC and front buckle values without replaying events.
             child = new ProcessBuilder("/system/bin/logcat", "-b", "main", "-t", since,
                     "-v", "time", "-v", "epoch", "-v", "uid",
-                    "--regex=15600503|358614275|mDriverTemp|mHvacWindLevel|ID_HVAC_FAN_SPEED_ACK", "-s",
-                    "AirFlyPopWindow:D", "SystemUI:I")
+                    "--regex=15600503|358614275|mDriverTemp|mHvacWindLevel|ID_HVAC_FAN_SPEED_ACK|29403429|Current_PowerStatus", "-s",
+                    "AirFlyPopWindow:D", "SystemUI:I", "DefHal#2.4.0801:I", "VehPropStore#2.4.0801:I")
                     .redirectErrorStream(true).start();
             try (BufferedReader input = new BufferedReader(new InputStreamReader(child.getInputStream()))) {
                 String line;
@@ -105,7 +104,7 @@ public final class CarLog {
                     if (report.brief.startsWith("D/AirFlyPopWindow(") || report.brief.startsWith("I/SystemUI(")) {
                         history.observe(report.brief, android.os.SystemClock.elapsedRealtimeNanos());
                         history.observePanelFan(report.brief, report.age);
-                    }
+                    } else front.history(report, android.os.SystemClock.elapsedRealtime());
                 }
             }
             if (child.waitFor() == 0) return history;
@@ -116,6 +115,7 @@ public final class CarLog {
         } finally {
             if (child != null) child.destroy();
         }
+        front.clear();
         return new CarState.SetPointHistory();
     }
 

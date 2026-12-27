@@ -312,7 +312,8 @@ public final class CarEventVoice {
             playVehicleVoice(context, announcement, false);
             return;
         }
-        if (!announcement.customText && !Events.G_REAR.equals(announcement.event.group)) {
+        if (!announcement.customText && !Events.G_REAR.equals(announcement.event.group)
+                && !Events.G_BELT.equals(announcement.event.group)) {
             playRecording(context, announcement);
             return;
         }
@@ -581,7 +582,8 @@ public final class CarEventVoice {
             return;
         }
         // Custom prompts and rear warnings have no matching recorded clip.
-        if (announcement.customText || Events.G_REAR.equals(announcement.event.group)) {
+        if (announcement.customText || Events.G_REAR.equals(announcement.event.group)
+                || Events.G_BELT.equals(announcement.event.group)) {
             captionFallback(context, announcement);
             return;
         }
@@ -766,6 +768,8 @@ public final class CarEventVoice {
 
     private static void showCaption(Announcement announcement, String caption) {
         if (announcement.speechStart == null) return;
+        if (Events.G_BELT.equals(announcement.event.group) && announcement.state != null
+                && (app == null || !Engine.get(app).beltCurrent(announcement.event.key))) return;
         if (RadarSignals.EVENT.equals(announcement.event.key)) {
             if (app == null || !Engine.get(app).driveRadarCurrent()) return;
         } else if (Events.G_REAR.equals(announcement.event.group)
@@ -809,6 +813,22 @@ public final class CarEventVoice {
         MAIN.postDelayed(pendingPlaybackRetry, RECORDING_RETRY_DELAY_MS);
     }
 
+    static void cancelBelts() {
+        for (int i = recordingQueue.size() - 1; i >= 0; i--)
+            if (Events.G_BELT.equals(recordingQueue.get(i).event.group)) recordingQueue.remove(i);
+        if (retryAnnouncement != null && Events.G_BELT.equals(retryAnnouncement.event.group)) {
+            MAIN.removeCallbacks(pendingPlaybackRetry);
+            pendingPlaybackRetry = null;
+            retryAnnouncement = null;
+        }
+        if (vehicleAnnouncement != null && Events.G_BELT.equals(vehicleAnnouncement.event.group)) {
+            vehicleAnnouncement = null;
+            vehicleSpeech.cancelCurrent();
+            stopRecording();
+        }
+        playNextRecording();
+    }
+
     private static void playNextRecording() {
         if (hasActivePlayback() || app == null) return;
         while (!recordingQueue.isEmpty()) {
@@ -839,6 +859,8 @@ public final class CarEventVoice {
             current = age <= RadarSignals.PROMPT_MS && engine.driveRadarCurrent();
         } else if (Events.G_REAR.equals(event.group)) {
             current = age <= RearProximity.FRESH_MS && engine.rearWarningCurrent();
+        } else if (Events.G_BELT.equals(event.group)) {
+            current = engine.beltCurrent(event.key);
         } else if (Events.G_CLOSURE.equals(event.group)) {
             current = engine.closureOpen(event.key);
         } else {

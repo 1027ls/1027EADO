@@ -26,6 +26,7 @@ public final class Engine {
         void onEvent(Events.Event event, CarState.Snapshot state);
         void onStatus(String status);
         void onReverseEntered();
+        default void onBeltsCleared() { }
     }
 
     final DriveInstruments instruments = new DriveInstruments(DesktopStartupController.vehicleProfile());
@@ -38,6 +39,81 @@ public final class Engine {
     private static final long AC_SWITCH_SETTLE_MS = 300L;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final CarState state = new CarState();
+    private final FrontBelts belts = new FrontBelts();
+    private final Runnable beltTick = this::checkBelts;
+    private volatile long beltSession;
+    private volatile long beltPowerCycle;
+    private volatile String beltKey;
+
+    boolean beltCurrent(String key) {
+        synchronized (belts) {
+            return listening && key.equals(belts.current(SystemClock.elapsedRealtime()));
+        }
+    }
+
+    // The dashboard's existing vehicle connection supplies an initial sample.
+    // A live change that arrived during the read takes precedence.
+    void initialBelt(int area, int value, long readAt) {
+        long session = beltSession;
+        main.post(() -> {
+            if (!listening || session != beltSession) return;
+            synchronized (belts) {
+                if (!belts.accept(area, value, readAt)) return;
+            }
+            checkBelts();
+        });
+    }
+
+    private void beltInput(RearAssist.Report report) {
+        final long session = beltSession;
+        final long received = SystemClock.elapsedRealtime();
+        main.post(() -> {
+            if (!listening || session != beltSession) return;
+            synchronized (belts) {
+                if (!belts.observe(report, received)) return;
+                String power = report.stockPower();
+                if (power != null && !"ON".equals(power)) beltPowerCycle++;
+            }
+            checkBelts();
+        });
+    }
+
+    private void checkBelts() {
+        main.removeCallbacks(beltTick);
+        if (!listening) return;
+        long now = SystemClock.elapsedRealtime();
+        String current, alert;
+        long delay;
+        synchronized (belts) {
+            current = belts.current(now);
+            alert = belts.take(now);
+            delay = belts.delay(now);
+        }
+        if (beltKey != null && !beltKey.equals(current)) clearBeltPrompt();
+        beltKey = current;
+        if (delay >= 0) main.postDelayed(beltTick, delay);
+        if (alert != null) {
+            CarState.Snapshot latest = state.snapshot();
+            emitVehicleUpdate(new CarState.Update(latest, latest, Events.get(alert)));
+        }
+    }
+
+    private void clearBeltPrompt() {
+        beltKey = null;
+        CarEventVoice.cancelBelts();
+        for (Listener listener : listeners) listener.onBeltsCleared();
+    }
+
+    private void resetBelts() {
+        long session = ++beltSession;
+        synchronized (belts) { belts.clear(); }
+        main.removeCallbacks(beltTick);
+        Runnable clear = () -> {
+            if (session == beltSession && beltKey != null) clearBeltPrompt();
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) clear.run();
+        else main.post(clear);
+    }
     private final Context app;
     private final SharedPreferences preferences;
     private final RearAssist rear = new RearAssist();
@@ -182,6 +258,7 @@ public final class Engine {
     }
 
     private void resetRear() {
+        resetBelts();
         synchronized (state) {
             state.resetSession();
             rear.reset();
@@ -277,11 +354,20 @@ public final class Engine {
         if (!DesktopStartupController.vehicleProfile() || Build.VERSION.SDK_INT < 24
                 || (state.climateReading().setPoint != null && state.climateReading().fan != null)) return;
         final int session = generation;
+        final long beltReader = beltSession, cycle = beltPowerCycle;
         final long revision = state.temperatureRevision();
         final long fanRevision = state.fanRevision();
         new Thread(() -> {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
-            CarState.SetPointHistory recent = CarLog.recentDriverTemperature();
+            FrontBelts front = new FrontBelts();
+            CarState.SetPointHistory recent = CarLog.recentDriverTemperature(front);
+            main.post(() -> {
+                if (!listening || beltReader != beltSession || cycle != beltPowerCycle) return;
+                synchronized (belts) {
+                    if (!belts.seed(front, SystemClock.elapsedRealtime())) return;
+                }
+                checkBelts();
+            });
             synchronized (state) {
                 if (!listening || session != generation) return;
                 state.restoreFan(recent, fanRevision);
@@ -299,6 +385,8 @@ public final class Engine {
                 || source.brief.contains("Current_PowerStatus")) {
             observeGear(source, currentGeneration, line.startsWith("I/DefHal#"), "main");
         }
+        if (source.brief.contains("29403429") || source.brief.contains("692073513")
+                || source.brief.contains("Current_PowerStatus")) beltInput(source);
         line = source.brief;
         instruments.log(line,source.age,SystemClock.elapsedRealtime());
         CarState.Update update;

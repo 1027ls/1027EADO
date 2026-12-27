@@ -16,6 +16,7 @@ public final class Events {
     public static final String G_AC = "ac";
     public static final String G_SPEED = "speed";
     public static final String G_REAR = "rear";
+    public static final String G_BELT = "front_belt";
     public static final String G_CLOSURE = "closure";
 
     public static final class Event {
@@ -61,6 +62,9 @@ public final class Events {
         add("door_front_right_open", G_CLOSURE, "右前门未关", "右前门未关。", "右前车门还没关好。");
         add("door_rear_left_open", G_CLOSURE, "左后门未关", "左后门未关。", "左后车门还没关好。");
         add("door_rear_right_open", G_CLOSURE, "右后门未关", "右后门未关。", "右后车门还没关好。");
+        add("belt_driver", G_BELT, "主驾安全带未系", "主驾请系好安全带。", "");
+        add("belt_passenger", G_BELT, "副驾安全带未系", "副驾请系好安全带。", "");
+        add("belt_both", G_BELT, "主副驾安全带未系", "主副驾请系好安全带。", "");
         add("window_open", G_CLOSURE, "车窗未关", "车窗未关。", "车窗还没关好。");
         add("sunroof_open", G_CLOSURE, "天窗未关", "天窗未关。", "天窗还没关好。");
         add("radar_drive", G_REAR, "D 挡雷达变化", "雷达信号有变化。", "雷达信号有变化。");
@@ -80,6 +84,7 @@ public final class Events {
         if (G_AC.equals(group)) return "空调";
         if (G_SPEED.equals(group)) return "导航";
         if (G_REAR.equals(group)) return "后车监测";
+        if (G_BELT.equals(group)) return "前排安全带";
         if (G_CLOSURE.equals(group)) return "车门与车窗";
         return group == null ? "车辆" : group;
     }
